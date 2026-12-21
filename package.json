@@ -1,0 +1,50 @@
+{
+  "name": "folio-collage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fast, local-first desktop collage editor",
+  "trustedDependencies": [
+    "sharp",
+    "esbuild"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "tsx watch server/index.ts",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "tsc --noEmit -p tsconfig.json && vite build",
+    "build:server": "tsc --noEmit -p tsconfig.server.json && esbuild server/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-server/index.js --packages=external",
+    "start": "node dist-server/index.js",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "exifr": "^7.1.3",
+    "express": "^5.1.0",
+    "libheif-js": "^1.19.8",
+    "lucide-react": "^0.511.0",
+    "multer": "^2.0.1",
+    "pdf-lib": "^1.17.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "sharp": "^0.34.2"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.18",
+    "@types/express": "^5.0.1",
+    "@types/multer": "^1.4.12",
+    "@types/node": "^22.15.21",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@types/supertest": "^6.0.3",
+    "@vitejs/plugin-react": "^4.5.0",
+    "esbuild": "^0.25.4",
+    "supertest": "^7.1.1",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  }
+}

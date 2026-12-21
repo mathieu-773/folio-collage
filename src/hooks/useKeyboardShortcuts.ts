@@ -1,0 +1,326 @@
+import { useEffect } from 'react';
+import { useCollage } from '../state/store';
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  return (
+    tag === 'input' ||
+    tag === 'textarea' ||
+    tag === 'select' ||
+    target.isContentEditable
+  );
+}
+
+/**
+ * Keyboard shortcut controller engineered for international layouts (including CH Shift+' for '?')
+ * and Vim-style modal bindings (h/j/k/l, r/R, i, x, w, c, u).
+ */
+export function useKeyboardShortcuts() {
+  const ctx = useCollage();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const editingInput = isEditableTarget(e.target);
+
+      // '?' opens keyboard shortcut cheat sheet (strictly e.key === '?' works on CH Shift+', US Shift+/, etc.)
+      if (!editingInput && !mod && e.key === '?') {
+        e.preventDefault();
+        ctx.setActiveModal(ctx.activeModal === 'shortcuts' ? null : 'shortcuts');
+        return;
+      }
+
+      // Escape cascades cleanly out of active modal -> context menu -> swap -> image edit -> fullscreen -> selection
+      if (e.key === 'Escape') {
+        if (ctx.contextMenu) {
+          ctx.setContextMenu(null);
+          return;
+        }
+        if (ctx.activeModal) {
+          ctx.setActiveModal(null);
+          return;
+        }
+        if (ctx.swapSourceFrameId) {
+          ctx.cancelSwapMode();
+          return;
+        }
+        if (ctx.editingFrameId) {
+          ctx.exitImageEdit();
+          return;
+        }
+        if (ctx.fullscreen) {
+          ctx.toggleFullscreen();
+          return;
+        }
+        if (ctx.selectedFrameId && !editingInput) {
+          ctx.setSelectedFrameId(null);
+          return;
+        }
+        return;
+      }
+
+      // Global Cmd/Ctrl shortcuts (work even when focused on sliders/buttons, skip inside text inputs for Z)
+      if (mod) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'z' && !editingInput) {
+          e.preventDefault();
+          if (e.shiftKey) ctx.redo();
+          else ctx.undo();
+          return;
+        }
+        if (lower === 'y' && !editingInput) {
+          e.preventDefault();
+          ctx.redo();
+          return;
+        }
+        if (lower === 's') {
+          e.preventDefault();
+          ctx.setActiveModal('project-save');
+          return;
+        }
+        if (lower === 'o') {
+          e.preventDefault();
+          ctx.setActiveModal('project-open');
+          return;
+        }
+        if (lower === 'e') {
+          e.preventDefault();
+          ctx.setActiveModal('export');
+          return;
+        }
+        if (lower === 'd' && ctx.selectedFrameId && !editingInput) {
+          e.preventDefault();
+          ctx.duplicateFrame(ctx.selectedFrameId);
+          return;
+        }
+        if (lower === ',' && !editingInput) {
+          e.preventDefault();
+          ctx.setActiveModal('settings');
+          return;
+        }
+        return;
+      }
+
+      // Ignore plain keys while typing or when a modal is open
+      if (editingInput || ctx.activeModal) return;
+
+      const key = e.key;
+      const lower = key.toLowerCase();
+
+      // Quick search focus
+      if (key === '/') {
+        e.preventDefault();
+        if (ctx.ui.leftCollapsed) ctx.updateUi({ leftCollapsed: false });
+        window.setTimeout(() => ctx.searchInputRef.current?.focus(), 40);
+        return;
+      }
+
+      // Enter toggles Image Edit mode
+      if (key === 'Enter' && ctx.selectedFrameId) {
+        e.preventDefault();
+        if (ctx.editingFrameId) ctx.exitImageEdit();
+        else ctx.enterImageEdit(ctx.selectedFrameId);
+        return;
+      }
+
+      // Delete/Backspace removes image (in Image Edit mode) or frame (in Frame mode)
+      if ((key === 'Delete' || key === 'Backspace') && ctx.selectedFrameId) {
+        e.preventDefault();
+        if (ctx.editingFrameId) {
+          ctx.clearFrameImage(ctx.editingFrameId);
+        } else {
+          ctx.deleteFrame(ctx.selectedFrameId);
+        }
+        return;
+      }
+
+      // Vim & Arrow Nudging (Shift = fine 0.5mm / 0.5% step)
+      if (ctx.selectedFrameId) {
+        const fine = e.shiftKey;
+        if (key === 'ArrowLeft' || lower === 'h') {
+          e.preventDefault();
+          ctx.nudgeSelected(-1, 0, fine);
+          return;
+        }
+        if (key === 'ArrowRight' || lower === 'l') {
+          e.preventDefault();
+          ctx.nudgeSelected(1, 0, fine);
+          return;
+        }
+        if (key === 'ArrowUp' || lower === 'k') {
+          e.preventDefault();
+          ctx.nudgeSelected(0, -1, fine);
+          return;
+        }
+        if (key === 'ArrowDown' || lower === 'j') {
+          e.preventDefault();
+          ctx.nudgeSelected(0, 1, fine);
+          return;
+        }
+      }
+
+      // Rotate inner image (r = +90, Shift+R = -90)
+      if (lower === 'r' && ctx.selectedFrameId) {
+        const f = ctx.selectedFrame;
+        if (f?.image) {
+          e.preventDefault();
+          ctx.rotateFrameImage90(f.id, e.shiftKey ? -90 : 90);
+          return;
+        }
+      }
+
+      // Toggle Image Edit mode (`i`)
+      if (lower === 'i' && ctx.selectedFrameId) {
+        e.preventDefault();
+        if (ctx.editingFrameId) ctx.exitImageEdit();
+        else ctx.enterImageEdit(ctx.selectedFrameId);
+        return;
+      }
+
+      // Swap pick mode (`x`)
+      if (lower === 'x' && ctx.selectedFrameId) {
+        e.preventDefault();
+        if (ctx.swapSourceFrameId) ctx.cancelSwapMode();
+        else ctx.startSwapMode(ctx.selectedFrameId);
+        return;
+      }
+
+      // Flip frame orientation W <-> H (`w`)
+      if (lower === 'w' && ctx.selectedFrameId) {
+        e.preventDefault();
+        ctx.flipFrame(ctx.selectedFrameId);
+        return;
+      }
+
+      // Reset / Auto-Fit image (`c`)
+      if (lower === 'c' && ctx.selectedFrameId && ctx.selectedFrame?.image) {
+        e.preventDefault();
+        ctx.resetFrameImage(ctx.selectedFrameId);
+        return;
+      }
+
+      // Z-order layer shortcuts
+      if (ctx.selectedFrameId) {
+        if (key === '[') {
+          e.preventDefault();
+          ctx.reorderFrame(ctx.selectedFrameId, 'backward');
+          return;
+        }
+        if (key === ']') {
+          e.preventDefault();
+          ctx.reorderFrame(ctx.selectedFrameId, 'forward');
+          return;
+        }
+        if (key === '{') {
+          e.preventDefault();
+          ctx.reorderFrame(ctx.selectedFrameId, 'back');
+          return;
+        }
+        if (key === '}') {
+          e.preventDefault();
+          ctx.reorderFrame(ctx.selectedFrameId, 'front');
+          return;
+        }
+      }
+
+      // Zoom inner image in Image Edit mode or canvas otherwise
+      if (key === '+' || key === '=') {
+        e.preventDefault();
+        if (ctx.editingFrameId && ctx.selectedFrame?.image) {
+          ctx.commitDoc(
+            (prev) => ({
+              ...prev,
+              frames: prev.frames.map((f) =>
+                f.id === ctx.editingFrameId && f.image
+                  ? { ...f, image: { ...f.image, zoom: Math.min(8, f.image.zoom * 1.1) } }
+                  : f
+              ),
+            }),
+            'Zoom image',
+            `zoom:${ctx.editingFrameId}`
+          );
+        } else {
+          ctx.setCanvasZoom((z) => Math.min(4, +(z * 1.15).toFixed(2)));
+        }
+        return;
+      }
+
+      if (key === '-') {
+        e.preventDefault();
+        if (ctx.editingFrameId && ctx.selectedFrame?.image) {
+          ctx.commitDoc(
+            (prev) => ({
+              ...prev,
+              frames: prev.frames.map((f) =>
+                f.id === ctx.editingFrameId && f.image
+                  ? {
+                      ...f,
+                      image: {
+                        ...f.image,
+                        zoom: Math.max(f.image.coverLock ? 1 : 0.2, f.image.zoom / 1.1),
+                      },
+                    }
+                  : f
+              ),
+            }),
+            'Zoom image',
+            `zoom:${ctx.editingFrameId}`
+          );
+        } else {
+          ctx.setCanvasZoom((z) => Math.max(0.25, +(z / 1.15).toFixed(2)));
+        }
+        return;
+      }
+
+      if (key === '0') {
+        e.preventDefault();
+        ctx.resetView();
+        return;
+      }
+
+      // Panel & workspace shortcuts
+      if (lower === 'f') {
+        e.preventDefault();
+        ctx.toggleFullscreen();
+        return;
+      }
+      if (lower === 'g') {
+        e.preventDefault();
+        ctx.updateSettings({ snapEnabled: !ctx.settings.snapEnabled });
+        ctx.pushToast(`Snapping ${!ctx.settings.snapEnabled ? 'enabled' : 'disabled'}`);
+        return;
+      }
+      if (lower === 'u') {
+        e.preventDefault();
+        const next = !ctx.filters.hideUsed;
+        ctx.updateFilters({ hideUsed: next });
+        ctx.pushToast(next ? 'Hiding used photos' : 'Showing all photos');
+        return;
+      }
+      if (lower === 's') {
+        e.preventDefault();
+        ctx.shuffleHarmonious();
+        return;
+      }
+      if (lower === 'a') {
+        e.preventDefault();
+        ctx.smartCompose();
+        return;
+      }
+      if (key === ',') {
+        e.preventDefault();
+        ctx.updateUi({ leftCollapsed: !ctx.ui.leftCollapsed });
+        return;
+      }
+      if (key === '.') {
+        e.preventDefault();
+        ctx.updateUi({ rightCollapsed: !ctx.ui.rightCollapsed });
+        return;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ctx]);
+}

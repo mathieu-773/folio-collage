@@ -1,0 +1,676 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Maximize, Minus, Plus } from 'lucide-react';
+import { clamp, clampFrameImage, computeImageTransform, deltaPxToPanDelta } from '@shared/geometry';
+import { getAspectRatioValue } from '@shared/presets';
+import { snapMoveFrame, snapResizeFrame, type ResizeHandle } from '@shared/snapping';
+import type { Frame } from '@shared/types';
+import { uploadPhotosApi } from '../api/client';
+import { useCollage } from '../state/store';
+import { FrameView } from './FrameView';
+
+type InteractionState =
+  | {
+      kind: 'move';
+      frameId: string;
+      startX: number;
+      startY: number;
+      orig: { x: number; y: number; w: number; h: number };
+    }
+  | {
+      kind: 'resize';
+      frameId: string;
+      handle: ResizeHandle;
+      startX: number;
+      startY: number;
+      orig: { x: number; y: number; w: number; h: number };
+    }
+  | {
+      kind: 'pan-image';
+      frameId: string;
+      startX: number;
+      startY: number;
+      origPanX: number;
+      origPanY: number;
+    }
+  | {
+      kind: 'pan-desk';
+      startX: number;
+      startY: number;
+      origPanX: number;
+      origPanY: number;
+    };
+
+export const CanvasWorkspace: React.FC = () => {
+  const {
+    doc,
+    photosById,
+    selectedFrameId,
+    setSelectedFrameId,
+    editingFrameId,
+    exitImageEdit,
+    swapSourceFrameId,
+    cancelSwapMode,
+    swapFrames,
+    settings,
+    canvasZoom,
+    setCanvasZoom,
+    canvasPan,
+    setCanvasPan,
+    resetView,
+    snapGuides,
+    setSnapGuides,
+    beginTx,
+    draftDoc,
+    commitTx,
+    commitDoc,
+    addFrameWithPhoto,
+    setLibrary,
+    setContextMenu,
+    pushToast,
+  } = useCollage();
+
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const paperRef = useRef<HTMLDivElement | null>(null);
+  const [wsSize, setWsSize] = useState({ w: 800, h: 600 });
+  const [spaceDown, setSpaceDown] = useState(false);
+  const [activeDrag, setActiveDrag] = useState<InteractionState | null>(null);
+
+  useLayoutEffect(() => {
+    const el = workspaceRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 0 && r.height > 0) {
+        setWsSize({ w: r.width, h: r.height });
+      }
+    });
+    ro.observe(el);
+    setWsSize({ w: el.clientWidth || 800, h: el.clientHeight || 600 });
+    return () => ro.disconnect();
+  }, []);
+
+  // Track Space key for panning the desk
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (
+        e.code === 'Space' &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)
+      ) {
+        e.preventDefault();
+        setSpaceDown(true);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpaceDown(false);
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
+  }, []);
+
+  // Fit paper comfortably inside desk padding
+  const padX = 76;
+  const padY = 86;
+  const canvasRatio = doc.canvas.widthMm / Math.max(0.001, doc.canvas.heightMm);
+  const availW = Math.max(120, wsSize.w - padX);
+  const availH = Math.max(120, wsSize.h - padY);
+  let fitW = availW;
+  let fitH = fitW / canvasRatio;
+  if (fitH > availH) {
+    fitH = availH;
+    fitW = fitH * canvasRatio;
+  }
+
+  const paperW = fitW * canvasZoom;
+  const paperH = fitH * canvasZoom;
+
+  // Global pointer move / up handler for smooth drag, resize, and image pan
+  useEffect(() => {
+    if (!activeDrag) return;
+
+    const onMove = (e: PointerEvent) => {
+      const dx = e.clientX - activeDrag.startX;
+      const dy = e.clientY - activeDrag.startY;
+      const bypassSnap = !settings.snapEnabled || e.shiftKey || e.ctrlKey || e.metaKey;
+
+      if (activeDrag.kind === 'pan-desk') {
+        setCanvasPan({
+          x: activeDrag.origPanX + dx,
+          y: activeDrag.origPanY + dy,
+        });
+        return;
+      }
+
+      if (activeDrag.kind === 'move') {
+        const raw = {
+          x: activeDrag.orig.x + dx / paperW,
+          y: activeDrag.orig.y + dy / paperH,
+          w: activeDrag.orig.w,
+          h: activeDrag.orig.h,
+        };
+        const others = doc.frames.filter((f) => f.id !== activeDrag.frameId);
+        const snapped = snapMoveFrame(raw, {
+          canvas: doc.canvas,
+          otherFrames: others,
+          canvasWidthPx: paperW,
+          canvasHeightPx: paperH,
+          thresholdPx: settings.snapThresholdPx,
+          bypassSnap,
+        });
+        setSnapGuides(snapped.guides);
+        const nextX = bypassSnap ? snapped.rect.x : clamp(snapped.rect.x, -0.05, 1.05 - raw.w);
+        const nextY = bypassSnap ? snapped.rect.y : clamp(snapped.rect.y, -0.05, 1.05 - raw.h);
+        draftDoc((prev) => ({
+          ...prev,
+          frames: prev.frames.map((f) =>
+            f.id === activeDrag.frameId ? { ...f, x: nextX, y: nextY } : f
+          ),
+        }));
+        return;
+      }
+
+      if (activeDrag.kind === 'resize') {
+        const h = activeDrag.handle;
+        let { x, y, w, h: fh } = activeDrag.orig;
+        const dnx = dx / paperW;
+        const dny = dy / paperH;
+        const minW = 0.04;
+        const minH = 0.04;
+
+        if (h.includes('e')) w = Math.max(minW, activeDrag.orig.w + dnx);
+        if (h.includes('s')) fh = Math.max(minH, activeDrag.orig.h + dny);
+        if (h.includes('w')) {
+          const nw = Math.max(minW, activeDrag.orig.w - dnx);
+          x = activeDrag.orig.x + (activeDrag.orig.w - nw);
+          w = nw;
+        }
+        if (h.includes('n')) {
+          const nh = Math.max(minH, activeDrag.orig.h - dny);
+          y = activeDrag.orig.y + (activeDrag.orig.h - nh);
+          fh = nh;
+        }
+
+        const frame = doc.frames.find((f) => f.id === activeDrag.frameId);
+        const photo = frame?.image ? photosById[frame.image.photoId] : undefined;
+        const lockRatio =
+          frame && frame.aspectLock !== 'free'
+            ? getAspectRatioValue(
+                frame.aspectLock,
+                photo
+                  ? frame.image?.rotation90 === 90 || frame.image?.rotation90 === 270
+                    ? photo.height / Math.max(1, photo.width)
+                    : photo.width / Math.max(1, photo.height)
+                  : undefined
+              )
+            : null;
+
+        if (lockRatio && !e.shiftKey) {
+          // Enforce physical aspect ratio lock
+          const targetNormRatio = lockRatio / canvasRatio;
+          if (h === 'n' || h === 's') {
+            w = fh * targetNormRatio;
+          } else {
+            fh = w / targetNormRatio;
+          }
+        }
+
+        const others = doc.frames.filter((f) => f.id !== activeDrag.frameId);
+        const snapped = snapResizeFrame({ x, y, w, h: fh }, h, {
+          canvas: doc.canvas,
+          otherFrames: others,
+          canvasWidthPx: paperW,
+          canvasHeightPx: paperH,
+          thresholdPx: settings.snapThresholdPx,
+          bypassSnap: bypassSnap || Boolean(lockRatio),
+        });
+        setSnapGuides(snapped.guides);
+
+        draftDoc((prev) => ({
+          ...prev,
+          frames: prev.frames.map((f) => {
+            if (f.id !== activeDrag.frameId) return f;
+            const next: Frame = { ...f, ...snapped.rect };
+            const p = next.image ? photosById[next.image.photoId] : undefined;
+            return p && next.image ? clampFrameImage(next, prev.canvas, p.width, p.height) : next;
+          }),
+        }));
+        return;
+      }
+
+      if (activeDrag.kind === 'pan-image') {
+        const frame = doc.frames.find((f) => f.id === activeDrag.frameId);
+        if (!frame || !frame.image) return;
+        const photo = photosById[frame.image.photoId];
+        if (!photo) return;
+        const { dPanX, dPanY } = deltaPxToPanDelta(
+          dx,
+          dy,
+          frame.w * paperW,
+          frame.h * paperH
+        );
+        const candidate: Frame = {
+          ...frame,
+          image: {
+            ...frame.image,
+            panX: activeDrag.origPanX + dPanX,
+            panY: activeDrag.origPanY + dPanY,
+          },
+        };
+        const clamped = clampFrameImage(candidate, doc.canvas, photo.width, photo.height);
+        draftDoc((prev) => ({
+          ...prev,
+          frames: prev.frames.map((f) => (f.id === activeDrag.frameId ? clamped : f)),
+        }));
+      }
+    };
+
+    const onUp = () => {
+      if (activeDrag.kind !== 'pan-desk') {
+        commitTx();
+      }
+      setSnapGuides([]);
+      setActiveDrag(null);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [activeDrag, canvasRatio, commitTx, doc, draftDoc, paperH, paperW, photosById, setCanvasPan, setSnapGuides, settings.snapEnabled, settings.snapThresholdPx]);
+
+  const handleStartMove = (e: React.PointerEvent, frame: Frame) => {
+    if (spaceDown) return;
+    setSelectedFrameId(frame.id);
+    beginTx('Move frame');
+    setActiveDrag({
+      kind: 'move',
+      frameId: frame.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
+    });
+  };
+
+  const handleStartResize = (e: React.PointerEvent, frame: Frame, handle: ResizeHandle) => {
+    setSelectedFrameId(frame.id);
+    beginTx('Resize frame');
+    setActiveDrag({
+      kind: 'resize',
+      frameId: frame.id,
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
+    });
+  };
+
+  const handleStartPan = (e: React.PointerEvent, frame: Frame) => {
+    if (spaceDown || !frame.image) return;
+    e.stopPropagation();
+    beginTx('Pan image');
+    setActiveDrag({
+      kind: 'pan-image',
+      frameId: frame.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: frame.image.panX,
+      origPanY: frame.image.panY,
+    });
+  };
+
+  const handleWheelImage = (e: React.WheelEvent, frame: Frame) => {
+    if (!frame.image) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const photo = photosById[frame.image.photoId];
+    if (!photo) return;
+    const factor = e.deltaY < 0 ? 1.07 : 1 / 1.07;
+    commitDoc((prev) => ({
+      ...prev,
+      frames: prev.frames.map((f) => {
+        if (f.id !== frame.id || !f.image) return f;
+        const next: Frame = {
+          ...f,
+          image: {
+            ...f.image,
+            zoom: f.image.zoom * factor,
+          },
+        };
+        return clampFrameImage(next, prev.canvas, photo.width, photo.height);
+      }),
+    }), 'Zoom image', `zoom:${frame.id}`);
+  };
+
+  const handleFrameClick = (e: React.MouseEvent, frame: Frame) => {
+    if (swapSourceFrameId && swapSourceFrameId !== frame.id) {
+      swapFrames(swapSourceFrameId, frame.id);
+      return;
+    }
+
+    // Alt+Click cycles through overlapping buried frames at the click point!
+    if (e.altKey && paperRef.current) {
+      const rect = paperRef.current.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+      const hits = doc.frames
+        .filter((f) => nx >= f.x && nx <= f.x + f.w && ny >= f.y && ny <= f.y + f.h)
+        .sort((a, b) => b.zIndex - a.zIndex);
+      if (hits.length > 1) {
+        const curIdx = hits.findIndex((f) => f.id === selectedFrameId);
+        const next = hits[(curIdx + 1) % hits.length];
+        setSelectedFrameId(next.id);
+        pushToast(`Layer ${(curIdx + 1) % hits.length + 1} of ${hits.length}`);
+        return;
+      }
+    }
+
+    setSelectedFrameId(frame.id);
+  };
+
+  const handleDeskWheel = (e: React.WheelEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setCanvasZoom((z) => clamp(+(z * factor).toFixed(3), 0.25, 4));
+    }
+  };
+
+  const handleDeskPointerDown = (e: React.PointerEvent) => {
+    if (e.button === 1 || (e.button === 0 && spaceDown)) {
+      e.preventDefault();
+      setActiveDrag({
+        kind: 'pan-desk',
+        startX: e.clientX,
+        startY: e.clientY,
+        origPanX: canvasPan.x,
+        origPanY: canvasPan.y,
+      });
+      return;
+    }
+    if (e.button === 0) {
+      if (editingFrameId) exitImageEdit();
+      else if (swapSourceFrameId) cancelSwapMode();
+      else setSelectedFrameId(null);
+    }
+  };
+
+  const handleCanvasDrop = async (e: React.DragEvent) => {
+    if (!paperRef.current) return;
+    const rect = paperRef.current.getBoundingClientRect();
+    const nx = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0.1, 0.9);
+    const ny = clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0.1, 0.9);
+
+    const photoId = e.dataTransfer.getData('application/x-folio-photo');
+    if (photoId) {
+      e.preventDefault();
+      addFrameWithPhoto(photoId, nx, ny);
+      return;
+    }
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      e.preventDefault();
+      try {
+        const res = await uploadPhotosApi(e.dataTransfer.files);
+        if (res.photos.length > 0) {
+          setLibrary(res.photos, undefined, true);
+          commitDoc((prev) => {
+            let maxZ = prev.frames.reduce((m, f) => Math.max(m, f.zIndex), 0);
+            const added: Frame[] = res.photos.map((photo, idx) => {
+              maxZ += 1;
+              const photoRatio = photo.width / Math.max(1, photo.height);
+              const canvasRatioLocal = prev.canvas.widthMm / Math.max(1, prev.canvas.heightMm);
+              let w = 0.34;
+              let h = (w * canvasRatioLocal) / photoRatio;
+              if (h > 0.55) {
+                h = 0.55;
+                w = (h * photoRatio) / canvasRatioLocal;
+              }
+              const off = idx * 0.03;
+              return {
+                id: `frame_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+                x: clamp(nx + off - w / 2, 0, Math.max(0, 1 - w)),
+                y: clamp(ny + off - h / 2, 0, Math.max(0, 1 - h)),
+                w,
+                h,
+                zIndex: maxZ,
+                cornerRadiusMm: 0,
+                aspectLock: 'free',
+                image: {
+                  photoId: photo.id,
+                  panX: 0,
+                  panY: 0,
+                  zoom: 1,
+                  rotation90: 0,
+                  fineRotationDeg: 0,
+                  coverLock: settings.defaultCoverLock,
+                },
+              };
+            });
+            return { ...prev, frames: [...prev.frames, ...added] };
+          }, 'Drop photo(s) on canvas');
+          pushToast(
+            `Imported & placed ${res.photos.length} photo${res.photos.length === 1 ? '' : 's'}`,
+            'success'
+          );
+        }
+        if (res.errors.length > 0) {
+          pushToast(`${res.errors.length} file(s) could not be decoded`, 'warn');
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Upload failed', 'error');
+      }
+    }
+  };
+
+  const editingFrame = editingFrameId
+    ? doc.frames.find((f) => f.id === editingFrameId)
+    : null;
+  const editingPhoto = editingFrame?.image ? photosById[editingFrame.image.photoId] : null;
+  const editingTransform =
+    editingFrame && editingPhoto && !editingPhoto.missing
+      ? computeImageTransform(editingFrame, doc.canvas, editingPhoto.width, editingPhoto.height)
+      : null;
+
+  return (
+    <main
+      ref={workspaceRef}
+      id="canvas-workspace"
+      className={[
+        'canvas-workspace',
+        spaceDown ? 'space-ready' : '',
+        activeDrag?.kind === 'pan-desk' ? 'panning' : '',
+        swapSourceFrameId ? 'swap-mode' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      onPointerDown={handleDeskPointerDown}
+      onWheel={handleDeskWheel}
+      onDragOver={(e) => {
+        if (
+          e.dataTransfer.types.includes('application/x-folio-photo') ||
+          e.dataTransfer.types.includes('Files')
+        ) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => void handleCanvasDrop(e)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (!paperRef.current) return;
+        const rect = paperRef.current.getBoundingClientRect();
+        const normX = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0.1, 0.9);
+        const normY = clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0.1, 0.9);
+        setContextMenu({ kind: 'canvas', x: e.clientX, y: e.clientY, normX, normY });
+      }}
+    >
+      {/* Dimmed surround backdrop while in Image Edit Mode */}
+      {editingFrameId && <div className="image-edit-dim" />}
+
+      {swapSourceFrameId && (
+        <div className="swap-banner">
+          <span>Click any target frame to swap photos</span>
+          <button
+            className="btn btn-sm"
+            style={{ background: 'rgba(0,0,0,0.2)', color: '#111', border: 'none' }}
+            onClick={cancelSwapMode}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {editingFrameId && editingTransform && (
+        <div className="edit-mode-banner">
+          <span>
+            <strong>Image Crop Mode</strong> — Drag to pan • Scroll to zoom •{' '}
+            <span className="mono">{Math.round(editingTransform.effectiveDpi)} DPI</span>
+          </span>
+          <button className="btn btn-sm btn-primary" onClick={exitImageEdit}>
+            Done
+          </button>
+        </div>
+      )}
+
+      <div
+        className="canvas-desk-stage"
+        style={{
+          transform: `translate(${canvasPan.x}px, ${canvasPan.y}px)`,
+          zIndex: editingFrameId ? 50 : undefined,
+        }}
+      >
+        <div
+          ref={paperRef}
+          id="collage-paper"
+          className={`collage-paper ${editingFrameId ? 'editing-active' : ''}`}
+          style={{
+            width: `${paperW}px`,
+            height: `${paperH}px`,
+            backgroundColor: editingFrameId ? '#2c2f36' : doc.canvas.backgroundColor,
+          }}
+        >
+          {/* Outer margin hairline preview while dragging/resizing */}
+          {(activeDrag?.kind === 'move' || activeDrag?.kind === 'resize') &&
+            doc.canvas.outerMarginMm > 0 && (
+              <div className="margin-guide-overlay">
+                <div
+                  className="margin-guide-box"
+                  style={{
+                    left: `${(doc.canvas.outerMarginMm / doc.canvas.widthMm) * 100}%`,
+                    right: `${(doc.canvas.outerMarginMm / doc.canvas.widthMm) * 100}%`,
+                    top: `${(doc.canvas.outerMarginMm / doc.canvas.heightMm) * 100}%`,
+                    bottom: `${(doc.canvas.outerMarginMm / doc.canvas.heightMm) * 100}%`,
+                  }}
+                />
+              </div>
+            )}
+
+          {doc.frames.map((frame) => (
+            <FrameView
+              key={frame.id}
+              frame={frame}
+              canvasWidthPx={paperW}
+              canvasHeightPx={paperH}
+              onStartMove={handleStartMove}
+              onStartResize={handleStartResize}
+              onStartPan={handleStartPan}
+              onWheelImage={handleWheelImage}
+              onFrameClick={handleFrameClick}
+            />
+          ))}
+
+          {/* Visual snapping guides + mm spacing badges */}
+          {snapGuides.length > 0 && (
+            <div className="snap-guides-layer" aria-hidden="true">
+              {snapGuides.map((g, idx) => {
+                const isX = g.axis === 'x';
+                const kindCls =
+                  g.kind === 'gutter'
+                    ? 'gutter'
+                    : g.kind === 'equal-gap'
+                      ? 'equal-gap'
+                      : '';
+                return (
+                  <React.Fragment key={idx}>
+                    <div
+                      className={`snap-line ${kindCls}`}
+                      style={
+                        isX
+                          ? {
+                              left: `${g.position * 100}%`,
+                              top: `${g.start * 100}%`,
+                              width: '1px',
+                              height: `${Math.max(0.01, g.end - g.start) * 100}%`,
+                            }
+                          : {
+                              top: `${g.position * 100}%`,
+                              left: `${g.start * 100}%`,
+                              height: '1px',
+                              width: `${Math.max(0.01, g.end - g.start) * 100}%`,
+                            }
+                      }
+                    />
+                    {g.label && (
+                      <div
+                        className={`snap-gap-badge ${g.kind === 'equal-gap' ? 'equal-gap' : ''}`}
+                        style={
+                          isX
+                            ? {
+                                left: `${g.position * 100}%`,
+                                top: `${((g.start + g.end) / 2) * 100}%`,
+                              }
+                            : {
+                                top: `${g.position * 100}%`,
+                                left: `${((g.start + g.end) / 2) * 100}%`,
+                              }
+                        }
+                      >
+                        {g.label}
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom-Right Zoom Pill */}
+      <div className="canvas-zoom-controls" onPointerDown={(e) => e.stopPropagation()}>
+        <button
+          className="btn btn-ghost btn-sm btn-icon"
+          title="Zoom out (-)"
+          onClick={() => setCanvasZoom((z) => clamp(+(z / 1.15).toFixed(2), 0.25, 4))}
+        >
+          <Minus size={13} />
+        </button>
+        <button
+          className="zoom-pct-btn"
+          title="Reset view to fit (0)"
+          onClick={resetView}
+        >
+          {Math.round(canvasZoom * 100)}%
+        </button>
+        <button
+          className="btn btn-ghost btn-sm btn-icon"
+          title="Zoom in (+)"
+          onClick={() => setCanvasZoom((z) => clamp(+(z * 1.15).toFixed(2), 0.25, 4))}
+        >
+          <Plus size={13} />
+        </button>
+        <button
+          className="btn btn-ghost btn-sm btn-icon"
+          title="Fit page (0)"
+          onClick={resetView}
+        >
+          <Maximize size={12} />
+        </button>
+      </div>
+    </main>
+  );
+};

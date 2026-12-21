@@ -1,0 +1,1026 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowLeftRight,
+  ArrowUp,
+  ArrowUpToLine,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Crop,
+  FlipHorizontal2,
+  Link2,
+  RotateCcw,
+  RotateCw,
+  Shuffle,
+  Sparkles,
+  Trash2,
+  Unlink2,
+} from 'lucide-react';
+import { clampFrameImage, computeImageTransform, getDpiStatus } from '@shared/geometry';
+import {
+  BACKGROUND_SWATCHES,
+  CANVAS_PRESETS,
+  DPI_OPTIONS,
+  FRAME_ASPECT_PRESETS,
+  RATIO_COMBO_PRESETS,
+  canvasToPixels,
+  mmToUnit,
+  unitToMm,
+} from '@shared/presets';
+import { LAYOUT_TEMPLATES } from '@shared/templates';
+import type { Frame } from '@shared/types';
+import { getImageUrl } from '../api/client';
+import { useCollage } from '../state/store';
+
+const Disclosure: React.FC<{
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  rightSlot?: React.ReactNode;
+  children: React.ReactNode;
+}> = ({ title, open, onToggle, rightSlot, children }) => (
+  <div className="disclosure">
+    <button type="button" className="disclosure-trigger" onClick={onToggle}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        {title}
+      </span>
+      {rightSlot}
+    </button>
+    {open && <div className="disclosure-body">{children}</div>}
+  </div>
+);
+
+export const InspectorPanel: React.FC = () => {
+  const {
+    doc,
+    photosById,
+    selectedFrame,
+    selectedFrameId,
+    setSelectedFrameId,
+    editingFrameId,
+    inspectorTab,
+    setInspectorTab,
+    ui,
+    toggleDisclosure,
+    updateUi,
+    settings,
+    updateCanvas,
+    applyTemplate,
+    generateBsp,
+    shuffleHarmonious,
+    smartCompose,
+    commitDoc,
+    setFrameAspect,
+    flipFrame,
+    reorderFrame,
+    rotateFrameImage90,
+    resetFrameImage,
+    enterImageEdit,
+    exitImageEdit,
+    startSwapMode,
+    clearFrameImage,
+    deleteFrame,
+    clearAllFrames,
+  } = useCollage();
+
+  const [genCount, setGenCount] = useState<number>(Math.max(2, Math.min(9, doc.frames.length || 4)));
+  const ALLOWED_RATIO_OPTIONS: Array<{ id: string; label: string; value: number }> = [
+    { id: '4:3', label: '4:3', value: 4 / 3 },
+    { id: '3:4', label: '3:4', value: 3 / 4 },
+    { id: '3:2', label: '3:2', value: 3 / 2 },
+    { id: '2:3', label: '2:3', value: 2 / 3 },
+    { id: '1:1', label: '1:1', value: 1 },
+    { id: '16:9', label: '16:9', value: 16 / 9 },
+    { id: '4:5', label: '4:5', value: 4 / 5 },
+  ];
+  const initialCombo =
+    RATIO_COMBO_PRESETS.find((r) => r.id === doc.ratioComboId) ?? RATIO_COMBO_PRESETS[0];
+  const [customRatios, setCustomRatios] = useState<string[]>(initialCombo.labels);
+
+  const toggleCustomRatio = (label: string) => {
+    setCustomRatios((prev) => {
+      if (prev.includes(label)) {
+        if (prev.length === 1) return prev; // Keep at least 1 active ratio
+        return prev.filter((x) => x !== label);
+      }
+      return [...prev, label];
+    });
+  };
+
+  const activeAllowedRatioValues = customRatios
+    .map((lbl) => ALLOWED_RATIO_OPTIONS.find((o) => o.label === lbl)?.value)
+    .filter((v): v is number => typeof v === 'number');
+
+  const pixels = useMemo(() => canvasToPixels(doc.canvas), [doc.canvas]);
+  const unit = settings.units;
+  const unitSuffix = unit;
+
+  const sortedLayers = useMemo(
+    () => [...doc.frames].sort((a, b) => b.zIndex - a.zIndex),
+    [doc.frames]
+  );
+
+  const selectedPhoto = selectedFrame?.image
+    ? photosById[selectedFrame.image.photoId]
+    : undefined;
+  const selectedTransform =
+    selectedFrame?.image && selectedPhoto && !selectedPhoto.missing
+      ? computeImageTransform(selectedFrame, doc.canvas, selectedPhoto.width, selectedPhoto.height)
+      : null;
+
+  const updateSelectedFrame = (
+    updater: (f: Frame) => Frame,
+    label: string,
+    coalesceKey?: string
+  ) => {
+    if (!selectedFrameId) return;
+    commitDoc((prev) => ({
+      ...prev,
+      frames: prev.frames.map((f) => {
+        if (f.id !== selectedFrameId) return f;
+        const next = updater(f);
+        const p = next.image ? photosById[next.image.photoId] : undefined;
+        return p && next.image ? clampFrameImage(next, prev.canvas, p.width, p.height) : next;
+      }),
+    }), label, coalesceKey);
+  };
+
+  return (
+    <aside
+      id="inspector-panel"
+      className={`inspector-panel ${ui.rightCollapsed ? 'collapsed' : ''}`}
+      aria-label="Inspector"
+    >
+      <div className="inspector-tabs">
+        <div className="segmented full" role="tablist">
+          <button
+            id="tab-inspector-canvas"
+            role="tab"
+            aria-selected={inspectorTab === 'canvas'}
+            className={`seg-btn ${inspectorTab === 'canvas' ? 'active' : ''}`}
+            onClick={() => setInspectorTab('canvas')}
+          >
+            Canvas
+          </button>
+          <button
+            id="tab-inspector-frame"
+            role="tab"
+            aria-selected={inspectorTab === 'frame'}
+            className={`seg-btn ${inspectorTab === 'frame' ? 'active' : ''}`}
+            onClick={() => setInspectorTab('frame')}
+          >
+            Frame{selectedFrame ? '' : ' (None)'}
+          </button>
+        </div>
+      </div>
+
+      <div className="panel-scroll">
+        {inspectorTab === 'canvas' ? (
+          <>
+            {/* Page Size & DPI */}
+            <div className="inspector-section">
+              <div className="section-title">
+                <span>Page Format</span>
+                <span className="mono" style={{ fontSize: 10 }}>
+                  {pixels.widthPx} × {pixels.heightPx} px
+                </span>
+              </div>
+
+              <div className="field">
+                <select
+                  id="canvas-preset-select"
+                  className="select"
+                  value={CANVAS_PRESETS.some((p) => p.id === doc.canvas.id) ? doc.canvas.id : 'custom'}
+                  onChange={(e) => {
+                    const p = CANVAS_PRESETS.find((x) => x.id === e.target.value);
+                    if (p) {
+                      updateCanvas(
+                        {
+                          id: p.id,
+                          name: p.name,
+                          widthMm: p.widthMm,
+                          heightMm: p.heightMm,
+                          dpi: p.defaultDpi,
+                        },
+                        `Canvas preset ${p.name}`
+                      );
+                    }
+                  }}
+                >
+                  {CANVAS_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {p.label}
+                    </option>
+                  ))}
+                  {!CANVAS_PRESETS.some((p) => p.id === doc.canvas.id) && (
+                    <option value="custom">Custom Size</option>
+                  )}
+                </select>
+              </div>
+
+              <div className="field-grid-2" style={{ alignItems: 'end' }}>
+                <div className="field">
+                  <span className="field-label">Width ({unitSuffix})</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    min={1}
+                    step={unit === 'px' ? 10 : unit === 'in' ? 0.1 : 1}
+                    value={Number(mmToUnit(doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(unit === 'px' ? 0 : 1))}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) {
+                        updateCanvas(
+                          { id: 'custom', widthMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) },
+                          'Resize canvas width',
+                          'cw'
+                        );
+                      }
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <span className="field-label">Height ({unitSuffix})</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    min={1}
+                    step={unit === 'px' ? 10 : unit === 'in' ? 0.1 : 1}
+                    value={Number(mmToUnit(doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(unit === 'px' ? 0 : 1))}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) {
+                        updateCanvas(
+                          { id: 'custom', heightMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) },
+                          'Resize canvas height',
+                          'ch'
+                        );
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="field-grid-2">
+                <div className="field">
+                  <span className="field-label">Print DPI</span>
+                  <select
+                    id="canvas-dpi-select"
+                    className="select mono"
+                    value={doc.canvas.dpi}
+                    onChange={(e) =>
+                      updateCanvas({ dpi: Number(e.target.value) }, 'Change DPI')
+                    }
+                  >
+                    {DPI_OPTIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {d} DPI
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field" style={{ justifyContent: 'flex-end' }}>
+                  <button
+                    className="btn btn-sm"
+                    style={{ height: 28 }}
+                    onClick={() =>
+                      updateCanvas(
+                        {
+                          id: 'custom',
+                          widthMm: doc.canvas.heightMm,
+                          heightMm: doc.canvas.widthMm,
+                        },
+                        'Swap canvas orientation'
+                      )
+                    }
+                  >
+                    <FlipHorizontal2 size={13} />
+                    Swap W↔H
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Background & Uniform Gutter/Margin */}
+            <div className="inspector-section">
+              <div className="section-title">
+                <span>Background & Spacing</span>
+              </div>
+
+              <div className="swatch-row">
+                {BACKGROUND_SWATCHES.map((s) => (
+                  <button
+                    key={s.value}
+                    className={`swatch-btn ${
+                      doc.canvas.backgroundColor.toLowerCase() === s.value.toLowerCase() ? 'active' : ''
+                    }`}
+                    style={{ background: s.value }}
+                    title={s.label}
+                    onClick={() => updateCanvas({ backgroundColor: s.value }, 'Change background')}
+                  />
+                ))}
+                <input
+                  type="color"
+                  className="color-input-native"
+                  aria-label="Custom background color"
+                  value={doc.canvas.backgroundColor}
+                  onChange={(e) =>
+                    updateCanvas({ backgroundColor: e.target.value }, 'Change background', 'bg')
+                  }
+                />
+              </div>
+
+              <div className="field">
+                <div className="field-label">
+                  <span>{doc.canvas.linkMargins ? 'Gutter & Outer Margin' : 'Gutter Width'}</span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span className="mono">{doc.canvas.gutterMm.toFixed(1)} mm</span>
+                    <button
+                      className="btn btn-ghost btn-sm btn-icon"
+                      style={{ width: 20, height: 20 }}
+                      title={doc.canvas.linkMargins ? 'Unlink outer margin' : 'Link gutter & outer margin'}
+                      onClick={() =>
+                        updateCanvas(
+                          { linkMargins: !doc.canvas.linkMargins },
+                          'Toggle margin link'
+                        )
+                      }
+                    >
+                      {doc.canvas.linkMargins ? <Link2 size={11} /> : <Unlink2 size={11} />}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  id="canvas-gutter-slider"
+                  className="range"
+                  type="range"
+                  min={0}
+                  max={20}
+                  step={0.5}
+                  value={doc.canvas.gutterMm}
+                  onChange={(e) =>
+                    updateCanvas({ gutterMm: Number(e.target.value) }, 'Adjust spacing', 'gutter')
+                  }
+                />
+              </div>
+
+              {!doc.canvas.linkMargins && (
+                <div className="field">
+                  <div className="field-label">
+                    <span>Outer Margin</span>
+                    <span className="mono">{doc.canvas.outerMarginMm.toFixed(1)} mm</span>
+                  </div>
+                  <input
+                    className="range"
+                    type="range"
+                    min={0}
+                    max={30}
+                    step={0.5}
+                    value={doc.canvas.outerMarginMm}
+                    onChange={(e) =>
+                      updateCanvas(
+                        { outerMarginMm: Number(e.target.value) },
+                        'Adjust outer margin',
+                        'margin'
+                      )
+                    }
+                  />
+                </div>
+              )}
+
+              {!doc.activeTemplateId && doc.frames.length > 1 && (
+                <button
+                  className="btn btn-sm btn-ghost"
+                  style={{ alignSelf: 'flex-start', paddingLeft: 0 }}
+                  onClick={() => generateBsp(doc.frames.length || 4)}
+                >
+                  Re-apply spacing to current layout
+                </button>
+              )}
+            </div>
+
+            {/* Templates (collapsible, open by default) */}
+            <Disclosure
+              title="Templates"
+              open={Boolean(ui.disclosures.canvasTemplates)}
+              onToggle={() => toggleDisclosure('canvasTemplates')}
+              rightSlot={<span className="mono" style={{ fontSize: 10 }}>{LAYOUT_TEMPLATES.length}</span>}
+            >
+              <div className="template-grid">
+                {LAYOUT_TEMPLATES.map((tpl) => {
+                  const previewSlots = tpl.build({
+                    ...doc.canvas,
+                    gutterMm: Math.max(4, doc.canvas.gutterMm),
+                    outerMarginMm: Math.max(4, doc.canvas.outerMarginMm),
+                  });
+                  return (
+                    <button
+                      key={tpl.id}
+                      className={`template-card ${doc.activeTemplateId === tpl.id ? 'active' : ''}`}
+                      title={`${tpl.name} — ${tpl.description}`}
+                      onClick={() => applyTemplate(tpl.id)}
+                    >
+                      <svg viewBox="0 0 40 28" width="40" height="28" aria-hidden="true">
+                        <rect
+                          x="0.5"
+                          y="0.5"
+                          width="39"
+                          height="27"
+                          rx="2"
+                          fill="var(--bg-panel)"
+                          stroke="var(--border-default)"
+                        />
+                        {previewSlots.map((s, i) => (
+                          <rect
+                            key={i}
+                            x={s.x * 40}
+                            y={s.y * 28}
+                            width={Math.max(1, s.w * 40)}
+                            height={Math.max(1, s.h * 28)}
+                            rx="1"
+                            fill="var(--accent)"
+                            fillOpacity={tpl.category === 'Overlap' ? 0.65 : 0.85}
+                            stroke="var(--bg-panel)"
+                            strokeWidth={tpl.category === 'Overlap' ? 0.7 : 0}
+                          />
+                        ))}
+                      </svg>
+                      <span className="template-name">{tpl.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Disclosure>
+
+            {/* Phased Layout Generator (hidden in disclosure to keep UI clean) */}
+            <Disclosure
+              title="Layout Generator"
+              open={Boolean(ui.disclosures.canvasGenerator)}
+              onToggle={() => toggleDisclosure('canvasGenerator')}
+            >
+              <div className="field">
+                <div className="field-label">
+                  <span>Frame Count</span>
+                  <span className="mono">{genCount} slots</span>
+                </div>
+                <input
+                  className="range"
+                  type="range"
+                  min={1}
+                  max={12}
+                  step={1}
+                  value={genCount}
+                  onChange={(e) => setGenCount(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="field">
+                <span className="field-label">Harmonious Ratios (Phase 2)</span>
+                <select
+                  id="generator-ratio-preset"
+                  className="select"
+                  value={doc.ratioComboId ?? RATIO_COMBO_PRESETS[0].id}
+                  onChange={(e) => {
+                    const preset = RATIO_COMBO_PRESETS.find((r) => r.id === e.target.value);
+                    if (preset) {
+                      setCustomRatios(preset.labels);
+                      shuffleHarmonious(genCount, preset.ratios, preset.id);
+                    }
+                  }}
+                >
+                  {RATIO_COMBO_PRESETS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.labels.join(', ')})
+                    </option>
+                  ))}
+                </select>
+                <div className="chip-row" style={{ marginTop: 4 }}>
+                  {ALLOWED_RATIO_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      id={`ratio-chip-${opt.id.replace(':', 'x')}`}
+                      className={`chip ${customRatios.includes(opt.label) ? 'active' : ''}`}
+                      onClick={() => toggleCustomRatio(opt.label)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="toggle-row">
+                <span>Auto-match photo orientation</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ui.autoMatchOrientation}
+                  className={`toggle-switch ${ui.autoMatchOrientation ? 'on' : ''}`}
+                  onClick={() => updateUi({ autoMatchOrientation: !ui.autoMatchOrientation })}
+                />
+              </label>
+
+              <div className="field-grid-2">
+                <button className="btn btn-sm" onClick={() => generateBsp(genCount)}>
+                  BSP Random (P1)
+                </button>
+                <button
+                  id="btn-shuffle-p2"
+                  className="btn btn-sm"
+                  onClick={() => shuffleHarmonious(genCount, activeAllowedRatioValues)}
+                >
+                  <Shuffle size={12} />
+                  Shuffle (P2)
+                </button>
+              </div>
+
+              <button className="btn btn-sm btn-primary btn-full" onClick={smartCompose}>
+                <Sparkles size={13} />
+                Smart Compose (Phase 3)
+              </button>
+            </Disclosure>
+
+            {/* Layers List (solves buried overlapping frame selection frustration) */}
+            <Disclosure
+              title="Layers"
+              open={Boolean(ui.disclosures.canvasLayers)}
+              onToggle={() => toggleDisclosure('canvasLayers')}
+              rightSlot={<span className="mono" style={{ fontSize: 10 }}>{doc.frames.length}</span>}
+            >
+              {sortedLayers.length === 0 ? (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No frames on canvas.</div>
+              ) : (
+                <div className="layer-list">
+                  {sortedLayers.map((f, idx) => {
+                    const p = f.image ? photosById[f.image.photoId] : undefined;
+                    return (
+                      <div
+                        key={f.id}
+                        className={`layer-item ${selectedFrameId === f.id ? 'active' : ''}`}
+                        onClick={() => setSelectedFrameId(f.id)}
+                      >
+                        {p && !p.missing ? (
+                          <img className="layer-thumb" src={getImageUrl(p.id, 'thumb')} alt="" />
+                        ) : (
+                          <div className="layer-thumb-empty" />
+                        )}
+                        <div className="layer-info">
+                          <span className="layer-name">
+                            {p ? p.filename : `Empty Frame ${sortedLayers.length - idx}`}
+                          </span>
+                          <span className="layer-sub">
+                            z:{f.zIndex} • {Math.round(f.w * doc.canvas.widthMm)}×
+                            {Math.round(f.h * doc.canvas.heightMm)} mm
+                          </span>
+                        </div>
+                        <button
+                          className="btn btn-ghost btn-sm btn-icon"
+                          title="Bring forward"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            reorderFrame(f.id, 'forward');
+                          }}
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          className="btn btn-ghost btn-sm btn-icon"
+                          title="Send backward"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            reorderFrame(f.id, 'backward');
+                          }}
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {doc.frames.length > 0 && (
+                <button
+                  className="btn btn-sm btn-danger btn-full"
+                  onClick={clearAllFrames}
+                >
+                  Clear All Frames
+                </button>
+              )}
+            </Disclosure>
+          </>
+        ) : !selectedFrame ? (
+          <div className="inspector-section" style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '32px 16px' }}>
+            <div>Select a frame on the canvas to adjust aspect ratio, layers, rotation, and crop.</div>
+            <div style={{ fontSize: 11, marginTop: 6 }}>
+              Tip: <span className="status-kbd">Alt+Click</span> cycles buried overlapping frames.
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Selected Frame Aspect Ratio & Flip */}
+            <div className="inspector-section">
+              <div className="section-title">
+                <span>Frame Shape</span>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  style={{ height: 22, padding: '0 6px' }}
+                  onClick={() => flipFrame(selectedFrame.id)}
+                  title="Flip W ↔ H (W)"
+                >
+                  <FlipHorizontal2 size={12} />
+                  Flip W↔H
+                </button>
+              </div>
+
+              <div className="preset-chip-grid">
+                {FRAME_ASPECT_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    className={`ratio-btn ${selectedFrame.aspectLock === p.id ? 'active' : ''}`}
+                    onClick={() => setFrameAspect(selectedFrame.id, p.id)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="field">
+                <div className="field-label">
+                  <span>Corner Radius</span>
+                  <span className="mono">{selectedFrame.cornerRadiusMm.toFixed(1)} mm</span>
+                </div>
+                <input
+                  className="range"
+                  type="range"
+                  min={0}
+                  max={25}
+                  step={0.5}
+                  value={selectedFrame.cornerRadiusMm}
+                  onChange={(e) =>
+                    updateSelectedFrame(
+                      (f) => ({ ...f, cornerRadiusMm: Number(e.target.value) }),
+                      'Adjust corner radius',
+                      `radius:${selectedFrame.id}`
+                    )
+                  }
+                />
+              </div>
+
+              <div className="field">
+                <span className="field-label">Layer Order (z-index: {selectedFrame.zIndex})</span>
+                <div className="field-grid-4">
+                  <button
+                    className="btn btn-sm btn-icon"
+                    title="Send to Back ({)"
+                    onClick={() => reorderFrame(selectedFrame.id, 'back')}
+                  >
+                    <ArrowDownToLine size={13} />
+                  </button>
+                  <button
+                    className="btn btn-sm btn-icon"
+                    title="Send Backward ([)"
+                    onClick={() => reorderFrame(selectedFrame.id, 'backward')}
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                  <button
+                    className="btn btn-sm btn-icon"
+                    title="Bring Forward (])"
+                    onClick={() => reorderFrame(selectedFrame.id, 'forward')}
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    className="btn btn-sm btn-icon"
+                    title="Bring to Front (})"
+                    onClick={() => reorderFrame(selectedFrame.id, 'front')}
+                  >
+                    <ArrowUpToLine size={13} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Inner Image Controls */}
+            {selectedFrame.image && selectedPhoto && !selectedPhoto.missing && selectedTransform ? (
+              <div className="inspector-section">
+                <div className="section-title">
+                  <span>Inner Image</span>
+                  <span className="mono" style={{ fontSize: 10 }}>
+                    {selectedPhoto.width}×{selectedPhoto.height}
+                  </span>
+                </div>
+
+                {(() => {
+                  const status = getDpiStatus(
+                    selectedTransform.effectiveDpi,
+                    settings.dpiWarnThreshold,
+                    settings.dpiInfoThreshold
+                  );
+                  return (
+                    <div className={`dpi-meter ${status}`}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        {status === 'ok' ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+                        {status === 'ok'
+                          ? 'Print Quality Optimal'
+                          : status === 'info'
+                            ? 'Moderate Resolution'
+                            : 'Low Print Resolution'}
+                      </span>
+                      <span className="mono">{Math.round(selectedTransform.effectiveDpi)} DPI</span>
+                    </div>
+                  );
+                })()}
+
+                <div className="field-grid-2">
+                  <button
+                    className={`btn btn-sm ${editingFrameId === selectedFrame.id ? 'active' : ''}`}
+                    onClick={() =>
+                      editingFrameId === selectedFrame.id
+                        ? exitImageEdit()
+                        : enterImageEdit(selectedFrame.id)
+                    }
+                  >
+                    <Crop size={13} />
+                    {editingFrameId === selectedFrame.id ? 'Done Crop' : 'Edit Crop'}
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => startSwapMode(selectedFrame.id)}
+                  >
+                    <ArrowLeftRight size={13} />
+                    Swap Photo
+                  </button>
+                </div>
+
+                <div className="field">
+                  <div className="field-label">
+                    <span>Rotation</span>
+                    <span className="mono">
+                      {selectedFrame.image.rotation90}°
+                      {selectedFrame.image.fineRotationDeg !== 0
+                        ? ` ${selectedFrame.image.fineRotationDeg > 0 ? '+' : ''}${selectedFrame.image.fineRotationDeg.toFixed(1)}°`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="field-grid-2">
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => rotateFrameImage90(selectedFrame.id, -90)}
+                    >
+                      <RotateCcw size={13} />
+                      −90°
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => rotateFrameImage90(selectedFrame.id, 90)}
+                    >
+                      <RotateCw size={13} />
+                      +90°
+                    </button>
+                  </div>
+                  <input
+                    id="frame-fine-rotate-slider"
+                    className="range"
+                    style={{ marginTop: 4 }}
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={0.5}
+                    value={selectedFrame.image.fineRotationDeg}
+                    onChange={(e) =>
+                      updateSelectedFrame(
+                        (f) => ({
+                          ...f,
+                          image: f.image
+                            ? { ...f.image, fineRotationDeg: Number(e.target.value) }
+                            : null,
+                        }),
+                        'Fine rotate image',
+                        `frot:${selectedFrame.id}`
+                      )
+                    }
+                  />
+                </div>
+
+                <div className="field">
+                  <div className="field-label">
+                    <span>Zoom</span>
+                    <span className="mono">{Math.round(selectedTransform.zoom * 100)}%</span>
+                  </div>
+                  <input
+                    id="frame-zoom-slider"
+                    className="range"
+                    type="range"
+                    min={selectedFrame.image.coverLock ? 1 : 0.2}
+                    max={4}
+                    step={0.02}
+                    value={selectedTransform.zoom}
+                    onChange={(e) =>
+                      updateSelectedFrame(
+                        (f) => ({
+                          ...f,
+                          image: f.image ? { ...f.image, zoom: Number(e.target.value) } : null,
+                        }),
+                        'Zoom image',
+                        `zoom:${selectedFrame.id}`
+                      )
+                    }
+                  />
+                </div>
+
+                <div className="field-grid-2">
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => resetFrameImage(selectedFrame.id)}
+                  >
+                    Reset / Auto-Fit
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => clearFrameImage(selectedFrame.id)}
+                  >
+                    Remove Photo
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="inspector-section" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                Drag any photo from the Media Tray into this frame to fill it.
+              </div>
+            )}
+
+            {/* Collapsible Exact Position/Size */}
+            <Disclosure
+              title="Exact Position & Size"
+              open={Boolean(ui.disclosures.framePosition)}
+              onToggle={() => toggleDisclosure('framePosition')}
+            >
+              <div className="field-grid-2">
+                <div className="field">
+                  <span className="field-label">X ({unitSuffix})</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    step={unit === 'px' ? 5 : 0.5}
+                    value={Number(mmToUnit(selectedFrame.x * doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(1))}
+                    onChange={(e) => {
+                      const mm = unitToMm(Number(e.target.value), unit, doc.canvas.dpi);
+                      updateSelectedFrame(
+                        (f) => ({ ...f, x: mm / doc.canvas.widthMm }),
+                        'Move frame X',
+                        `fx:${selectedFrame.id}`
+                      );
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <span className="field-label">Y ({unitSuffix})</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    step={unit === 'px' ? 5 : 0.5}
+                    value={Number(mmToUnit(selectedFrame.y * doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(1))}
+                    onChange={(e) => {
+                      const mm = unitToMm(Number(e.target.value), unit, doc.canvas.dpi);
+                      updateSelectedFrame(
+                        (f) => ({ ...f, y: mm / doc.canvas.heightMm }),
+                        'Move frame Y',
+                        `fy:${selectedFrame.id}`
+                      );
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <span className="field-label">W ({unitSuffix})</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    min={1}
+                    step={unit === 'px' ? 5 : 0.5}
+                    value={Number(mmToUnit(selectedFrame.w * doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(1))}
+                    onChange={(e) => {
+                      const mm = Math.max(5, unitToMm(Number(e.target.value), unit, doc.canvas.dpi));
+                      updateSelectedFrame(
+                        (f) => ({ ...f, w: mm / doc.canvas.widthMm }),
+                        'Resize frame W',
+                        `fw:${selectedFrame.id}`
+                      );
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <span className="field-label">H ({unitSuffix})</span>
+                  <input
+                    className="input mono"
+                    type="number"
+                    min={1}
+                    step={unit === 'px' ? 5 : 0.5}
+                    value={Number(mmToUnit(selectedFrame.h * doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(1))}
+                    onChange={(e) => {
+                      const mm = Math.max(5, unitToMm(Number(e.target.value), unit, doc.canvas.dpi));
+                      updateSelectedFrame(
+                        (f) => ({ ...f, h: mm / doc.canvas.heightMm }),
+                        'Resize frame H',
+                        `fh:${selectedFrame.id}`
+                      );
+                    }}
+                  />
+                </div>
+              </div>
+            </Disclosure>
+
+            {/* Collapsible Advanced Image Controls */}
+            {selectedFrame.image && (
+              <Disclosure
+                title="Advanced Image"
+                open={Boolean(ui.disclosures.frameAdvancedImage)}
+                onToggle={() => toggleDisclosure('frameAdvancedImage')}
+              >
+                <label className="toggle-row">
+                  <span>Cover-Lock (prevent corner voids)</span>
+                  <button
+                    id="toggle-cover-lock"
+                    type="button"
+                    role="switch"
+                    aria-checked={selectedFrame.image.coverLock}
+                    className={`toggle-switch ${selectedFrame.image.coverLock ? 'on' : ''}`}
+                    onClick={() =>
+                      updateSelectedFrame(
+                        (f) => ({
+                          ...f,
+                          image: f.image
+                            ? { ...f.image, coverLock: !f.image.coverLock }
+                            : null,
+                        }),
+                        'Toggle Cover-Lock'
+                      )
+                    }
+                  />
+                </label>
+                <div className="field-grid-2">
+                  <div className="field">
+                    <span className="field-label">Pan X (%)</span>
+                    <input
+                      className="input mono"
+                      type="number"
+                      step={1}
+                      value={Math.round((selectedTransform?.panX ?? 0) * 100)}
+                      onChange={(e) =>
+                        updateSelectedFrame(
+                          (f) => ({
+                            ...f,
+                            image: f.image
+                              ? { ...f.image, panX: Number(e.target.value) / 100 }
+                              : null,
+                          }),
+                          'Adjust pan X',
+                          `px:${selectedFrame.id}`
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <span className="field-label">Pan Y (%)</span>
+                    <input
+                      className="input mono"
+                      type="number"
+                      step={1}
+                      value={Math.round((selectedTransform?.panY ?? 0) * 100)}
+                      onChange={(e) =>
+                        updateSelectedFrame(
+                          (f) => ({
+                            ...f,
+                            image: f.image
+                              ? { ...f.image, panY: Number(e.target.value) / 100 }
+                              : null,
+                          }),
+                          'Adjust pan Y',
+                          `py:${selectedFrame.id}`
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              </Disclosure>
+            )}
+
+            <div className="inspector-section">
+              <button
+                className="btn btn-sm btn-danger btn-full"
+                onClick={() => deleteFrame(selectedFrame.id)}
+              >
+                <Trash2 size={13} />
+                Delete Frame
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+};

@@ -1,0 +1,427 @@
+.canvas-workspace {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-desk);
+}
+
+.canvas-workspace.panning {
+  cursor: grabbing;
+}
+
+.canvas-workspace.space-ready {
+  cursor: grab;
+}
+
+.canvas-workspace.swap-mode {
+  cursor: crosshair;
+}
+
+.canvas-desk-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+
+/* Actual Physical Collage Page */
+.collage-paper {
+  position: relative;
+  box-shadow: var(--shadow-paper);
+  border-radius: 1px;
+  overflow: visible;
+  transition: background-color 140ms var(--ease);
+}
+
+.collage-paper-clip {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Subtle outer margin dashed guide when dragging or hovering margins */
+.margin-guide-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 90;
+}
+
+.margin-guide-box {
+  position: absolute;
+  border: 1px dashed rgba(56, 189, 248, 0.35);
+}
+
+/* Image Edit Mode Backdrop (dims desk + inactive frames while keeping active frame & Inspector bright) */
+.image-edit-dim {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-image-edit-dim);
+  z-index: 20;
+  pointer-events: none;
+}
+
+.collage-paper.editing-active .collage-frame:not(.editing-image) {
+  filter: brightness(0.42);
+  pointer-events: none;
+}
+
+/* Individual Frame */
+.collage-frame {
+  position: absolute;
+  box-sizing: border-box;
+  cursor: move;
+  outline: none;
+}
+
+.collage-frame.empty {
+  background: rgba(128, 136, 150, 0.14);
+  border: 1.5px dashed rgba(128, 136, 150, 0.48);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: rgba(128, 136, 150, 0.85);
+  font-size: 11px;
+  font-weight: 500;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+
+.collage-frame.empty:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.collage-frame.drag-target {
+  box-shadow: 0 0 0 3px var(--accent) inset, 0 0 0 2px var(--accent) !important;
+}
+
+.collage-frame.swap-source {
+  box-shadow: 0 0 0 3px var(--warn) !important;
+}
+
+.collage-frame.swap-candidate:hover {
+  box-shadow: 0 0 0 3px var(--success) !important;
+  cursor: pointer;
+}
+
+.collage-frame.selected {
+  z-index: 60 !important;
+}
+
+.collage-frame.editing-image {
+  z-index: 70 !important;
+  cursor: grab;
+}
+
+.collage-frame.editing-image:active {
+  cursor: grabbing;
+}
+
+.frame-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.frame-image-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.frame-image-ghost {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  transform-origin: center center;
+  opacity: 0.36;
+  filter: saturate(0.75);
+  z-index: 1;
+}
+
+/* Frame Selection Border (Frame Mode) */
+.frame-selection-ring {
+  position: absolute;
+  inset: -1px;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+  z-index: 12;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.frame-selection-ring.editing {
+  border-color: #f59e0b;
+  border-style: solid;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 0 0 4px rgba(245, 158, 11, 0.25);
+}
+
+/* Rule of thirds grid shown cleanly inside Image Edit Mode */
+.thirds-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 11;
+}
+
+.thirds-grid::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.45) 33.333%, transparent calc(33.333% + 0.5px)),
+    linear-gradient(to right, transparent calc(66.666% - 0.5px), rgba(255, 255, 255, 0.45) 66.666%, transparent calc(66.666% + 0.5px)),
+    linear-gradient(to bottom, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.45) 33.333%, transparent calc(33.333% + 0.5px)),
+    linear-gradient(to bottom, transparent calc(66.666% - 0.5px), rgba(255, 255, 255, 0.45) 66.666%, transparent calc(66.666% + 0.5px));
+}
+
+/* Resize Handles (Frame Mode only) */
+.resize-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: #fff;
+  border: 2px solid var(--accent);
+  border-radius: 2px;
+  z-index: 15;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.resize-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.resize-handle.n  { left: 50%; top: 0; cursor: ns-resize; width: 14px; height: 7px; border-radius: 4px; }
+.resize-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.resize-handle.e  { left: 100%; top: 50%; cursor: ew-resize; width: 7px; height: 14px; border-radius: 4px; }
+.resize-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.resize-handle.s  { left: 50%; top: 100%; cursor: ns-resize; width: 14px; height: 7px; border-radius: 4px; }
+.resize-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.resize-handle.w  { left: 0; top: 50%; cursor: ew-resize; width: 7px; height: 14px; border-radius: 4px; }
+
+/* Floating Quick Action Pill above Selected Frame */
+.frame-quick-bar {
+  position: absolute;
+  left: 50%;
+  top: -36px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-floating);
+  z-index: 80;
+  white-space: nowrap;
+}
+
+.frame-quick-bar.inside-top {
+  top: 8px;
+}
+
+.fq-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 23px;
+  min-width: 23px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.fq-btn:hover {
+  background: var(--bg-panel-hover);
+}
+
+.fq-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.fq-btn.edit-pill {
+  background: #f59e0b;
+  color: #111;
+  font-weight: 600;
+}
+
+.fq-btn.danger:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+.fq-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-default);
+  margin: 0 2px;
+}
+
+/* Effective DPI Warning Badge on Frame */
+.frame-dpi-badge {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  z-index: 10;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.frame-dpi-badge.warning {
+  background: rgba(220, 38, 38, 0.92);
+  color: #fff;
+}
+
+.frame-dpi-badge.info {
+  background: rgba(217, 119, 6, 0.92);
+  color: #fff;
+}
+
+/* Missing Photo Frame Placeholder */
+.frame-missing-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: rgba(220, 38, 38, 0.14);
+  color: #fee2e2;
+  padding: 12px;
+  text-align: center;
+  font-size: 11px;
+}
+
+/* Snap Guides Overlay */
+.snap-guides-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 95;
+}
+
+.snap-line {
+  position: absolute;
+  background: var(--guide-line);
+}
+
+.snap-line.gutter {
+  background: var(--guide-gutter);
+}
+
+.snap-line.equal-gap {
+  background: var(--guide-equal);
+}
+
+.snap-gap-badge {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--guide-gutter);
+  color: #111;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+
+.snap-gap-badge.equal-gap {
+  background: var(--guide-equal);
+  color: #062b1d;
+}
+
+/* Canvas Corner Controls (Zoom pill) */
+.canvas-zoom-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-floating);
+  z-index: 30;
+}
+
+.zoom-pct-btn {
+  min-width: 48px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border-radius: var(--radius-full);
+}
+
+.zoom-pct-btn:hover {
+  background: var(--bg-panel-hover);
+}
+
+/* Active Swap Mode Banner */
+.swap-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  background: var(--warn);
+  color: #141414;
+  font-weight: 600;
+  font-size: 12px;
+  box-shadow: var(--shadow-floating);
+  z-index: 85;
+}
+
+.edit-mode-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  background: var(--bg-menu);
+  border: 1px solid rgba(245, 158, 11, 0.6);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--shadow-floating);
+  z-index: 85;
+}

@@ -1,0 +1,385 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Crop,
+  FlipHorizontal2,
+  ImagePlus,
+  Link2Off,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+} from 'lucide-react';
+import { computeImageTransform, getDpiStatus } from '@shared/geometry';
+import type { ResizeHandle } from '@shared/snapping';
+import type { Frame } from '@shared/types';
+import { getImageUrl, uploadPhotosApi } from '../api/client';
+import { useCollage } from '../state/store';
+
+interface FrameViewProps {
+  frame: Frame;
+  canvasWidthPx: number;
+  canvasHeightPx: number;
+  onStartMove: (e: React.PointerEvent, frame: Frame) => void;
+  onStartResize: (e: React.PointerEvent, frame: Frame, handle: ResizeHandle) => void;
+  onStartPan: (e: React.PointerEvent, frame: Frame) => void;
+  onWheelImage: (e: React.WheelEvent, frame: Frame) => void;
+  onFrameClick: (e: React.MouseEvent, frame: Frame) => void;
+}
+
+const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+
+export const FrameView: React.FC<FrameViewProps> = ({
+  frame,
+  canvasWidthPx,
+  canvasHeightPx,
+  onStartMove,
+  onStartResize,
+  onStartPan,
+  onWheelImage,
+  onFrameClick,
+}) => {
+  const {
+    doc,
+    photosById,
+    selectedFrameId,
+    editingFrameId,
+    swapSourceFrameId,
+    settings,
+    fullscreen,
+    canvasZoom,
+    enterImageEdit,
+    exitImageEdit,
+    rotateFrameImage90,
+    startSwapMode,
+    swapFrames,
+    flipFrame,
+    deleteFrame,
+    placePhotoInFrame,
+    setLibrary,
+    pushToast,
+    setContextMenu,
+    setActiveModal,
+  } = useCollage();
+
+  const [dragTarget, setDragTarget] = useState(false);
+
+  const isSelected = selectedFrameId === frame.id;
+  const isEditing = editingFrameId === frame.id;
+  const isSwapSource = swapSourceFrameId === frame.id;
+  const isSwapCandidate = Boolean(swapSourceFrameId && swapSourceFrameId !== frame.id);
+
+  const photo = frame.image ? photosById[frame.image.photoId] : undefined;
+  const framePxW = frame.w * canvasWidthPx;
+  const framePxH = frame.h * canvasHeightPx;
+  const borderRadiusPx =
+    frame.cornerRadiusMm > 0
+      ? Math.min(framePxW / 2, framePxH / 2, (frame.cornerRadiusMm / doc.canvas.widthMm) * canvasWidthPx)
+      : 0;
+
+  const transform =
+    frame.image && photo && !photo.missing
+      ? computeImageTransform(frame, doc.canvas, photo.width, photo.height)
+      : null;
+
+  const dpiStatus = transform
+    ? getDpiStatus(transform.effectiveDpi, settings.dpiWarnThreshold, settings.dpiInfoThreshold)
+    : 'ok';
+
+  // Use sharper `hi` preview tier automatically when deeply zoomed in
+  const imageTier: 'preview' | 'hi' =
+    transform && (canvasZoom > 1.35 || transform.zoom > 1.6) ? 'hi' : 'preview';
+
+  const imgCssStyle: React.CSSProperties | undefined = transform
+    ? {
+        width: `${transform.displayWNorm * canvasWidthPx}px`,
+        height: `${transform.displayHNorm * canvasHeightPx}px`,
+        transform: `translate(-50%, -50%) translate(${transform.panX * framePxW}px, ${transform.panY * framePxH}px) rotate(${transform.angleDeg}deg)`,
+      }
+    : undefined;
+
+  const quickBarInside = frame.y * canvasHeightPx < 44;
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (
+      e.dataTransfer.types.includes('application/x-folio-photo') ||
+      e.dataTransfer.types.includes('application/x-folio-swap') ||
+      e.dataTransfer.types.includes('Files')
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragTarget(true);
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragTarget(false);
+    const swapId = e.dataTransfer.getData('application/x-folio-swap');
+    if (swapId && swapId !== frame.id) {
+      swapFrames(swapId, frame.id);
+      return;
+    }
+    const photoId = e.dataTransfer.getData('application/x-folio-photo');
+    if (photoId) {
+      placePhotoInFrame(frame.id, photoId);
+      return;
+    }
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      try {
+        const res = await uploadPhotosApi(e.dataTransfer.files);
+        if (res.photos.length > 0) {
+          setLibrary(res.photos, undefined, true);
+          placePhotoInFrame(frame.id, res.photos[0].id);
+          pushToast(`Imported & placed ${res.photos[0].filename}`, 'success');
+        }
+        if (res.errors.length > 0) {
+          pushToast(`${res.errors.length} file(s) could not be decoded`, 'warn');
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Upload failed', 'error');
+      }
+    }
+  };
+
+  return (
+    <div
+      className={[
+        'collage-frame',
+        !frame.image ? 'empty' : '',
+        isSelected ? 'selected' : '',
+        isEditing ? 'editing-image' : '',
+        dragTarget ? 'drag-target' : '',
+        isSwapSource ? 'swap-source' : '',
+        isSwapCandidate ? 'swap-candidate' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      data-frame-id={frame.id}
+      data-selected={isSelected ? 'true' : 'false'}
+      data-editing={isEditing ? 'true' : 'false'}
+      style={{
+        left: `${frame.x * 100}%`,
+        top: `${frame.y * 100}%`,
+        width: `${frame.w * 100}%`,
+        height: `${frame.h * 100}%`,
+        zIndex: frame.zIndex,
+        borderRadius: borderRadiusPx > 0 ? `${borderRadiusPx}px` : undefined,
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        if (isSwapCandidate || e.altKey) {
+          e.stopPropagation();
+          return;
+        }
+        if (isEditing && frame.image && photo && !photo.missing) {
+          onStartPan(e, frame);
+        } else {
+          onStartMove(e, frame);
+        }
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onFrameClick(e, frame);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        if (frame.image && photo && !photo.missing) {
+          if (isEditing) exitImageEdit();
+          else enterImageEdit(frame.id);
+        }
+      }}
+      onWheel={(e) => {
+        if (isEditing) onWheelImage(e, frame);
+      }}
+      onDragOver={handleDragOver}
+      onDragLeave={() => setDragTarget(false)}
+      onDrop={(e) => void handleDrop(e)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setContextMenu({
+          kind: 'frame',
+          x: e.clientX,
+          y: e.clientY,
+          frameId: frame.id,
+        });
+      }}
+    >
+      {/* Translucent ghost overflow image in Image Edit Mode showing uncropped area */}
+      {isEditing && transform && photo && !photo.missing && (
+        <img
+          src={getImageUrl(photo.id, imageTier)}
+          alt=""
+          aria-hidden="true"
+          className="frame-image-ghost"
+          style={imgCssStyle}
+          draggable={false}
+        />
+      )}
+
+      {/* Main clipped frame content */}
+      <div
+        className="frame-clip"
+        style={{ borderRadius: borderRadiusPx > 0 ? `${borderRadiusPx}px` : undefined }}
+      >
+        {!frame.image ? (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, pointerEvents: 'none' }}>
+            <ImagePlus size={18} strokeWidth={1.6} />
+            <span>Drop photo</span>
+          </div>
+        ) : photo?.missing ? (
+          <div className="frame-missing-placeholder">
+            <Link2Off size={20} />
+            <div style={{ fontWeight: 600 }}>Missing Photo</div>
+            <div style={{ fontSize: 10, opacity: 0.85 }}>{photo.filename}</div>
+            <button
+              className="btn btn-sm"
+              style={{ marginTop: 2 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveModal('relink');
+              }}
+            >
+              Relink…
+            </button>
+          </div>
+        ) : transform && photo ? (
+          <img
+            src={getImageUrl(photo.id, imageTier)}
+            alt={photo.filename}
+            className="frame-image-layer"
+            style={imgCssStyle}
+            draggable={false}
+          />
+        ) : null}
+
+        {isEditing && settings.showRuleOfThirds && <div className="thirds-grid" />}
+
+        {/* Effective DPI warning badge (toggleable in Settings, hidden in Fullscreen preview) */}
+        {!fullscreen &&
+          settings.showDpiWarnings &&
+          transform &&
+          dpiStatus !== 'ok' &&
+          !isEditing && (
+            <div
+              className={`frame-dpi-badge ${dpiStatus}`}
+              data-dpi-badge={dpiStatus}
+              title={`Effective print resolution is ${Math.round(transform.effectiveDpi)} DPI at ${Math.round(
+                transform.frameWidthMm
+              )}×${Math.round(transform.frameHeightMm)} mm`}
+            >
+              <AlertTriangle size={11} />
+              {Math.round(transform.effectiveDpi)} DPI
+            </div>
+          )}
+      </div>
+
+      {/* Crisp Frame Mode / Image Edit Mode selection ring */}
+      {!fullscreen && (isSelected || isEditing) && (
+        <div
+          className={`frame-selection-ring ${isEditing ? 'editing' : ''}`}
+          style={{ borderRadius: borderRadiusPx > 0 ? `${borderRadiusPx}px` : undefined }}
+        />
+      )}
+
+      {/* Resize handles (Frame Mode only — never ambiguous with Image Edit panning) */}
+      {!fullscreen &&
+        isSelected &&
+        !isEditing &&
+        !isSwapCandidate &&
+        HANDLES.map((h) => (
+          <div
+            key={h}
+            className={`resize-handle ${h}`}
+            data-resize-handle={h}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onStartResize(e, frame, h);
+            }}
+          />
+        ))}
+
+      {/* Quick floating toolbar above selected frame */}
+      {!fullscreen && isSelected && !isSwapCandidate && (
+        <div
+          className={`frame-quick-bar ${quickBarInside ? 'inside-top' : ''}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {isEditing ? (
+            <button
+              className="fq-btn edit-pill"
+              onClick={() => exitImageEdit()}
+              title="Exit Image Crop Mode (Esc / Enter)"
+            >
+              Done Cropping
+            </button>
+          ) : frame.image && photo && !photo.missing ? (
+            <button
+              className="fq-btn"
+              onClick={() => enterImageEdit(frame.id)}
+              title="Pan, zoom & crop inner image (double-click or I)"
+            >
+              <Crop size={12} />
+              Crop
+            </button>
+          ) : null}
+
+          {frame.image && photo && !photo.missing && (
+            <>
+              <div className="fq-sep" />
+              <button
+                className="fq-btn"
+                title="Rotate -90° (Shift+R)"
+                onClick={() => rotateFrameImage90(frame.id, -90)}
+              >
+                <RotateCcw size={12} />
+              </button>
+              <button
+                className="fq-btn"
+                title="Rotate +90° (R)"
+                onClick={() => rotateFrameImage90(frame.id, 90)}
+              >
+                <RotateCw size={12} />
+              </button>
+            </>
+          )}
+
+          {!isEditing && (
+            <>
+              <div className="fq-sep" />
+              <button
+                className="fq-btn"
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('application/x-folio-swap', frame.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onClick={() => startSwapMode(frame.id)}
+                title="Swap photo with another frame (click or drag onto target, X)"
+              >
+                <ArrowLeftRight size={12} />
+              </button>
+              <button
+                className="fq-btn"
+                title="Flip frame orientation W ↔ H (W)"
+                onClick={() => flipFrame(frame.id)}
+              >
+                <FlipHorizontal2 size={12} />
+              </button>
+              <button
+                className="fq-btn danger"
+                title="Delete frame (Del)"
+                onClick={() => deleteFrame(frame.id)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

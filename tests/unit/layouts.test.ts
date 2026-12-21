@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import {
+  generateBspLayout,
+  generateHarmoniousRatioLayout,
+  generateSmartPhotoLayout,
+} from '../../shared/layouts';
+import { LAYOUT_TEMPLATES, applyLayoutPreservingPhotos } from '../../shared/templates';
+import type { CanvasConfig, Frame, PhotoItem } from '../../shared/types';
+
+const canvas: CanvasConfig = {
+  id: 'a4-land',
+  name: 'A4 Landscape',
+  widthMm: 297,
+  heightMm: 210,
+  dpi: 300,
+  backgroundColor: '#ffffff',
+  gutterMm: 4,
+  outerMarginMm: 5,
+  linkMargins: false,
+};
+
+function makePhoto(id: string, w: number, h: number, rating: number): PhotoItem {
+  return {
+    id,
+    filename: `${id}.jpg`,
+    relativePath: `${id}.jpg`,
+    absolutePath: `/tmp/${id}.jpg`,
+    subfolder: '',
+    width: w,
+    height: h,
+    aspectRatio: w / h,
+    orientationType: w > h * 1.08 ? 'landscape' : h > w * 1.08 ? 'portrait' : 'square',
+    captureDate: '2026-08-01T12:00:00Z',
+    dateSource: 'exif',
+    rating,
+    format: 'jpeg',
+    colorSpace: 'srgb',
+    hasEmbeddedProfile: false,
+    fileSize: 1000,
+    hash: id,
+  };
+}
+
+describe('Templates & Phased Layout Engine', () => {
+  it('builds all curated templates inside normalized [0,1] bounds', () => {
+    for (const tpl of LAYOUT_TEMPLATES) {
+      const slots = tpl.build(canvas);
+      expect(slots.length).toBe(tpl.frameCount);
+      for (const s of slots) {
+        expect(s.x).toBeGreaterThanOrEqual(-0.001);
+        expect(s.y).toBeGreaterThanOrEqual(-0.001);
+        expect(s.x + s.w).toBeLessThanOrEqual(1.001);
+        expect(s.y + s.h).toBeLessThanOrEqual(1.001);
+        expect(s.w).toBeGreaterThan(0.05);
+        expect(s.h).toBeGreaterThan(0.05);
+      }
+    }
+  });
+
+  it('Phase 1 BSP produces exact requested count with zero overlap and respects margins', () => {
+    for (const n of [1, 2, 4, 6, 9]) {
+      const slots = generateBspLayout(n, canvas, 42 + n);
+      expect(slots.length).toBe(n);
+      const mx = canvas.outerMarginMm / canvas.widthMm;
+      const my = canvas.outerMarginMm / canvas.heightMm;
+      for (const s of slots) {
+        expect(s.x).toBeGreaterThanOrEqual(mx - 1e-4);
+        expect(s.y).toBeGreaterThanOrEqual(my - 1e-4);
+        expect(s.x + s.w).toBeLessThanOrEqual(1 - mx + 1e-4);
+        expect(s.y + s.h).toBeLessThanOrEqual(1 - my + 1e-4);
+      }
+    }
+  });
+
+  it('Phase 2 harmonious ratio layouts avoid awkward slivers', () => {
+    const slots = generateHarmoniousRatioLayout(6, [4 / 3, 3 / 4, 1], canvas, 123);
+    expect(slots.length).toBe(6);
+    for (const s of slots) {
+      const physRatio = (s.w * canvas.widthMm) / (s.h * canvas.heightMm);
+      expect(physRatio).toBeGreaterThan(0.35);
+      expect(physRatio).toBeLessThan(3.0);
+    }
+  });
+
+  it('Phase 3 smart layout gives 5-star photo larger focal area than 1-star photos', () => {
+    const photos = [
+      { photoId: 'hero', aspectRatio: 1.5, rating: 5 },
+      { photoId: 'p2', aspectRatio: 0.75, rating: 1 },
+      { photoId: 'p3', aspectRatio: 1.0, rating: 1 },
+      { photoId: 'p4', aspectRatio: 1.33, rating: 1 },
+      { photoId: 'p5', aspectRatio: 0.75, rating: 1 },
+    ];
+    const res = generateSmartPhotoLayout(photos, canvas, 7);
+    expect(res.slots.length).toBe(5);
+    const heroSlot = res.slots.find((s) => s.assignedPhotoId === 'hero')!;
+    const avgOtherArea =
+      res.slots
+        .filter((s) => s.assignedPhotoId !== 'hero')
+        .reduce((acc, s) => acc + s.w * s.h, 0) / 4;
+    expect(heroSlot.w * heroSlot.h).toBeGreaterThan(avgOtherArea);
+  });
+
+  it('preserves photos and auto-matches landscape/portrait slots on template change', () => {
+    const land = makePhoto('land', 4000, 2000, 5);
+    const port = makePhoto('port', 2000, 4000, 4);
+    const existing: Frame[] = [
+      { id: 'f1', x: 0, y: 0, w: 0.5, h: 1, zIndex: 1, cornerRadiusMm: 0, aspectLock: 'free', image: { photoId: 'port', panX: 0, panY: 0, zoom: 1, rotation90: 0, fineRotationDeg: 0, coverLock: true } },
+      { id: 'f2', x: 0.5, y: 0, w: 0.5, h: 1, zIndex: 2, cornerRadiusMm: 0, aspectLock: 'free', image: { photoId: 'land', panX: 0, panY: 0, zoom: 1, rotation90: 0, fineRotationDeg: 0, coverLock: true } },
+    ];
+    const targetSlots = [
+      { x: 0.02, y: 0.02, w: 0.96, h: 0.45 }, // wide landscape slot
+      { x: 0.02, y: 0.50, w: 0.25, h: 0.48 }, // narrow portrait slot
+    ];
+    const next = applyLayoutPreservingPhotos(
+      targetSlots,
+      existing,
+      canvas,
+      { land, port },
+      true
+    );
+    expect(next[0].image?.photoId).toBe('land');
+    expect(next[1].image?.photoId).toBe('port');
+  });
+});

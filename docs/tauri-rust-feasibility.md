@@ -131,3 +131,7 @@ HEIC in the spike shells out to system `heif-convert` (same first
 choice as the Node pipeline); libheif-rs still to wire up — note the
 VM's custom libheif 1.23 has no matching -dev package, on stock
 Ubuntu 24.04 libheif-dev 1.17 + feature v1_17 applies.
+
+Decision 2026-12-22 (Mathieu): target Linux first, only for now.
+libheif-rs against the system library is acceptable; Windows/macOS
+HEIC packaging is explicitly out of scope.

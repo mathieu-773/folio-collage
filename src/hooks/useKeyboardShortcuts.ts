@@ -200,24 +200,26 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Z-order layer shortcuts
+      // Z-order layer shortcuts. [ ] { } are AltGr combos on Swiss/German
+      // layouts, so PageUp/PageDown/Home/End work as layout-independent
+      // alternatives (forward/backward/front/back).
       if (ctx.selectedFrameId) {
-        if (key === '[') {
+        if (key === '[' || key === 'PageDown') {
           e.preventDefault();
           ctx.reorderFrame(ctx.selectedFrameId, 'backward');
           return;
         }
-        if (key === ']') {
+        if (key === ']' || key === 'PageUp') {
           e.preventDefault();
           ctx.reorderFrame(ctx.selectedFrameId, 'forward');
           return;
         }
-        if (key === '{') {
+        if (key === '{' || key === 'End') {
           e.preventDefault();
           ctx.reorderFrame(ctx.selectedFrameId, 'back');
           return;
         }
-        if (key === '}') {
+        if (key === '}' || key === 'Home') {
           e.preventDefault();
           ctx.reorderFrame(ctx.selectedFrameId, 'front');
           return;

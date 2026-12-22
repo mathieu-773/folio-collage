@@ -525,9 +525,27 @@ export function applyLayoutPreservingPhotos(
   autoMatchOrientation = false,
   preserveFrameIds = false
 ): Frame[] {
-  const placedImages = existingFrames
+  const placed = existingFrames
     .filter((f) => f.image !== null)
-    .map((f) => f.image!);
+    .map((f) => ({
+      image: f.image!,
+      slotRatio: (f.w * canvas.widthMm) / Math.max(0.001, f.h * canvas.heightMm),
+    }));
+  const placedImages = placed.map((p) => p.image);
+
+  // Pan/zoom are composition for the old slot shape. Keep them when the new
+  // slot is similar; reset when the shape changes drastically (wide banner
+  // -> tall column), where carrying a 3x zoom/pan over is just a surprise.
+  // Rotation and Cover-Lock are photo properties and always carry over.
+  const adaptImage = (idx: number, newSlotRatio: number) => {
+    const img = placedImages[idx];
+    const shapeChange = Math.abs(Math.log(newSlotRatio / Math.max(0.001, placed[idx].slotRatio)));
+    return shapeChange > Math.log(1.6)
+      ? { ...img, panX: 0, panY: 0, zoom: 1 }
+      : { ...img };
+  };
+  const newSlotRatio = (i: number) =>
+    (newSlots[i].w * canvas.widthMm) / Math.max(0.001, newSlots[i].h * canvas.heightMm);
 
   const frames: Frame[] = newSlots.map((s, idx) => ({
     id: preserveFrameIds && existingFrames[idx] ? existingFrames[idx].id : createFrameId(),
@@ -545,7 +563,7 @@ export function applyLayoutPreservingPhotos(
 
   if (!autoMatchOrientation || placedImages.length === 1 || frames.length === 1) {
     for (let i = 0; i < Math.min(frames.length, placedImages.length); i++) {
-      frames[i].image = { ...placedImages[i] };
+      frames[i].image = adaptImage(i, newSlotRatio(i));
     }
     return frames;
   }
@@ -571,7 +589,7 @@ export function applyLayoutPreservingPhotos(
   for (let pi = 0; pi < assignment.length; pi++) {
     const si = assignment[pi];
     if (si >= 0 && si < frames.length) {
-      frames[si].image = { ...placedImages[pi] };
+      frames[si].image = adaptImage(pi, slotRatios[si]);
     }
   }
   return frames;

@@ -299,7 +299,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const pushToast = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
     const id = toastSeq.current++;
-    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    setToasts((prev) => [...prev.slice(-1), { id, message, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 2600);
@@ -503,12 +503,12 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           frames: prev.frames.map((f) => {
             if (f.id === idA) {
               const p = fb.image ? photosById[fb.image.photoId] : undefined;
-              const next: Frame = { ...f, image: fb.image ? { ...fb.image, panX: 0, panY: 0 } : null };
+              const next: Frame = { ...f, image: fb.image ? { ...fb.image, panX: 0, panY: 0, zoom: 1 } : null };
               return p && next.image ? clampFrameImage(next, prev.canvas, p.width, p.height) : next;
             }
             if (f.id === idB) {
               const p = fa.image ? photosById[fa.image.photoId] : undefined;
-              const next: Frame = { ...f, image: fa.image ? { ...fa.image, panX: 0, panY: 0 } : null };
+              const next: Frame = { ...f, image: fa.image ? { ...fa.image, panX: 0, panY: 0, zoom: 1 } : null };
               return p && next.image ? clampFrameImage(next, prev.canvas, p.width, p.height) : next;
             }
             return f;
@@ -634,7 +634,10 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           prev.canvas,
           photosById,
           ui.autoMatchOrientation
-        );
+        ).map((f) => {
+          const p = f.image ? photosById[f.image.photoId] : undefined;
+          return p && f.image ? clampFrameImage(f, prev.canvas, p.width, p.height) : f;
+        });
         return { ...prev, frames, layoutSeed: nextSeed, activeTemplateId: null };
       }, 'Shuffle BSP layout');
       setEditingFrameId(null);

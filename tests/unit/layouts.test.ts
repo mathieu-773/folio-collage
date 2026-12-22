@@ -193,4 +193,23 @@ describe('Templates & Phased Layout Engine', () => {
     expect(next[0].image?.photoId).toBe('land');
     expect(next[1].image?.photoId).toBe('port');
   });
+
+  it('resets pan/zoom only when the new slot shape changes drastically', () => {
+    const pano = makePhoto('pano', 8000, 2000, 5);
+    const existing: Frame[] = [
+      { id: 'f1', x: 0.05, y: 0.05, w: 0.9, h: 0.2, zIndex: 1, cornerRadiusMm: 0, aspectLock: 'free', image: { photoId: 'pano', panX: 0.45, panY: 0, zoom: 3, rotation90: 0, fineRotationDeg: 10, coverLock: true } },
+    ];
+    const tall = applyLayoutPreservingPhotos(
+      [{ x: 0.05, y: 0.05, w: 0.2, h: 0.9 }], existing, canvas, { pano }, false
+    );
+    expect(tall[0].image?.zoom).toBe(1);
+    expect(tall[0].image?.panX).toBe(0);
+    expect(tall[0].image?.fineRotationDeg).toBe(10); // photo property, kept
+
+    const similar = applyLayoutPreservingPhotos(
+      [{ x: 0.05, y: 0.05, w: 0.85, h: 0.22 }], existing, canvas, { pano }, false
+    );
+    expect(similar[0].image?.zoom).toBe(3);
+    expect(similar[0].image?.panX).toBe(0.45);
+  });
 });

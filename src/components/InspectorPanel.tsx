@@ -417,6 +417,12 @@ export const InspectorPanel: React.FC = () => {
                     gutterMm: Math.max(4, doc.canvas.gutterMm),
                     outerMarginMm: Math.max(4, doc.canvas.outerMarginMm),
                   });
+                  // Preview follows the page aspect (was fixed 40x28 landscape,
+                  // which distorted every template on portrait pages)
+                  const pvH = Math.min(
+                    52,
+                    Math.max(18, (40 * doc.canvas.heightMm) / Math.max(1, doc.canvas.widthMm))
+                  );
                   return (
                     <button
                       key={tpl.id}
@@ -424,12 +430,12 @@ export const InspectorPanel: React.FC = () => {
                       title={`${tpl.name} — ${tpl.description}`}
                       onClick={() => applyTemplate(tpl.id)}
                     >
-                      <svg viewBox="0 0 40 28" width="40" height="28" aria-hidden="true">
+                      <svg viewBox={`0 0 40 ${pvH}`} width="40" height={pvH} aria-hidden="true">
                         <rect
                           x="0.5"
                           y="0.5"
                           width="39"
-                          height="27"
+                          height={pvH - 1}
                           rx="2"
                           fill="var(--bg-panel)"
                           stroke="var(--border-default)"
@@ -438,9 +444,9 @@ export const InspectorPanel: React.FC = () => {
                           <rect
                             key={i}
                             x={s.x * 40}
-                            y={s.y * 28}
+                            y={s.y * pvH}
                             width={Math.max(1, s.w * 40)}
-                            height={Math.max(1, s.h * 28)}
+                            height={Math.max(1, s.h * pvH)}
                             rx="1"
                             fill="var(--accent)"
                             fillOpacity={tpl.category === 'Overlap' ? 0.65 : 0.85}

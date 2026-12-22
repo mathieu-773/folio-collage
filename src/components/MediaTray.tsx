@@ -105,20 +105,32 @@ export const MediaTray: React.FC = () => {
       if (p.rating < filters.minRating) continue;
 
       const d = new Date(p.captureDate);
-      const yStr = Number.isFinite(d.getFullYear()) ? String(d.getFullYear()) : '';
+      const validDate = !Number.isNaN(d.getTime());
+      const yStr = validDate ? String(d.getFullYear()) : '';
       if (filters.year !== 'all' && yStr !== filters.year) continue;
-      if (filters.month !== 'all' && String(d.getMonth() + 1) !== filters.month) continue;
+      if (filters.month !== 'all' && (!validDate || String(d.getMonth() + 1) !== filters.month)) continue;
       if (filters.aspect !== 'all') {
         // Measured from actual pixel dimensions; ~6% tolerance so
-        // lightly trimmed phone photos still count as their ratio.
+        // lightly trimmed photos still count as their ratio.
         const r = p.width / Math.max(1, p.height);
         const targets: Record<string, number> = {
-          '4:3': 4 / 3, '3:4': 3 / 4, '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1,
+          '4:3': 4 / 3,
+          '3:4': 3 / 4,
+          '3:2': 3 / 2,
+          '2:3': 2 / 3,
+          '16:9': 16 / 9,
+          '9:16': 9 / 16,
+          '1:1': 1,
         };
         const near = Object.values(targets).some((t) => Math.abs(Math.log(r / t)) < 0.06);
         if (filters.aspect === 'other') {
           if (near) continue;
-        } else if (Math.abs(Math.log(r / targets[filters.aspect])) >= 0.06) continue;
+        } else if (
+          !(filters.aspect in targets) ||
+          Math.abs(Math.log(r / targets[filters.aspect])) >= 0.06
+        ) {
+          continue;
+        }
       }
       if (filters.dateFrom) {
         const dayStr = formatShortDate(p.captureDate);
@@ -398,14 +410,14 @@ export const MediaTray: React.FC = () => {
           <div className="filter-field">
             <span className="filter-label">Aspect ratio (measured)</span>
             <div className="chip-row">
-              {(['all', '4:3', '3:4', '16:9', '9:16', '1:1', 'other'] as const).map((a) => (
+              {(['all', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '1:1', 'other'] as const).map((a) => (
                 <button
                   key={a}
                   id={`filter-aspect-${a.replace(':', '-')}`}
                   className={`chip ${filters.aspect === a ? 'active' : ''}`}
                   onClick={() => updateFilters({ aspect: a })}
                 >
-                  {a === 'all' ? 'All' : a === 'other' ? 'Trim/other' : a}
+                  {a === 'all' ? 'All' : a === 'other' ? 'Other' : a}
                 </button>
               ))}
             </div>
@@ -508,6 +520,14 @@ export const MediaTray: React.FC = () => {
               />
             </div>
           </div>
+
+          <button
+            id="btn-reset-filters"
+            className="btn btn-sm btn-ghost btn-full"
+            onClick={resetFilters}
+          >
+            Reset filters
+          </button>
         </div>
       )}
 

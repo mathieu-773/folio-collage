@@ -273,8 +273,24 @@ export function createApiRouter(): express.Router {
         });
       }
       const zip = createZip(files);
+      if (options.saveToPath && options.saveToPath.trim()) {
+        const resolved = path.resolve(options.saveToPath.trim());
+        await fs.mkdir(path.dirname(resolved), { recursive: true });
+        await fs.writeFile(resolved, zip);
+        res.json({
+          ok: true,
+          savedPath: resolved,
+          sizeBytes: zip.length,
+          pageCount: pages.length,
+        });
+        return;
+      }
+      const safeBase = (options.filename || '')
+        .replace(/[^a-zA-Z0-9._-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      const zipName = safeBase ? `${safeBase}-pages.zip` : 'collage-pages.zip';
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="collage-pages.zip"');
+      res.setHeader('Content-Disposition', `attachment; filename="${zipName}"`);
       res.send(zip);
     } catch (err) {
       res.status(500).json({

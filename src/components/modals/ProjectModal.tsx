@@ -18,6 +18,7 @@ export const ProjectModal: React.FC = () => {
     setLibrary,
     currentProjectPath,
     setCurrentProjectPath,
+    clearAutosave,
     pushToast,
   } = useCollage();
 
@@ -46,6 +47,7 @@ export const ProjectModal: React.FC = () => {
       });
       if (res.savedPath) {
         setCurrentProjectPath(res.savedPath);
+        clearAutosave();
         pushToast(`Saved project to ${res.savedPath}`, 'success');
       }
       setActiveModal(null);
@@ -76,6 +78,7 @@ export const ProjectModal: React.FC = () => {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      clearAutosave();
       pushToast('Downloaded project file', 'success');
       setActiveModal(null);
     } catch (err) {

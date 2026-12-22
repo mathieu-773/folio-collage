@@ -101,8 +101,6 @@ const StudioShell: React.FC = () => {
         </div>
       )}
 
-      {!fullscreen && <PageStrip />}
-
       <div className="workbench">
         {!fullscreen && <MediaTray />}
         {!fullscreen && !ui.leftCollapsed && (
@@ -123,7 +121,10 @@ const StudioShell: React.FC = () => {
           </button>
         )}
 
-        <CanvasWorkspace />
+        <div className="canvas-column">
+          <CanvasWorkspace />
+          {!fullscreen && <PageStrip />}
+        </div>
 
         {!fullscreen && ui.rightCollapsed && (
           <button

@@ -302,6 +302,26 @@
   color: #fff;
 }
 
+.collage-frame.locked {
+  cursor: default;
+}
+
+.frame-lock-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  background: rgba(20, 24, 32, 0.82);
+  color: var(--warn);
+  display: grid;
+  place-items: center;
+  z-index: 11;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
 /* Missing Photo Frame Placeholder */
 .frame-missing-placeholder {
   position: absolute;

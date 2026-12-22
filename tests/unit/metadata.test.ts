@@ -18,6 +18,9 @@ describe('parseFilenameDate', () => {
     expect(
       parseFilenameDate('Screenshot_2026-06-19-08-30-00.png')?.toISOString()
     ).toBe('2026-06-19T08:30:00.000Z');
+    expect(parseFilenameDate('scan_1998-07-04_summer.jpg')?.toISOString().slice(0, 10)).toBe(
+      '1998-07-04'
+    );
   });
 
   it('rejects dateless and invalid names', () => {

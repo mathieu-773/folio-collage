@@ -6,9 +6,11 @@ import {
   FlipHorizontal2,
   ImagePlus,
   Link2Off,
+  Lock,
   RotateCcw,
   RotateCw,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
 import type { ResizeHandle } from '@shared/snapping';
@@ -54,6 +56,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
     startSwapMode,
     swapFrames,
     flipFrame,
+    toggleFrameLock,
     deleteFrame,
     placePhotoInFrame,
     setLibrary,
@@ -101,6 +104,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
   const quickBarInside = frame.y * canvasHeightPx < 44;
 
   const handleDragOver = (e: React.DragEvent) => {
+    if (frame.locked) return;
     if (
       e.dataTransfer.types.includes('application/x-folio-photo') ||
       e.dataTransfer.types.includes('application/x-folio-swap') ||
@@ -113,6 +117,12 @@ export const FrameView: React.FC<FrameViewProps> = ({
   };
 
   const handleDrop = async (e: React.DragEvent) => {
+    if (frame.locked) {
+      e.preventDefault();
+      e.stopPropagation();
+      pushToast('Frame is locked — press P to unlock', 'warn');
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     setDragTarget(false);
@@ -148,6 +158,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
       className={[
         'collage-frame',
         !frame.image ? 'empty' : '',
+        frame.locked ? 'locked' : '',
         isSelected ? 'selected' : '',
         isEditing ? 'editing-image' : '',
         dragTarget ? 'drag-target' : '',
@@ -159,6 +170,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
       data-frame-id={frame.id}
       data-selected={isSelected ? 'true' : 'false'}
       data-editing={isEditing ? 'true' : 'false'}
+      data-locked={frame.locked ? 'true' : 'false'}
       style={{
         left: `${frame.x * 100}%`,
         top: `${frame.y * 100}%`,
@@ -257,6 +269,13 @@ export const FrameView: React.FC<FrameViewProps> = ({
 
         {isEditing && settings.showRuleOfThirds && <div className="thirds-grid" />}
 
+        {/* Subtle lock badge on locked frames (hidden in Fullscreen preview) */}
+        {!fullscreen && frame.locked && !isEditing && (
+          <div className="frame-lock-badge" data-lock-badge="true" title="Frame locked (press P to unlock)">
+            <Lock size={12} />
+          </div>
+        )}
+
         {/* Effective DPI warning badge (toggleable in Settings, hidden in Fullscreen preview) */}
         {!fullscreen &&
           settings.showDpiWarnings &&
@@ -284,10 +303,11 @@ export const FrameView: React.FC<FrameViewProps> = ({
         />
       )}
 
-      {/* Resize handles (Frame Mode only — never ambiguous with Image Edit panning) */}
+      {/* Resize handles (Frame Mode only, hidden when locked) */}
       {!fullscreen &&
         isSelected &&
         !isEditing &&
+        !frame.locked &&
         !isSwapCandidate &&
         HANDLES.map((h) => (
           <div
@@ -351,31 +371,43 @@ export const FrameView: React.FC<FrameViewProps> = ({
             <>
               <div className="fq-sep" />
               <button
-                className="fq-btn"
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-folio-swap', frame.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                }}
-                onClick={() => startSwapMode(frame.id)}
-                title="Swap photo with another frame (click or drag onto target, X)"
+                id="fq-btn-lock"
+                className={`fq-btn ${frame.locked ? 'active' : ''}`}
+                title={frame.locked ? 'Unlock frame (P)' : 'Lock frame (P)'}
+                onClick={() => toggleFrameLock(frame.id)}
               >
-                <ArrowLeftRight size={12} />
+                {frame.locked ? <Lock size={12} /> : <Unlock size={12} />}
               </button>
-              <button
-                className="fq-btn"
-                title="Flip frame orientation W ↔ H (W)"
-                onClick={() => flipFrame(frame.id)}
-              >
-                <FlipHorizontal2 size={12} />
-              </button>
-              <button
-                className="fq-btn danger"
-                title="Delete frame (Del)"
-                onClick={() => deleteFrame(frame.id)}
-              >
-                <Trash2 size={12} />
-              </button>
+              {!frame.locked && (
+                <>
+                  <button
+                    className="fq-btn"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/x-folio-swap', frame.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onClick={() => startSwapMode(frame.id)}
+                    title="Swap photo with another frame (click or drag onto target, X)"
+                  >
+                    <ArrowLeftRight size={12} />
+                  </button>
+                  <button
+                    className="fq-btn"
+                    title="Flip frame orientation W ↔ H (W)"
+                    onClick={() => flipFrame(frame.id)}
+                  >
+                    <FlipHorizontal2 size={12} />
+                  </button>
+                  <button
+                    className="fq-btn danger"
+                    title="Delete frame (Del)"
+                    onClick={() => deleteFrame(frame.id)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>

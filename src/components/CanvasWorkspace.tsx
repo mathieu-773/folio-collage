@@ -66,6 +66,7 @@ export const CanvasWorkspace: React.FC = () => {
     addFrameWithPhoto,
     setLibrary,
     setContextMenu,
+    toasts,
     pushToast,
   } = useCollage();
 
@@ -673,6 +674,16 @@ export const CanvasWorkspace: React.FC = () => {
           <Maximize size={12} />
         </button>
       </div>
+
+      {toasts.length > 0 && (
+        <div className="toast-container" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className={`toast ${t.tone}`}>
+              {t.message}
+            </div>
+          ))}
+        </div>
+      )}
     </main>
   );
 };

@@ -21,6 +21,7 @@ import json
 import os
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -33,6 +34,7 @@ def main():
     console_errors = []
     page_errors = []
     failed_requests = []
+    unexpected_dialogs = []
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -44,6 +46,7 @@ def main():
 
         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.on("dialog", lambda d: (unexpected_dialogs.append(f"{d.type}: {d.message}"), d.dismiss()))
         page.on(
             "response",
             lambda res: failed_requests.append(f"{res.status} {res.url}")
@@ -55,6 +58,11 @@ def main():
         page.goto(BASE_URL, wait_until="networkidle")
         page.wait_for_selector(".photo-card", timeout=15000)
         page.wait_for_timeout(800)
+
+        # Single-page project should start with compact page bar inside center column
+        assert page.locator("#page-strip-compact").is_visible(), "Expected compact page bar on single-page startup"
+        assert page.locator("#page-strip-expanded").count() == 0
+        print("[OK] Single-page startup uses compact page bar inside center column")
 
         photo_count = page.locator(".photo-card").count()
         print(f"[OK] Loaded {photo_count} photos in Media Tray")
@@ -108,7 +116,7 @@ def main():
         print(f"[OK] Fuzzy search 'zrmt' matched: {fuzzy_files}")
         page.fill("#media-search-input", "")
 
-        # 4. Open collapsible Filters drawer & test orientation + rating
+        # 4. Open collapsible Filters drawer & test orientation, aspect 3:2, month, and Reset button
         page.click("#btn-toggle-filters")
         page.wait_for_selector("#media-filter-drawer")
         page.click("#filter-orient-portrait")
@@ -121,7 +129,25 @@ def main():
         assert any("trail_portrait" in f for f in portrait_files), "EXIF=6 photo must classify as portrait!"
         assert any("coast_cliff.heic" in f for f in portrait_files), "HEIC photo must classify as portrait!"
         page.screenshot(path=str(OUT_DIR / "02_media_filters.png"))
-        page.click("#filter-orient-all")
+
+        # Verify restored Reset filters button clears orientation
+        assert page.locator("#btn-reset-filters").is_visible(), "Reset filters button must be present"
+        page.click("#btn-reset-filters")
+        page.wait_for_timeout(150)
+        assert page.locator(".photo-card").count() == 9, "Reset filters should restore all 9 photos"
+
+        # Verify DSLR 3:2 measured aspect filter & Month filter exist and function
+        page.click("#filter-aspect-3-2")
+        page.wait_for_timeout(150)
+        aspect_32_count = page.locator(".photo-card").count()
+        print(f"[OK] Aspect 3:2 filter matched {aspect_32_count} photo(s)")
+        page.select_option("#filter-month-select", "8")
+        page.wait_for_timeout(150)
+        month_aug_count = page.locator(".photo-card").count()
+        print(f"[OK] Month=August + 3:2 filter matched {month_aug_count} photo(s)")
+        page.click("#btn-reset-filters")
+        page.wait_for_timeout(150)
+        assert page.locator(".photo-card").count() == 9
         page.click("#btn-toggle-filters")
 
         # 5. Select first hero frame & enter Image Crop Mode (double-click)
@@ -150,6 +176,32 @@ def main():
         page.wait_for_timeout(150)
         print("[OK] Keyboard rotate (`r`) and Undo/Redo verified")
 
+        # 5b. Tab frame cycling & Frame Lock (`P` / badge / handles hidden / Delete guarded)
+        first_id = page.locator('.collage-frame[data-selected="true"]').get_attribute("data-frame-id")
+        page.keyboard.press("Tab")
+        page.wait_for_timeout(150)
+        second_id = page.locator('.collage-frame[data-selected="true"]').get_attribute("data-frame-id")
+        assert first_id and second_id and first_id != second_id, f"Tab should cycle frames ({first_id} -> {second_id})"
+        print(f"[OK] Tab frame cycling verified ({first_id} -> {second_id})")
+
+        frames_before_lock = page.locator(".collage-frame").count()
+        page.keyboard.press("p")
+        page.wait_for_timeout(200)
+        locked_frame = page.locator(f'.collage-frame[data-frame-id="{second_id}"]')
+        assert locked_frame.get_attribute("data-locked") == "true"
+        assert locked_frame.locator('[data-lock-badge="true"]').is_visible()
+        assert locked_frame.locator(".resize-handle").count() == 0, "Resize handles must be hidden when locked"
+        assert page.locator("#fq-btn-lock").is_visible()
+        page.screenshot(path=str(OUT_DIR / "10_locked_frame.png"))
+        page.keyboard.press("Delete")
+        page.wait_for_timeout(150)
+        assert page.locator(".collage-frame").count() == frames_before_lock, "Delete must not remove a locked frame"
+        assert locked_frame.get_attribute("data-selected") == "true", "Locked frame must stay selected after blocked Delete"
+        page.keyboard.press("p")
+        page.wait_for_timeout(150)
+        assert locked_frame.get_attribute("data-locked") != "true"
+        print("[OK] Frame Lock (`P`) badge, handle hiding, Delete guard, and unlock verified")
+
         # 6. Right-click context menu on frame
         hero_frame.click(button="right")
         page.wait_for_selector("#context-menu")
@@ -173,8 +225,18 @@ def main():
         assert page.locator('.photo-card[data-used="true"]').count() == 4
         print("[OK] Shuffle & Smart Compose preserve all 4 placed photos")
 
-        # 8b. Live Gutter Slider reflow on active template
+        # 8a. Templates count filters, Overlap category (Layered Stack), & Auto-adapt switch
         page.click("#tab-inspector-canvas")
+        assert page.locator("#toggle-auto-adapt").is_visible()
+        page.click("#tpl-filter-overlap")
+        page.wait_for_timeout(150)
+        assert page.locator(".template-card", has_text="Layered Stack").is_visible(), "Layered Stack template must remain available!"
+        page.screenshot(path=str(OUT_DIR / "09_templates_filter.png"))
+        page.click("#tpl-filter-all")
+        page.wait_for_timeout(150)
+        print("[OK] Templates count filter chips, Auto-adapt toggle, and Layered Stack verified")
+
+        # 8b. Live Gutter Slider reflow on active template
         page.locator(".template-card", has_text="2 × 2 Grid").click()
         page.wait_for_timeout(200)
         f0_box_before = page.locator(".collage-frame").first.bounding_box()
@@ -280,6 +342,42 @@ def main():
         assert pdf_path.read_bytes()[:5] == b"%PDF-"
         print(f"[OK] Exported print-ready PDF: {dl.suggested_filename} ({pdf_path.stat().st_size:,} bytes)")
 
+        # 11b. Multi-page workflow: Add page -> auto-expands -> inline rename -> cross-page used count -> batch ZIP export
+        page.click("#btn-add-page")
+        page.wait_for_selector("#page-strip-expanded")
+        assert page.locator(".page-thumb").count() == 2
+        # Double-click active second page label for inline rename (must NOT open window.prompt)
+        active_thumb = page.locator(".page-thumb.active")
+        active_thumb.locator(".page-thumb-label").dblclick()
+        rename_input = active_thumb.locator(".page-thumb-input")
+        rename_input.wait_for(state="visible")
+        rename_input.fill("February")
+        rename_input.press("Enter")
+        page.wait_for_timeout(200)
+        assert "February" in active_thumb.locator(".page-thumb-label").inner_text()
+        assert page.locator('.photo-card[data-used="true"]').count() == 4, "Cross-page used count must reflect photos on page 1"
+        page.screenshot(path=str(OUT_DIR / "11_multipage_strip.png"))
+
+        # Batch ZIP export & cross-page preflight warning check
+        page.click("#btn-export")
+        page.wait_for_selector("#export-scope-all")
+        page.click("#export-scope-all")
+        page.wait_for_timeout(150)
+        assert "[Page 1]" in page.locator(".modal-body").inner_text(), "Expected cross-page warning labeled [Page 1]"
+        with page.expect_download(timeout=30000) as zip_dl_info:
+            page.click("#btn-confirm-export")
+        zip_dl = zip_dl_info.value
+        zip_path = OUT_DIR / zip_dl.suggested_filename
+        zip_dl.save_as(str(zip_path))
+        assert zip_dl.suggested_filename.endswith("-pages.zip"), f"Unexpected zip name: {zip_dl.suggested_filename}"
+        with zipfile.ZipFile(str(zip_path), "r") as zf:
+            assert zf.testzip() is None, "Batch ZIP failed integrity check!"
+            names = zf.namelist()
+            assert len(names) == 2, f"Expected 2 files in ZIP, got {names}"
+            assert any("February" in n for n in names), f"Expected renamed page in ZIP, got {names}"
+            assert all(info.date_time[0] >= 2026 for info in zf.infolist()), "ZIP timestamps should be populated"
+        print(f"[OK] Multi-page inline rename & batch ZIP export verified: {zip_dl.suggested_filename} -> {names}")
+
         # 12. Test Fullscreen preview (`f`)
         page.keyboard.press("f")
         page.wait_for_timeout(250)
@@ -290,7 +388,7 @@ def main():
 
         browser.close()
 
-    if console_errors or page_errors or failed_requests:
+    if console_errors or page_errors or failed_requests or unexpected_dialogs:
         print("\n[FAIL] Runtime errors detected:")
         for e in console_errors:
             print("  console:", e)
@@ -298,6 +396,8 @@ def main():
             print("  pageerror:", e)
         for r in failed_requests:
             print("  network:", r)
+        for d in unexpected_dialogs:
+            print("  dialog:", d)
         sys.exit(1)
 
     print("\nALL E2E VERIFICATIONS PASSED WITH ZERO CONSOLE/PAGE/NETWORK ERRORS!")

@@ -11,6 +11,7 @@ import {
   Download,
   FlipHorizontal2,
   ImageOff,
+  Lock,
   Maximize2,
   Plus,
   RotateCcw,
@@ -18,6 +19,7 @@ import {
   Shuffle,
   Sparkles,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import { FRAME_ASPECT_PRESETS } from '@shared/presets';
 import { useCollage } from '../state/store';
@@ -39,6 +41,7 @@ export const ContextMenu: React.FC = () => {
     duplicateFrame,
     clearFrameImage,
     deleteFrame,
+    toggleFrameLock,
     addEmptyFrame,
     shuffleHarmonious,
     smartCompose,
@@ -145,7 +148,7 @@ export const ContextMenu: React.FC = () => {
 
         <button
           className="ctx-item"
-          disabled={!hasImg}
+          disabled={!hasImg || Boolean(frame.locked)}
           onClick={() => {
             startSwapMode(frame.id);
             close();
@@ -158,6 +161,7 @@ export const ContextMenu: React.FC = () => {
         </button>
         <button
           className="ctx-item"
+          disabled={Boolean(frame.locked)}
           onClick={() => {
             flipFrame(frame.id);
             close();
@@ -171,14 +175,22 @@ export const ContextMenu: React.FC = () => {
 
         <div
           className="ctx-submenu-wrap"
-          onMouseEnter={() => setSubmenu('aspect')}
+          onMouseEnter={() => {
+            if (!frame.locked) setSubmenu('aspect');
+          }}
           onMouseLeave={() => setSubmenu(null)}
         >
-          <button className="ctx-item" onClick={() => setSubmenu(submenu === 'aspect' ? null : 'aspect')}>
+          <button
+            className="ctx-item"
+            disabled={Boolean(frame.locked)}
+            onClick={() => {
+              if (!frame.locked) setSubmenu(submenu === 'aspect' ? null : 'aspect');
+            }}
+          >
             <span className="ctx-left">Aspect Ratio</span>
             <ChevronRight size={13} />
           </button>
-          {submenu === 'aspect' && (
+          {submenu === 'aspect' && !frame.locked && (
             <div className="ctx-submenu">
               {FRAME_ASPECT_PRESETS.map((p) => (
                 <button
@@ -265,6 +277,19 @@ export const ContextMenu: React.FC = () => {
         <button
           className="ctx-item"
           onClick={() => {
+            toggleFrameLock(frame.id);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            {frame.locked ? <Unlock size={14} /> : <Lock size={14} />}
+            {frame.locked ? 'Unlock Frame' : 'Lock Frame'}
+          </span>
+          <span className="ctx-shortcut">P</span>
+        </button>
+        <button
+          className="ctx-item"
+          onClick={() => {
             duplicateFrame(frame.id);
             close();
           }}
@@ -277,6 +302,7 @@ export const ContextMenu: React.FC = () => {
         {hasImg && (
           <button
             className="ctx-item"
+            disabled={Boolean(frame.locked)}
             onClick={() => {
               clearFrameImage(frame.id);
               close();
@@ -289,6 +315,7 @@ export const ContextMenu: React.FC = () => {
         )}
         <button
           className="ctx-item danger"
+          disabled={Boolean(frame.locked)}
           onClick={() => {
             deleteFrame(frame.id);
             close();

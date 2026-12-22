@@ -168,7 +168,7 @@ export interface MediaFilterState {
   minRating: number;
   year: string; // 'all' or '2026'
   month: string; // 'all' or '1'..'12' (capture month, any year)
-  aspect: string; // 'all' | '4:3' | '3:4' | '16:9' | '9:16' | '1:1' | 'other'
+  aspect: string; // 'all' | '4:3' | '3:4' | '3:2' | '2:3' | '16:9' | '9:16' | '1:1' | 'other'
   dateFrom: string; // YYYY-MM-DD or ''
   dateTo: string; // YYYY-MM-DD or ''
 }

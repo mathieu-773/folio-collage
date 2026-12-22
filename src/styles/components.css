@@ -1033,15 +1033,15 @@
 
 /* Toasts */
 .toast-container {
-  position: fixed;
-  bottom: 36px;
+  position: absolute;
+  bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  z-index: 220;
+  z-index: 60;
   pointer-events: none;
 }
 

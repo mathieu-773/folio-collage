@@ -116,8 +116,8 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Tab / Shift+Tab cycles frame selection (z-order)
-      if (key === 'Tab' && ctx.doc.frames.length > 0) {
+      // Tab / Shift+Tab cycles frame selection (z-order) in Frame Mode
+      if (key === 'Tab' && !ctx.editingFrameId && ctx.doc.frames.length > 0) {
         e.preventDefault();
         const ordered = [...ctx.doc.frames].sort((a, b) => a.zIndex - b.zIndex);
         const idx = ordered.findIndex((f) => f.id === ctx.selectedFrameId);

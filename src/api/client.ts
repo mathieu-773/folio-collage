@@ -177,7 +177,7 @@ export async function exportBatchApi(
   pages: CollagePage[],
   photos: PhotoItem[],
   options: ExportOptions
-): Promise<{ blob: Blob; filename: string }> {
+): Promise<{ blob?: Blob; filename?: string; savedPath?: string; pageCount?: number }> {
   const res = await fetch('/api/export/batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -187,5 +187,16 @@ export async function exportBatchApi(
     const err = await res.json().catch(() => ({ error: 'Batch export failed' }));
     throw new Error(err.error || 'Batch export failed');
   }
-  return { blob: await res.blob(), filename: 'collage-pages.zip' };
+  if (options.saveToPath && options.saveToPath.trim()) {
+    return res.json();
+  }
+  const disp = res.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/);
+  const safeBase = (options.filename || '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return {
+    blob: await res.blob(),
+    filename: match?.[1] || (safeBase ? `${safeBase}-pages.zip` : 'collage-pages.zip'),
+  };
 }

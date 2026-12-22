@@ -655,15 +655,11 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
 export type TemplateOrientation = 'landscape' | 'portrait' | 'any';
 
 const TUNED_FOR: Record<string, TemplateOrientation> = {
-  'duo-horizontal': 'landscape',
-  'duo-vertical': 'portrait',
-  'hero-side-duo': 'landscape',
-  'hero-top-duo': 'portrait',
-  triptych: 'landscape',
-  'feature-strip-3': 'landscape',
-  'feature-side-3': 'landscape',
+  // Keep explicit directional pairs ('duo-horizontal'/'duo-vertical',
+  // 'hero-side-duo'/'hero-top-duo', 'triptych'/'triple-stack',
+  // 'feature-strip-3'/'feature-side-3') as 'any' so transposing never
+  // collapses distinct templates into duplicates.
   'grid-3x2': 'landscape',
-  'triple-stack': 'portrait',
   'film-strip-4': 'landscape',
   'center-column-5': 'portrait',
   'wide-narrow-6': 'landscape',
@@ -688,8 +684,10 @@ export function pageOrientation(
 /** True when the template will be transposed for this page. */
 export function templateAdapts(
   tpl: LayoutTemplate,
-  canvas: Pick<CanvasConfig, 'widthMm' | 'heightMm'>
+  canvas: Pick<CanvasConfig, 'widthMm' | 'heightMm'>,
+  autoAdapt = true
 ): boolean {
+  if (!autoAdapt) return false;
   const tuned = templateTunedFor(tpl);
   const page = pageOrientation(canvas);
   return tuned !== 'any' && page !== 'any' && tuned !== page;
@@ -697,11 +695,15 @@ export function templateAdapts(
 
 /**
  * Build slots for a page, transposing the arrangement when the template was
- * tuned for the opposite page orientation. Builds on the swapped canvas so
- * gutter/margin stay physical, then transposes coordinates back.
+ * tuned for the opposite page orientation (unless autoAdapt is false).
+ * Builds on the swapped canvas so gutter/margin stay physical, then transposes back.
  */
-export function buildTemplateSlots(tpl: LayoutTemplate, canvas: CanvasConfig): TemplateSlot[] {
-  if (!templateAdapts(tpl, canvas)) return tpl.build(canvas);
+export function buildTemplateSlots(
+  tpl: LayoutTemplate,
+  canvas: CanvasConfig,
+  autoAdapt = true
+): TemplateSlot[] {
+  if (!templateAdapts(tpl, canvas, autoAdapt)) return tpl.build(canvas);
   const swapped: CanvasConfig = {
     ...canvas,
     widthMm: canvas.heightMm,
@@ -721,8 +723,12 @@ export interface TemplateFit {
   adapted: boolean;
 }
 
-export function templateFit(tpl: LayoutTemplate, canvas: CanvasConfig): TemplateFit {
-  const slots = buildTemplateSlots(tpl, canvas);
+export function templateFit(
+  tpl: LayoutTemplate,
+  canvas: CanvasConfig,
+  autoAdapt = true
+): TemplateFit {
+  const slots = buildTemplateSlots(tpl, canvas, autoAdapt);
   let ok = 0;
   let slivers = 0;
   for (const s of slots) {
@@ -734,7 +740,7 @@ export function templateFit(tpl: LayoutTemplate, canvas: CanvasConfig): Template
     fitPercent: slots.length ? Math.round((ok / slots.length) * 100) : 0,
     slivers,
     tunedFor: templateTunedFor(tpl),
-    adapted: templateAdapts(tpl, canvas),
+    adapted: templateAdapts(tpl, canvas, autoAdapt),
   };
 }
 

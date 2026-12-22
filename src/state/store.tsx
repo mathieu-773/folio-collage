@@ -112,6 +112,7 @@ export interface UiPersistedState {
   trayWidth: number;
   filterDrawerOpen: boolean;
   autoMatchOrientation: boolean;
+  autoAdaptTemplates: boolean;
   disclosures: Record<string, boolean>;
 }
 
@@ -121,6 +122,7 @@ const DEFAULT_UI: UiPersistedState = {
   trayWidth: 300,
   filterDrawerOpen: false,
   autoMatchOrientation: true,
+  autoAdaptTemplates: true,
   disclosures: {
     canvasTemplates: true,
     canvasGenerator: false,
@@ -194,6 +196,7 @@ interface CollageContextValue {
   recovery: AutosaveState | null;
   restoreRecovery: () => Promise<void>;
   discardRecovery: () => void;
+  clearAutosave: () => void;
 
   // Media library
   photos: PhotoItem[];
@@ -401,15 +404,12 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
-  // Load curated sample library once on initial mount so the studio opens rich & ready
-  useEffect(() => {
-    if (recoveryPending.current) return;
-    let cancelled = false;
-    (async () => {
+  const loadInitialSampleLibrary = useCallback(
+    async (isCancelled?: () => boolean) => {
       setLoadingLibrary(true);
       try {
         const res = await loadSamplePhotosApi();
-        if (cancelled) return;
+        if (isCancelled?.()) return;
         setPhotos(res.photos);
         setSourceFolders([{ path: res.folder, recursive: res.recursive }]);
 
@@ -439,9 +439,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch {
         // Silent fallback if sample folder absent
       } finally {
-        if (!cancelled) setLoadingLibrary(false);
+        if (!isCancelled?.()) setLoadingLibrary(false);
       }
-    })();
+    },
+    [settings.defaultCoverLock]
+  );
+
+  // Load curated sample library once on initial mount so the studio opens rich & ready
+  useEffect(() => {
+    if (recoveryPending.current) return;
+    let cancelled = false;
+    void loadInitialSampleLibrary(() => cancelled);
     return () => {
       cancelled = true;
     };
@@ -618,14 +626,18 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => window.clearTimeout(t);
   }, [pagesWithActive, activePageId, photos, sourceFolders, currentProjectPath, history.past.length]);
 
-  const discardRecovery = useCallback(() => {
+  const clearAutosave = useCallback(() => {
     try {
       localStorage.removeItem(AUTOSAVE_KEY);
     } catch { /* ignore */ }
+  }, []);
+
+  const discardRecovery = useCallback(() => {
+    clearAutosave();
     recoveryPending.current = false;
     setRecovery(null);
-    window.location.reload();
-  }, []);
+    void loadInitialSampleLibrary();
+  }, [clearAutosave, loadInitialSampleLibrary]);
 
   const restoreRecovery = useCallback(async () => {
     if (!recovery) return;
@@ -709,11 +721,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const startSwapMode = useCallback((frameId: string) => {
+    const target = doc.frames.find((f) => f.id === frameId);
+    if (target?.locked) {
+      pushToast('Frame is locked — press P to unlock', 'warn');
+      return;
+    }
     setEditingFrameId(null);
     setSelectedFrameIdRaw(frameId);
     setSwapSourceFrameId(frameId);
     pushToast('Click another frame to swap photos (Esc to cancel)');
-  }, [pushToast]);
+  }, [doc.frames, pushToast]);
 
   const cancelSwapMode = useCallback(() => {
     setSwapSourceFrameId(null);
@@ -723,6 +740,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (idA: string, idB: string) => {
       if (idA === idB) {
         setSwapSourceFrameId(null);
+        return;
+      }
+      const faCheck = doc.frames.find((f) => f.id === idA);
+      const fbCheck = doc.frames.find((f) => f.id === idB);
+      if (faCheck?.locked || fbCheck?.locked) {
+        setSwapSourceFrameId(null);
+        pushToast('Frame is locked — press P to unlock', 'warn');
         return;
       }
       commitDoc((prev) => {
@@ -749,7 +773,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSwapSourceFrameId(null);
       pushToast('Photos swapped', 'success');
     },
-    [commitDoc, photosById, pushToast]
+    [commitDoc, doc.frames, photosById, pushToast]
   );
 
   const resetView = useCallback(() => {
@@ -796,6 +820,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           patch.gutterMm !== undefined ||
           patch.outerMarginMm !== undefined ||
           patch.linkMargins !== undefined;
+        const sizeChanged =
+          patch.widthMm !== undefined || patch.heightMm !== undefined;
         let nextFrames = prev.frames;
         if (
           spacingChanged &&
@@ -804,7 +830,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ) {
           const tpl = LAYOUT_TEMPLATES.find((t) => t.id === prev.activeTemplateId);
           if (tpl) {
-            const slots = buildTemplateSlots(tpl, nextCanvas);
+            const slots = buildTemplateSlots(tpl, nextCanvas, ui.autoAdaptTemplates);
             if (slots.length === prev.frames.length) {
               nextFrames = prev.frames.map((f, idx) => {
                 const s = slots[idx];
@@ -822,11 +848,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
               });
             }
           }
+        } else if (sizeChanged) {
+          nextFrames = prev.frames.map((f) => {
+            const p = f.image ? photosById[f.image.photoId] : undefined;
+            return p && f.image ? clampFrameImage(f, nextCanvas, p.width, p.height) : f;
+          });
         }
         return { ...prev, canvas: nextCanvas, frames: nextFrames };
       }, label, coalesceKey);
     },
-    [commitDoc, photosById]
+    [commitDoc, photosById, ui.autoAdaptTemplates]
   );
 
   const applyTemplate = useCallback(
@@ -834,7 +865,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const tpl = LAYOUT_TEMPLATES.find((t) => t.id === templateId);
       if (!tpl) return;
       commitDoc((prev) => {
-        const slots = buildTemplateSlots(tpl, prev.canvas);
+        const slots = buildTemplateSlots(tpl, prev.canvas, ui.autoAdaptTemplates);
         const frames = applyLayoutPreservingPhotos(
           slots,
           prev.frames,
@@ -850,7 +881,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setEditingFrameId(null);
       pushToast(`Applied "${tpl.name}" (photos preserved)`, 'success');
     },
-    [commitDoc, photosById, pushToast, ui.autoMatchOrientation]
+    [commitDoc, photosById, pushToast, ui.autoAdaptTemplates, ui.autoMatchOrientation]
   );
 
   const generateBsp = useCallback(
@@ -1028,11 +1059,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const placePhotoInFrame = useCallback(
     (frameId: string, photoId: string) => {
+      const target = doc.frames.find((f) => f.id === frameId);
+      if (target?.locked) {
+        pushToast('Frame is locked — press P to unlock', 'warn');
+        return;
+      }
       const photo = photosById[photoId];
       commitDoc((prev) => ({
         ...prev,
         frames: prev.frames.map((f) => {
-          if (f.id !== frameId) return f;
+          if (f.id !== frameId || f.locked) return f;
           const next: Frame = {
             ...f,
             image: createDefaultFrameImage(photoId, settings.defaultCoverLock),
@@ -1042,43 +1078,58 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }), 'Replace photo');
       setSelectedFrameId(frameId);
     },
-    [commitDoc, photosById, setSelectedFrameId, settings.defaultCoverLock]
+    [commitDoc, doc.frames, photosById, pushToast, setSelectedFrameId, settings.defaultCoverLock]
   );
 
   const clearFrameImage = useCallback(
     (frameId: string) => {
+      const target = doc.frames.find((f) => f.id === frameId);
+      if (target?.locked) {
+        pushToast('Frame is locked — press P to unlock', 'warn');
+        return;
+      }
       commitDoc((prev) => ({
         ...prev,
-        frames: prev.frames.map((f) => (f.id === frameId ? { ...f, image: null } : f)),
+        frames: prev.frames.map((f) => (f.id === frameId && !f.locked ? { ...f, image: null } : f)),
       }), 'Clear frame photo');
       setEditingFrameId((prev) => (prev === frameId ? null : prev));
     },
-    [commitDoc]
+    [commitDoc, doc.frames, pushToast]
   );
 
   const deleteFrame = useCallback(
     (frameId: string) => {
+      const target = doc.frames.find((f) => f.id === frameId);
+      if (!target) return;
+      if (target.locked) {
+        pushToast('Frame is locked — press P to unlock', 'warn');
+        return;
+      }
       commitDoc((prev) => ({
         ...prev,
-        frames: prev.frames.filter((f) => f.id !== frameId || f.locked),
+        frames: prev.frames.filter((f) => f.id !== frameId),
       }), 'Delete frame');
       setSelectedFrameIdRaw((prev) => (prev === frameId ? null : prev));
       setEditingFrameId((prev) => (prev === frameId ? null : prev));
     },
-    [commitDoc]
+    [commitDoc, doc.frames, pushToast]
   );
 
   const toggleFrameLock = useCallback(
     (frameId: string) => {
+      const target = doc.frames.find((f) => f.id === frameId);
+      if (!target) return;
+      const nextLocked = !target.locked;
       commitDoc(
         (prev) => ({
           ...prev,
-          frames: prev.frames.map((f) => (f.id === frameId ? { ...f, locked: !f.locked } : f)),
+          frames: prev.frames.map((f) => (f.id === frameId ? { ...f, locked: nextLocked } : f)),
         }),
-        'Toggle frame lock'
+        nextLocked ? 'Lock frame' : 'Unlock frame'
       );
+      pushToast(nextLocked ? 'Frame locked (P to unlock)' : 'Frame unlocked');
     },
-    [commitDoc]
+    [commitDoc, doc.frames, pushToast]
   );
 
   const duplicateFrame = useCallback(
@@ -1091,6 +1142,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const dup: Frame = {
           ...src,
           id: newId,
+          locked: false,
           x: Math.min(1 - src.w, src.x + 0.03),
           y: Math.min(1 - src.h, src.y + 0.03),
           zIndex: maxZ + 1,
@@ -1127,10 +1179,15 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const setFrameAspect = useCallback(
     (frameId: string, preset: AspectPresetId) => {
+      const target = doc.frames.find((f) => f.id === frameId);
+      if (target?.locked) {
+        pushToast('Frame is locked — press P to unlock', 'warn');
+        return;
+      }
       commitDoc((prev) => ({
         ...prev,
         frames: prev.frames.map((f) => {
-          if (f.id !== frameId) return f;
+          if (f.id !== frameId || f.locked) return f;
           if (preset === 'free') return { ...f, aspectLock: 'free' };
           const photo = f.image ? photosById[f.image.photoId] : undefined;
           const pRatio = photo
@@ -1146,15 +1203,20 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }),
       }), `Frame ratio ${preset}`);
     },
-    [commitDoc, photosById]
+    [commitDoc, doc.frames, photosById, pushToast]
   );
 
   const flipFrame = useCallback(
     (frameId: string) => {
+      const target = doc.frames.find((f) => f.id === frameId);
+      if (target?.locked) {
+        pushToast('Frame is locked — press P to unlock', 'warn');
+        return;
+      }
       commitDoc((prev) => ({
         ...prev,
         frames: prev.frames.map((f) => {
-          if (f.id !== frameId) return f;
+          if (f.id !== frameId || f.locked) return f;
           const flipped = flipFrameOrientation(f, prev.canvas);
           const next = { ...flipped, aspectLock: flipAspectPreset(f.aspectLock) };
           const photo = next.image ? photosById[next.image.photoId] : undefined;
@@ -1162,7 +1224,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }),
       }), 'Flip frame orientation');
     },
-    [commitDoc, photosById]
+    [commitDoc, doc.frames, photosById, pushToast]
   );
 
   const rotateFrameImage90 = useCallback(
@@ -1282,6 +1344,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     recovery,
     restoreRecovery,
     discardRecovery,
+    clearAutosave,
 
     photos,
     photosById,

@@ -1,9 +1,18 @@
-import React from 'react';
-import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Layers,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { getImageUrl } from '../api/client';
 import { useCollage } from '../state/store';
 
-/** Overview strip of all collage pages in the project (e.g. calendar months). */
+/** Compact bottom page bar (1 page) / expandable thumbnail strip (multi-page or overview). */
 export const PageStrip: React.FC = () => {
   const {
     pages,
@@ -17,80 +26,265 @@ export const PageStrip: React.FC = () => {
     photosById,
   } = useCollage();
 
-  return (
-    <div className="page-strip" aria-label="Collage pages">
-      {pages.map((page, idx) => {
-        const { canvas, frames } = page.document;
-        const active = page.id === activePageId;
-        return (
-          <div
-            key={page.id}
-            className={`page-thumb ${active ? 'active' : ''}`}
-            title={`${page.name} — ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Double-click to rename.`}
-            onClick={() => switchPage(page.id)}
-            onDoubleClick={() => {
-              const name = window.prompt('Page name', page.name);
-              if (name?.trim()) renamePage(page.id, name.trim());
-            }}
-          >
-            <div
-              className="page-thumb-canvas"
-              style={{
-                aspectRatio: `${canvas.widthMm} / ${canvas.heightMm}`,
-                background: canvas.backgroundColor,
-              }}
+  const [expanded, setExpanded] = useState(pages.length > 1);
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const prevCountRef = useRef(pages.length);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Auto-expand when user adds/duplicates/loads a second page; auto-collapse back only when dropping to 1 page if untouched? Keep explicit user toggle once >1, but expand on 1 -> 2+.
+  useEffect(() => {
+    if (pages.length > 1 && prevCountRef.current <= 1) {
+      setExpanded(true);
+    }
+    prevCountRef.current = pages.length;
+  }, [pages.length]);
+
+  useEffect(() => {
+    if (editingPageId) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [editingPageId]);
+
+  const startRename = (pageId: string, currentName: string) => {
+    setEditingPageId(pageId);
+    setDraftName(currentName);
+  };
+
+  const commitRename = (pageId: string) => {
+    const trimmed = draftName.trim();
+    if (trimmed) renamePage(pageId, trimmed);
+    setEditingPageId(null);
+  };
+
+  const cancelRename = () => {
+    setEditingPageId(null);
+    setDraftName('');
+  };
+
+  const activeIdx = Math.max(0, pages.findIndex((p) => p.id === activePageId));
+  const activePage = pages[activeIdx] || pages[0];
+
+  if (!expanded) {
+    return (
+      <div id="page-strip-compact" className="page-strip-compact" aria-label="Collage pages">
+        <div className="page-strip-compact-left">
+          <Layers size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+          {pages.length > 1 && (
+            <button
+              className="btn btn-ghost btn-icon btn-sm"
+              style={{ width: 22, height: 22, padding: 0 }}
+              title="Previous page"
+              disabled={activeIdx === 0}
+              onClick={() => switchPage(pages[activeIdx - 1].id)}
             >
-              {frames.map((f) => {
-                const photo = f.image ? photosById[f.image.photoId] : undefined;
-                return (
-                  <div
-                    key={f.id}
-                    className="page-thumb-frame"
-                    style={{
-                      left: `${f.x * 100}%`,
-                      top: `${f.y * 100}%`,
-                      width: `${f.w * 100}%`,
-                      height: `${f.h * 100}%`,
-                      zIndex: f.zIndex,
-                    }}
-                  >
-                    {photo && !photo.missing && (
-                      <img src={getImageUrl(photo.id, 'thumb')} alt="" draggable={false} />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="page-thumb-label">
-              {idx + 1}. {page.name}
-            </div>
-            {active && (
-              <div className="page-thumb-actions" onClick={(e) => e.stopPropagation()}>
-                <button className="btn btn-ghost btn-icon btn-sm" title="Move page left"
-                  disabled={idx === 0} onClick={() => movePage(page.id, -1)}>
-                  <ChevronLeft size={12} />
-                </button>
-                <button className="btn btn-ghost btn-icon btn-sm" title="Move page right"
-                  disabled={idx === pages.length - 1} onClick={() => movePage(page.id, 1)}>
-                  <ChevronRight size={12} />
-                </button>
-                <button className="btn btn-ghost btn-icon btn-sm" title="Duplicate page"
-                  onClick={() => duplicatePage(page.id)}>
-                  <Copy size={12} />
-                </button>
-                <button className="btn btn-ghost btn-icon btn-sm" title="Delete page"
-                  disabled={pages.length <= 1} onClick={() => deletePage(page.id)}>
-                  <Trash2 size={12} />
-                </button>
+              <ChevronLeft size={12} />
+            </button>
+          )}
+          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+            {activeIdx + 1}/{pages.length}
+          </span>
+          {activePage && editingPageId === activePage.id ? (
+            <input
+              ref={renameInputRef}
+              className="page-thumb-input"
+              style={{ width: 150, marginTop: 0, textAlign: 'left' }}
+              value={draftName}
+              aria-label="Rename page"
+              onChange={(e) => setDraftName(e.target.value)}
+              onBlur={() => commitRename(activePage.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitRename(activePage.id);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelRename();
+                }
+              }}
+            />
+          ) : (
+            <span
+              className="page-strip-active-name"
+              title="Double-click to rename page"
+              onDoubleClick={() => activePage && startRename(activePage.id, activePage.name)}
+            >
+              {activePage?.name ?? 'Page 1'}
+            </span>
+          )}
+          {pages.length > 1 && (
+            <button
+              className="btn btn-ghost btn-icon btn-sm"
+              style={{ width: 22, height: 22, padding: 0 }}
+              title="Next page"
+              disabled={activeIdx === pages.length - 1}
+              onClick={() => switchPage(pages[activeIdx + 1].id)}
+            >
+              <ChevronRight size={12} />
+            </button>
+          )}
+        </div>
+        <div className="page-strip-compact-right">
+          <button
+            id="btn-add-page"
+            className="btn btn-ghost btn-sm"
+            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+            onClick={addPage}
+            title="Add page (same canvas & layout, empty)"
+          >
+            <Plus size={12} />
+            Add page
+          </button>
+          <button
+            id="btn-toggle-page-strip"
+            className="btn btn-ghost btn-sm"
+            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+            onClick={() => setExpanded(true)}
+            title="Expand pages overview"
+          >
+            <ChevronUp size={12} />
+            Overview
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div id="page-strip-expanded" className="page-strip-wrap" aria-label="Collage pages">
+      <div className="page-strip-header">
+        <span>
+          Pages ({pages.length}) — double-click label to rename
+        </span>
+        <button
+          id="btn-toggle-page-strip"
+          className="btn btn-ghost btn-sm"
+          style={{ height: 20, padding: '0 6px', fontSize: 10.5 }}
+          onClick={() => setExpanded(false)}
+          title="Collapse pages overview"
+        >
+          <ChevronDown size={12} />
+          Hide strip
+        </button>
+      </div>
+      <div className="page-strip">
+        {pages.map((page, idx) => {
+          const { canvas, frames } = page.document;
+          const active = page.id === activePageId;
+          const isEditing = editingPageId === page.id;
+          return (
+            <div
+              key={page.id}
+              data-page-id={page.id}
+              className={`page-thumb ${active ? 'active' : ''}`}
+              title={`${page.name} — ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Double-click to rename.`}
+              onClick={() => {
+                if (!isEditing) switchPage(page.id);
+              }}
+              onDoubleClick={() => startRename(page.id, page.name)}
+            >
+              <div
+                className="page-thumb-canvas"
+                style={{
+                  aspectRatio: `${canvas.widthMm} / ${canvas.heightMm}`,
+                  background: canvas.backgroundColor,
+                }}
+              >
+                {frames.map((f) => {
+                  const photo = f.image ? photosById[f.image.photoId] : undefined;
+                  return (
+                    <div
+                      key={f.id}
+                      className="page-thumb-frame"
+                      style={{
+                        left: `${f.x * 100}%`,
+                        top: `${f.y * 100}%`,
+                        width: `${f.w * 100}%`,
+                        height: `${f.h * 100}%`,
+                        zIndex: f.zIndex,
+                      }}
+                    >
+                      {photo && !photo.missing && (
+                        <img src={getImageUrl(photo.id, 'thumb')} alt="" draggable={false} />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            )}
-          </div>
-        );
-      })}
-      <button className="page-add" onClick={addPage} title="Add page (same canvas & layout, empty)">
-        <Plus size={16} />
-        <span>Add page</span>
-      </button>
+              {isEditing ? (
+                <input
+                  ref={renameInputRef}
+                  className="page-thumb-input"
+                  value={draftName}
+                  aria-label="Rename page"
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onBlur={() => commitRename(page.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitRename(page.id);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      cancelRename();
+                    }
+                  }}
+                />
+              ) : (
+                <div className="page-thumb-label">
+                  {idx + 1}. {page.name}
+                </div>
+              )}
+              {active && (
+                <div className="page-thumb-actions" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    className="btn btn-ghost btn-icon btn-sm"
+                    style={{ width: 20, height: 20, padding: 0 }}
+                    title="Move page left"
+                    disabled={idx === 0}
+                    onClick={() => movePage(page.id, -1)}
+                  >
+                    <ChevronLeft size={12} />
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-icon btn-sm"
+                    style={{ width: 20, height: 20, padding: 0 }}
+                    title="Move page right"
+                    disabled={idx === pages.length - 1}
+                    onClick={() => movePage(page.id, 1)}
+                  >
+                    <ChevronRight size={12} />
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-icon btn-sm"
+                    style={{ width: 20, height: 20, padding: 0 }}
+                    title="Duplicate page"
+                    onClick={() => duplicatePage(page.id)}
+                  >
+                    <Copy size={12} />
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-icon btn-sm"
+                    style={{ width: 20, height: 20, padding: 0 }}
+                    title="Delete page"
+                    disabled={pages.length <= 1}
+                    onClick={() => deletePage(page.id)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <button id="btn-add-page" className="page-add" onClick={addPage} title="Add page (same canvas & layout, empty)">
+          <Plus size={15} />
+          <span>Add page</span>
+        </button>
+      </div>
     </div>
   );
 };
+

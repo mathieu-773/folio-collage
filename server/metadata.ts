@@ -64,8 +64,8 @@ function parseExifDate(raw: unknown): Date | null {
 export function parseFilenameDate(filename: string): Date | null {
   const base = path.basename(filename);
   const m =
-    base.match(/(?:^|[^\d])(20\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?:[-_]([01]\d|2[0-3])[-_]?([0-5]\d)(?:[-_]?([0-5]\d))?)?/) ??
-    base.match(/(?:^|[^\d])(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[-_]([01]\d|2[0-3])([0-5]\d)([0-5]\d)?)?/);
+    base.match(/(?:^|[^\d])(19\d{2}|20\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?:[-_]([01]\d|2[0-3])[-_]?([0-5]\d)(?:[-_]?([0-5]\d))?)?/) ??
+    base.match(/(?:^|[^\d])(19\d{2}|20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[-_]([01]\d|2[0-3])([0-5]\d)([0-5]\d)?)?/);
   if (!m) return null;
   const [, y, mo, d, hh = '12', mm = '00', ss = '00'] = m;
   const date = new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mm, +ss));

@@ -11,7 +11,6 @@ export const StatusBar: React.FC = () => {
     editingFrameId,
     swapSourceFrameId,
     settings,
-    toasts,
     setActiveModal,
   } = useCollage();
 
@@ -40,7 +39,6 @@ export const StatusBar: React.FC = () => {
         : 'Ready';
 
   return (
-    <>
       <footer className="statusbar">
         <div className="statusbar-group">
           <span>
@@ -77,16 +75,5 @@ export const StatusBar: React.FC = () => {
           </button>
         </div>
       </footer>
-
-      {toasts.length > 0 && (
-        <div className="toast-container" role="status" aria-live="polite">
-          {toasts.map((t) => (
-            <div key={t.id} className={`toast ${t.tone}`}>
-              {t.message}
-            </div>
-          ))}
-        </div>
-      )}
-    </>
   );
 };

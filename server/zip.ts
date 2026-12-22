@@ -18,10 +18,26 @@ function crc32(buf: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export function createZip(files: Array<{ name: string; data: Buffer }>): Buffer {
+function toDosDateTime(date: Date): { dosTime: number; dosDate: number } {
+  const year = Math.max(1980, Math.min(2107, date.getFullYear()));
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const hours = date.getHours();
+  const minutes = date.getMinutes();
+  const seconds = Math.floor(date.getSeconds() / 2);
+  const dosTime = (hours << 11) | (minutes << 5) | seconds;
+  const dosDate = ((year - 1980) << 9) | (month << 5) | day;
+  return { dosTime, dosDate };
+}
+
+export function createZip(
+  files: Array<{ name: string; data: Buffer }>,
+  modifiedAt: Date = new Date()
+): Buffer {
   const chunks: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
+  const { dosTime, dosDate } = toDosDateTime(modifiedAt);
 
   for (const file of files) {
     const nameBuf = Buffer.from(file.name, 'utf8');
@@ -32,6 +48,8 @@ export function createZip(files: Array<{ name: string; data: Buffer }>): Buffer 
     local.writeUInt16LE(20, 4); // version needed
     local.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
     local.writeUInt16LE(0, 8); // store
+    local.writeUInt16LE(dosTime, 10);
+    local.writeUInt16LE(dosDate, 12);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(file.data.length, 18);
     local.writeUInt32LE(file.data.length, 22);
@@ -44,6 +62,8 @@ export function createZip(files: Array<{ name: string; data: Buffer }>): Buffer 
     dir.writeUInt16LE(20, 6);
     dir.writeUInt16LE(0x0800, 8);
     dir.writeUInt16LE(0, 10);
+    dir.writeUInt16LE(dosTime, 12);
+    dir.writeUInt16LE(dosDate, 14);
     dir.writeUInt32LE(crc, 16);
     dir.writeUInt32LE(file.data.length, 20);
     dir.writeUInt32LE(file.data.length, 24);

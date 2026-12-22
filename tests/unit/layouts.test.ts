@@ -219,18 +219,35 @@ describe('orientation-aware templates', () => {
   const portrait = { ...canvas, widthMm: 210, heightMm: 297 };
   const landscape = { ...canvas, widthMm: 297, heightMm: 210 };
 
-  it('transposes a landscape template on a portrait page instead of slivers', () => {
-    const tpl = LAYOUT_TEMPLATES.find((t) => t.id === 'triptych')!;
-    const raw = tpl.build(portrait);
+  it('transposes tuned landscape templates (e.g. film-strip-4) on portrait pages without collapsing directional pairs', () => {
+    const strip = LAYOUT_TEMPLATES.find((t) => t.id === 'film-strip-4')!;
+    const raw = strip.build(portrait);
     const rawRatios = raw.map((s) => (s.w * 210) / (s.h * 297));
-    expect(Math.min(...rawRatios)).toBeLessThan(0.31); // slivers when blind
+    expect(Math.min(...rawRatios)).toBeLessThan(0.3); // slivers when blind
 
-    const adapted = buildTemplateSlots(tpl, portrait);
+    const adapted = buildTemplateSlots(strip, portrait);
     const ratios = adapted.map((s) => (s.w * 210) / (s.h * 297));
-    expect(Math.min(...ratios)).toBeGreaterThan(1); // stacked wide boxes
-    expect(templateFit(tpl, portrait).adapted).toBe(true);
-    expect(templateFit(tpl, portrait).slivers).toBe(0);
-    expect(templateFit(tpl, landscape).adapted).toBe(false);
+    expect(Math.min(...ratios)).toBeGreaterThan(1);
+    expect(templateFit(strip, portrait).adapted).toBe(true);
+    expect(templateFit(strip, portrait).slivers).toBe(0);
+    expect(templateFit(strip, landscape).adapted).toBe(false);
+    // Respects autoAdapt = false
+    expect(templateFit(strip, portrait, false).adapted).toBe(false);
+
+    // Explicit directional pairs must stay distinct on both orientations
+    const pairs: Array<[string, string]> = [
+      ['duo-horizontal', 'duo-vertical'],
+      ['hero-side-duo', 'hero-top-duo'],
+      ['triptych', 'triple-stack'],
+      ['feature-strip-3', 'feature-side-3'],
+    ];
+    for (const c of [portrait, landscape]) {
+      for (const [aId, bId] of pairs) {
+        const a = buildTemplateSlots(LAYOUT_TEMPLATES.find((t) => t.id === aId)!, c);
+        const b = buildTemplateSlots(LAYOUT_TEMPLATES.find((t) => t.id === bId)!, c);
+        expect(JSON.stringify(a)).not.toBe(JSON.stringify(b));
+      }
+    }
   });
 
   it('adaptive slots stay in bounds and non-overlapping on both orientations', () => {

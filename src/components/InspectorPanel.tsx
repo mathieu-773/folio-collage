@@ -12,12 +12,14 @@ import {
   Crop,
   FlipHorizontal2,
   Link2,
+  Lock,
   RotateCcw,
   RotateCw,
   Shuffle,
   Sparkles,
   Trash2,
   Unlink2,
+  Unlock,
 } from 'lucide-react';
 import { clampFrameImage, computeImageTransform, getDpiStatus } from '@shared/geometry';
 import {
@@ -76,6 +78,7 @@ export const InspectorPanel: React.FC = () => {
     commitDoc,
     setFrameAspect,
     flipFrame,
+    toggleFrameLock,
     reorderFrame,
     rotateFrameImage90,
     resetFrameImage,
@@ -88,6 +91,7 @@ export const InspectorPanel: React.FC = () => {
   } = useCollage();
 
   const [genCount, setGenCount] = useState<number>(Math.max(2, Math.min(9, doc.frames.length || 4)));
+  const [templateFilter, setTemplateFilter] = useState<'all' | '1-3' | '4' | '5-6' | '7+' | 'overlap'>('all');
   const ALLOWED_RATIO_OPTIONS: Array<{ id: string; label: string; value: number }> = [
     { id: '4:3', label: '4:3', value: 4 / 3 },
     { id: '3:4', label: '3:4', value: 3 / 4 },
@@ -412,68 +416,121 @@ export const InspectorPanel: React.FC = () => {
               onToggle={() => toggleDisclosure('canvasTemplates')}
               rightSlot={<span className="mono" style={{ fontSize: 10 }}>{LAYOUT_TEMPLATES.length}</span>}
             >
-              <div className="template-grid">
-                {[...LAYOUT_TEMPLATES]
-                  .map((tpl) => ({ tpl, fit: templateFit(tpl, doc.canvas) }))
-                  .sort((a, b) => b.fit.fitPercent - a.fit.fitPercent || a.fit.slivers - b.fit.slivers)
-                  .map(({ tpl, fit }) => {
-                  const previewSlots = buildTemplateSlots(tpl, {
-                    ...doc.canvas,
-                    gutterMm: Math.max(4, doc.canvas.gutterMm),
-                    outerMarginMm: Math.max(4, doc.canvas.outerMarginMm),
-                  });
-                  // Preview follows the page aspect (was fixed 40x28 landscape,
-                  // which distorted every template on portrait pages)
-                  const pvH = Math.min(
-                    52,
-                    Math.max(18, (40 * doc.canvas.heightMm) / Math.max(1, doc.canvas.widthMm))
-                  );
-                  return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="chip-row">
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['1-3', '1–3'],
+                      ['4', '4'],
+                      ['5-6', '5–6'],
+                      ['7+', '7+'],
+                      ['overlap', 'Overlap'],
+                    ] as const
+                  ).map(([id, label]) => (
                     <button
-                      key={tpl.id}
-                      className={`template-card ${doc.activeTemplateId === tpl.id ? 'active' : ''}`}
-                      style={fit.fitPercent < 50 ? { opacity: 0.55 } : undefined}
-                      title={`${tpl.name} — ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
-                      onClick={() => applyTemplate(tpl.id)}
+                      key={id}
+                      id={`tpl-filter-${id}`}
+                      type="button"
+                      className={`chip ${templateFilter === id ? 'active' : ''}`}
+                      onClick={() => setTemplateFilter(id)}
                     >
-                      <svg viewBox={`0 0 40 ${pvH}`} width="40" height={pvH} aria-hidden="true">
-                        <rect
-                          x="0.5"
-                          y="0.5"
-                          width="39"
-                          height={pvH - 1}
-                          rx="2"
-                          fill="var(--bg-panel)"
-                          stroke="var(--border-default)"
-                        />
-                        {previewSlots.map((s, i) => (
-                          <rect
-                            key={i}
-                            x={s.x * 40}
-                            y={s.y * pvH}
-                            width={Math.max(1, s.w * 40)}
-                            height={Math.max(1, s.h * pvH)}
-                            rx="1"
-                            fill="var(--accent)"
-                            fillOpacity={tpl.category === 'Overlap' ? 0.65 : 0.85}
-                            stroke="var(--bg-panel)"
-                            strokeWidth={tpl.category === 'Overlap' ? 0.7 : 0}
-                          />
-                        ))}
-                      </svg>
-                      <span className="template-name">{tpl.name}</span>
-                      <span
-                        className="mono"
-                        style={{
-                          fontSize: 9,
-                          color: fit.fitPercent >= 80 ? 'var(--success, #22c55e)' : fit.fitPercent >= 50 ? 'var(--warn)' : 'var(--danger, #ef4444)',
-                        }}
-                      >
-                        {fit.fitPercent}% fit{fit.adapted ? ' · adapted' : ''}
-                      </span>
+                      {label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+                <label className="toggle-row" style={{ fontSize: 11 }}>
+                  <span>Auto-adapt to page orientation</span>
+                  <button
+                    id="toggle-auto-adapt"
+                    type="button"
+                    role="switch"
+                    aria-checked={ui.autoAdaptTemplates}
+                    className={`toggle-switch ${ui.autoAdaptTemplates ? 'on' : ''}`}
+                    onClick={() => updateUi({ autoAdaptTemplates: !ui.autoAdaptTemplates })}
+                  />
+                </label>
+              </div>
+              <div style={{ maxHeight: 290, overflowY: 'auto', paddingRight: 2 }}>
+                <div className="template-grid">
+                  {LAYOUT_TEMPLATES.filter((tpl) => {
+                    if (templateFilter === 'all') return true;
+                    if (templateFilter === 'overlap') return tpl.category === 'Overlap';
+                    if (templateFilter === '1-3') return tpl.frameCount <= 3;
+                    if (templateFilter === '4') return tpl.frameCount === 4;
+                    if (templateFilter === '5-6') return tpl.frameCount === 5 || tpl.frameCount === 6;
+                    return tpl.frameCount >= 7;
+                  })
+                    .map((tpl) => ({ tpl, fit: templateFit(tpl, doc.canvas, ui.autoAdaptTemplates) }))
+                    .sort((a, b) => b.fit.fitPercent - a.fit.fitPercent || a.fit.slivers - b.fit.slivers)
+                    .map(({ tpl, fit }) => {
+                      const previewSlots = buildTemplateSlots(
+                        tpl,
+                        {
+                          ...doc.canvas,
+                          gutterMm: Math.max(4, doc.canvas.gutterMm),
+                          outerMarginMm: Math.max(4, doc.canvas.outerMarginMm),
+                        },
+                        ui.autoAdaptTemplates
+                      );
+                      const pvH = Math.min(
+                        48,
+                        Math.max(18, (40 * doc.canvas.heightMm) / Math.max(1, doc.canvas.widthMm))
+                      );
+                      return (
+                        <button
+                          key={tpl.id}
+                          className={`template-card ${doc.activeTemplateId === tpl.id ? 'active' : ''}`}
+                          data-template-id={tpl.id}
+                          style={fit.fitPercent < 50 ? { opacity: 0.55 } : undefined}
+                          title={`${tpl.name} — ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
+                          onClick={() => applyTemplate(tpl.id)}
+                        >
+                          <svg viewBox={`0 0 40 ${pvH}`} width="40" height={pvH} aria-hidden="true">
+                            <rect
+                              x="0.5"
+                              y="0.5"
+                              width="39"
+                              height={pvH - 1}
+                              rx="2"
+                              fill="var(--bg-panel)"
+                              stroke="var(--border-default)"
+                            />
+                            {previewSlots.map((s, i) => (
+                              <rect
+                                key={i}
+                                x={s.x * 40}
+                                y={s.y * pvH}
+                                width={Math.max(1, s.w * 40)}
+                                height={Math.max(1, s.h * pvH)}
+                                rx="1"
+                                fill="var(--accent)"
+                                fillOpacity={tpl.category === 'Overlap' ? 0.65 : 0.85}
+                                stroke="var(--bg-panel)"
+                                strokeWidth={tpl.category === 'Overlap' ? 0.7 : 0}
+                              />
+                            ))}
+                          </svg>
+                          <span className="template-name">{tpl.name}</span>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 9,
+                              whiteSpace: 'nowrap',
+                              color:
+                                fit.fitPercent >= 80
+                                  ? 'var(--success)'
+                                  : fit.fitPercent >= 50
+                                    ? 'var(--warn)'
+                                    : 'var(--danger)',
+                            }}
+                          >
+                            {fit.fitPercent}%{fit.adapted ? ' ↻' : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
               </div>
             </Disclosure>
 
@@ -646,21 +703,35 @@ export const InspectorPanel: React.FC = () => {
             <div className="inspector-section">
               <div className="section-title">
                 <span>Frame Shape</span>
-                <button
-                  className="btn btn-sm btn-ghost"
-                  style={{ height: 22, padding: '0 6px' }}
-                  onClick={() => flipFrame(selectedFrame.id)}
-                  title="Flip W ↔ H (W)"
-                >
-                  <FlipHorizontal2 size={12} />
-                  Flip W↔H
-                </button>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    id="inspector-btn-lock"
+                    className={`btn btn-sm ${selectedFrame.locked ? 'active' : 'btn-ghost'}`}
+                    style={{ height: 22, padding: '0 6px' }}
+                    onClick={() => toggleFrameLock(selectedFrame.id)}
+                    title={selectedFrame.locked ? 'Unlock frame (P)' : 'Lock frame (P)'}
+                  >
+                    {selectedFrame.locked ? <Lock size={12} /> : <Unlock size={12} />}
+                    {selectedFrame.locked ? 'Locked' : 'Lock'}
+                  </button>
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    style={{ height: 22, padding: '0 6px' }}
+                    disabled={Boolean(selectedFrame.locked)}
+                    onClick={() => flipFrame(selectedFrame.id)}
+                    title="Flip W ↔ H (W)"
+                  >
+                    <FlipHorizontal2 size={12} />
+                    Flip
+                  </button>
+                </div>
               </div>
 
               <div className="preset-chip-grid">
                 {FRAME_ASPECT_PRESETS.map((p) => (
                   <button
                     key={p.id}
+                    disabled={Boolean(selectedFrame.locked)}
                     className={`ratio-btn ${selectedFrame.aspectLock === p.id ? 'active' : ''}`}
                     onClick={() => setFrameAspect(selectedFrame.id, p.id)}
                   >
@@ -771,6 +842,7 @@ export const InspectorPanel: React.FC = () => {
                   </button>
                   <button
                     className="btn btn-sm"
+                    disabled={Boolean(selectedFrame.locked)}
                     onClick={() => startSwapMode(selectedFrame.id)}
                   >
                     <ArrowLeftRight size={13} />
@@ -863,6 +935,7 @@ export const InspectorPanel: React.FC = () => {
                   </button>
                   <button
                     className="btn btn-sm"
+                    disabled={Boolean(selectedFrame.locked)}
                     onClick={() => clearFrameImage(selectedFrame.id)}
                   >
                     Remove Photo
@@ -887,6 +960,7 @@ export const InspectorPanel: React.FC = () => {
                   <input
                     className="input mono"
                     type="number"
+                    disabled={Boolean(selectedFrame.locked)}
                     step={unit === 'px' ? 5 : 0.5}
                     value={Number(mmToUnit(selectedFrame.x * doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(1))}
                     onChange={(e) => {
@@ -904,6 +978,7 @@ export const InspectorPanel: React.FC = () => {
                   <input
                     className="input mono"
                     type="number"
+                    disabled={Boolean(selectedFrame.locked)}
                     step={unit === 'px' ? 5 : 0.5}
                     value={Number(mmToUnit(selectedFrame.y * doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(1))}
                     onChange={(e) => {
@@ -921,6 +996,7 @@ export const InspectorPanel: React.FC = () => {
                   <input
                     className="input mono"
                     type="number"
+                    disabled={Boolean(selectedFrame.locked)}
                     min={1}
                     step={unit === 'px' ? 5 : 0.5}
                     value={Number(mmToUnit(selectedFrame.w * doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(1))}
@@ -939,6 +1015,7 @@ export const InspectorPanel: React.FC = () => {
                   <input
                     className="input mono"
                     type="number"
+                    disabled={Boolean(selectedFrame.locked)}
                     min={1}
                     step={unit === 'px' ? 5 : 0.5}
                     value={Number(mmToUnit(selectedFrame.h * doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(1))}
@@ -1033,6 +1110,7 @@ export const InspectorPanel: React.FC = () => {
             <div className="inspector-section">
               <button
                 className="btn btn-sm btn-danger btn-full"
+                disabled={Boolean(selectedFrame.locked)}
                 onClick={() => deleteFrame(selectedFrame.id)}
               >
                 <Trash2 size={13} />

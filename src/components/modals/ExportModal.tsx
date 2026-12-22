@@ -31,24 +31,33 @@ export const ExportModal: React.FC = () => {
     [doc.canvas.heightMm, doc.canvas.widthMm, dpi]
   );
 
+  const isBatchAll = scope === 'all' && pages.length > 1;
+
   const warnings = useMemo(() => {
     const missing: string[] = [];
     const lowDpi: Array<{ name: string; dpi: number }> = [];
-    for (const f of doc.frames) {
-      if (!f.image) continue;
-      const p = photosById[f.image.photoId];
-      if (!p || p.missing) {
-        missing.push(p?.filename || 'Unknown photo');
-        continue;
-      }
-      const t = computeImageTransform(f, doc.canvas, p.width, p.height);
-      const effAtExport = t.effectiveDpi;
-      if (getDpiStatus(effAtExport, settings.dpiWarnThreshold, settings.dpiInfoThreshold) === 'warning') {
-        lowDpi.push({ name: p.filename, dpi: Math.round(effAtExport) });
+    const targets = isBatchAll
+      ? pages.map((pg) => ({ label: pg.name, doc: pg.document }))
+      : [{ label: '', doc }];
+
+    for (const target of targets) {
+      const prefix = target.label ? `[${target.label}] ` : '';
+      for (const f of target.doc.frames) {
+        if (!f.image) continue;
+        const p = photosById[f.image.photoId];
+        if (!p || p.missing) {
+          missing.push(`${prefix}${p?.filename || 'Unknown photo'}`);
+          continue;
+        }
+        const t = computeImageTransform(f, target.doc.canvas, p.width, p.height);
+        const effAtExport = t.effectiveDpi;
+        if (getDpiStatus(effAtExport, settings.dpiWarnThreshold, settings.dpiInfoThreshold) === 'warning') {
+          lowDpi.push({ name: `${prefix}${p.filename}`, dpi: Math.round(effAtExport) });
+        }
       }
     }
     return { missing, lowDpi };
-  }, [doc.canvas, doc.frames, photosById, settings.dpiInfoThreshold, settings.dpiWarnThreshold]);
+  }, [doc, isBatchAll, pages, photosById, settings.dpiInfoThreshold, settings.dpiWarnThreshold]);
 
   if (activeModal !== 'export') return null;
 
@@ -56,19 +65,28 @@ export const ExportModal: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      if (scope === 'all' && pages.length > 1) {
+      if (isBatchAll) {
         const batch = await exportBatchApi(pages, photos, {
-          format, quality, chromaSubsampling: chroma, dpi, filename,
+          format,
+          quality,
+          chromaSubsampling: chroma,
+          dpi,
+          filename,
+          saveToPath: saveToPath.trim() || undefined,
         });
-        const url = URL.createObjectURL(batch.blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = batch.filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-        pushToast(`Exported ${pages.length} pages as ZIP`, 'success');
+        if (batch.savedPath) {
+          pushToast(`Saved ${pages.length} pages ZIP to ${batch.savedPath}`, 'success');
+        } else if (batch.blob) {
+          const url = URL.createObjectURL(batch.blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = batch.filename || 'collage-pages.zip';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+          pushToast(`Exported ${pages.length} pages as ${batch.filename || 'ZIP'}`, 'success');
+        }
         setActiveModal(null);
         return;
       }
@@ -154,12 +172,20 @@ export const ExportModal: React.FC = () => {
             <div className="field">
               <span className="field-label">Pages</span>
               <div className="chip-row">
-                <button className={`chip ${scope === 'page' ? 'active' : ''}`}
-                  style={{ padding: '5px 11px', fontSize: 12 }} onClick={() => setScope('page')}>
+                <button
+                  id="export-scope-page"
+                  className={`chip ${scope === 'page' ? 'active' : ''}`}
+                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  onClick={() => setScope('page')}
+                >
                   This page
                 </button>
-                <button className={`chip ${scope === 'all' ? 'active' : ''}`}
-                  style={{ padding: '5px 11px', fontSize: 12 }} onClick={() => setScope('all')}>
+                <button
+                  id="export-scope-all"
+                  className={`chip ${scope === 'all' ? 'active' : ''}`}
+                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  onClick={() => setScope('all')}
+                >
                   All {pages.length} pages (ZIP)
                 </button>
               </div>
@@ -188,7 +214,7 @@ export const ExportModal: React.FC = () => {
 
           <div className="field-grid-2">
             <div className="field">
-              <span className="field-label">Filename</span>
+              <span className="field-label">{isBatchAll ? 'ZIP Base Name' : 'Filename'}</span>
               <input
                 className="input"
                 value={filename}
@@ -259,7 +285,11 @@ export const ExportModal: React.FC = () => {
               className="input mono"
               value={saveToPath}
               onChange={(e) => setSaveToPath(e.target.value)}
-              placeholder="/home/antigravity/collage-editor/output.jpg"
+              placeholder={
+                isBatchAll
+                  ? '/home/antigravity/collage-editor/collage-pages.zip'
+                  : '/home/antigravity/collage-editor/output.jpg'
+              }
             />
           </div>
         </div>
@@ -275,7 +305,11 @@ export const ExportModal: React.FC = () => {
             onClick={() => void handleExport()}
           >
             <FileCheck2 size={14} />
-            {busy ? 'Rendering full resolution…' : `Export ${format.toUpperCase()}`}
+            {busy
+              ? 'Rendering full resolution…'
+              : isBatchAll
+                ? `Export ${pages.length} Pages (ZIP)`
+                : `Export ${format.toUpperCase()}`}
           </button>
         </div>
       </div>

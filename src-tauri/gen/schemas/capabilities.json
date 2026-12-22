@@ -1,1 +1,1 @@
-{}
+{"default":{"identifier":"default","description":"Folio main window permissions","local":true,"windows":["main"],"permissions":["core:default","core:window:default","core:app:default","core:path:default","core:event:default","dialog:allow-open","dialog:allow-save","dialog:allow-message","dialog:allow-ask","dialog:allow-confirm"]}}

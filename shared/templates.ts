@@ -490,6 +490,87 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
     build: (c) =>
       c.widthMm >= c.heightMm ? makeGrid(4, 3, c) : makeGrid(3, 4, c),
   },
+  // ---- Phone-ratio experiments -------------------------------------------
+  // Tuned for A4 portrait with phone photos: mostly 4:3 / 3:4 / 16:9 /
+  // 9:16 / 1:1 slots (the ratios phone cameras actually produce), with an
+  // occasional squarish or slimmer "trim" slot for a cropped photo.
+  // Weights are chosen so slot ratios land near those targets; exact
+  // ratios depend on page size and gutter.
+  {
+    id: 'phone-trio-3',
+    name: 'Phone Trio 3',
+    category: 'Editorial',
+    frameCount: 3,
+    description: '16:9 banner over two 9:16 portraits',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.15, cols: [1] },
+        { weight: 1.85, cols: [1, 1] },
+      ]),
+  },
+  {
+    id: 'phone-hero-4',
+    name: 'Phone Hero 4',
+    category: 'Editorial',
+    frameCount: 4,
+    description: '4:3 hero over three portrait trims',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.25, cols: [1] },
+        { weight: 1, cols: [1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'phone-mix-4',
+    name: 'Phone Mix 4',
+    category: 'Editorial',
+    frameCount: 4,
+    description: 'Two 3:4 portraits beside a 9:16 and a squarish trim',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.05, rows: [1, 1] },
+        { weight: 0.95, rows: [1.5, 1] },
+      ]),
+  },
+  {
+    id: 'phone-mix-6',
+    name: 'Phone Mix 6',
+    category: 'Editorial',
+    frameCount: 6,
+    description: '4:3 pair, 3:4 trio, 16:9 banner',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 0.78, cols: [1, 1] },
+        { weight: 0.9, cols: [1, 1, 1] },
+        { weight: 1.18, cols: [1] },
+      ]),
+  },
+  {
+    id: 'trim-mix-6',
+    name: 'Trim Mix 6',
+    category: 'Editorial',
+    frameCount: 6,
+    description: 'Mostly phone ratios with squarish and slim trim slots',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1, cols: [1.6, 1] },
+        { weight: 1, cols: [1, 1.6] },
+        { weight: 0.8, cols: [1, 1] },
+      ]),
+  },
+  {
+    id: 'phone-mix-8',
+    name: 'Phone Mix 8',
+    category: 'Grid',
+    frameCount: 8,
+    description: 'Portrait trios around a squarish pair',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 0.75, cols: [1, 1, 1] },
+        { weight: 1.1, cols: [1, 1] },
+        { weight: 0.75, cols: [1, 1, 1] },
+      ]),
+  },
 ];
 
 let frameIdSeq = 1;

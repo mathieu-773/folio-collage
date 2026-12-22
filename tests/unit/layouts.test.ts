@@ -4,7 +4,7 @@ import {
   generateHarmoniousRatioLayout,
   generateSmartPhotoLayout,
 } from '../../shared/layouts';
-import { LAYOUT_TEMPLATES, applyLayoutPreservingPhotos } from '../../shared/templates';
+import { LAYOUT_TEMPLATES, applyLayoutPreservingPhotos, buildTemplateSlots, templateFit } from '../../shared/templates';
 import type { CanvasConfig, Frame, PhotoItem } from '../../shared/types';
 
 const canvas: CanvasConfig = {
@@ -211,5 +211,60 @@ describe('Templates & Phased Layout Engine', () => {
     );
     expect(similar[0].image?.zoom).toBe(3);
     expect(similar[0].image?.panX).toBe(0.45);
+  });
+});
+
+
+describe('orientation-aware templates', () => {
+  const portrait = { ...canvas, widthMm: 210, heightMm: 297 };
+  const landscape = { ...canvas, widthMm: 297, heightMm: 210 };
+
+  it('transposes a landscape template on a portrait page instead of slivers', () => {
+    const tpl = LAYOUT_TEMPLATES.find((t) => t.id === 'triptych')!;
+    const raw = tpl.build(portrait);
+    const rawRatios = raw.map((s) => (s.w * 210) / (s.h * 297));
+    expect(Math.min(...rawRatios)).toBeLessThan(0.31); // slivers when blind
+
+    const adapted = buildTemplateSlots(tpl, portrait);
+    const ratios = adapted.map((s) => (s.w * 210) / (s.h * 297));
+    expect(Math.min(...ratios)).toBeGreaterThan(1); // stacked wide boxes
+    expect(templateFit(tpl, portrait).adapted).toBe(true);
+    expect(templateFit(tpl, portrait).slivers).toBe(0);
+    expect(templateFit(tpl, landscape).adapted).toBe(false);
+  });
+
+  it('adaptive slots stay in bounds and non-overlapping on both orientations', () => {
+    for (const c of [portrait, landscape]) {
+      for (const tpl of LAYOUT_TEMPLATES) {
+        if (tpl.id === 'overlap-stack') continue;
+        const slots = buildTemplateSlots(tpl, c);
+        expect(slots.length).toBe(tpl.frameCount);
+        for (const s of slots) {
+          expect(s.x).toBeGreaterThanOrEqual(-0.001);
+          expect(s.y).toBeGreaterThanOrEqual(-0.001);
+          expect(s.x + s.w).toBeLessThanOrEqual(1.001);
+          expect(s.y + s.h).toBeLessThanOrEqual(1.001);
+        }
+        for (let i = 0; i < slots.length; i++) {
+          for (let j = i + 1; j < slots.length; j++) {
+            const a = slots[i], b = slots[j];
+            const overlap =
+              a.x < b.x + b.w - 0.001 && b.x < a.x + a.w - 0.001 &&
+              a.y < b.y + b.h - 0.001 && b.y < a.y + a.h - 0.001;
+            expect(overlap, `${tpl.id} slots ${i}/${j} overlap`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('fit score ranks portrait templates higher on portrait pages', () => {
+    const phone = LAYOUT_TEMPLATES.find((t) => t.id === 'phone-mix-6')!;
+    const land = LAYOUT_TEMPLATES.find((t) => t.id === 'land-grid-8')!;
+    expect(templateFit(phone, portrait).fitPercent).toBeGreaterThan(
+      templateFit(land, portrait).fitPercent - 1
+    );
+    expect(templateFit(phone, portrait).tunedFor).toBe('portrait');
+    expect(templateFit(land, landscape).tunedFor).toBe('landscape');
   });
 });

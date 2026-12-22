@@ -21,6 +21,7 @@ import {
 import {
   LAYOUT_TEMPLATES,
   applyLayoutPreservingPhotos,
+  buildTemplateSlots,
   createFrameId,
   slotsToFrames,
 } from '@shared/templates';
@@ -803,7 +804,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ) {
           const tpl = LAYOUT_TEMPLATES.find((t) => t.id === prev.activeTemplateId);
           if (tpl) {
-            const slots = tpl.build(nextCanvas);
+            const slots = buildTemplateSlots(tpl, nextCanvas);
             if (slots.length === prev.frames.length) {
               nextFrames = prev.frames.map((f, idx) => {
                 const s = slots[idx];
@@ -833,7 +834,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const tpl = LAYOUT_TEMPLATES.find((t) => t.id === templateId);
       if (!tpl) return;
       commitDoc((prev) => {
-        const slots = tpl.build(prev.canvas);
+        const slots = buildTemplateSlots(tpl, prev.canvas);
         const frames = applyLayoutPreservingPhotos(
           slots,
           prev.frames,

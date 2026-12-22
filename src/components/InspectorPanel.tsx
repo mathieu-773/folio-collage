@@ -30,7 +30,7 @@ import {
   mmToUnit,
   unitToMm,
 } from '@shared/presets';
-import { LAYOUT_TEMPLATES } from '@shared/templates';
+import { LAYOUT_TEMPLATES, buildTemplateSlots, templateFit } from '@shared/templates';
 import type { Frame } from '@shared/types';
 import { getImageUrl } from '../api/client';
 import { useCollage } from '../state/store';
@@ -413,8 +413,11 @@ export const InspectorPanel: React.FC = () => {
               rightSlot={<span className="mono" style={{ fontSize: 10 }}>{LAYOUT_TEMPLATES.length}</span>}
             >
               <div className="template-grid">
-                {LAYOUT_TEMPLATES.map((tpl) => {
-                  const previewSlots = tpl.build({
+                {[...LAYOUT_TEMPLATES]
+                  .map((tpl) => ({ tpl, fit: templateFit(tpl, doc.canvas) }))
+                  .sort((a, b) => b.fit.fitPercent - a.fit.fitPercent || a.fit.slivers - b.fit.slivers)
+                  .map(({ tpl, fit }) => {
+                  const previewSlots = buildTemplateSlots(tpl, {
                     ...doc.canvas,
                     gutterMm: Math.max(4, doc.canvas.gutterMm),
                     outerMarginMm: Math.max(4, doc.canvas.outerMarginMm),
@@ -429,7 +432,8 @@ export const InspectorPanel: React.FC = () => {
                     <button
                       key={tpl.id}
                       className={`template-card ${doc.activeTemplateId === tpl.id ? 'active' : ''}`}
-                      title={`${tpl.name} — ${tpl.description}`}
+                      style={fit.fitPercent < 50 ? { opacity: 0.55 } : undefined}
+                      title={`${tpl.name} — ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
                       onClick={() => applyTemplate(tpl.id)}
                     >
                       <svg viewBox={`0 0 40 ${pvH}`} width="40" height={pvH} aria-hidden="true">
@@ -458,6 +462,15 @@ export const InspectorPanel: React.FC = () => {
                         ))}
                       </svg>
                       <span className="template-name">{tpl.name}</span>
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: 9,
+                          color: fit.fitPercent >= 80 ? 'var(--success, #22c55e)' : fit.fitPercent >= 50 ? 'var(--warn)' : 'var(--danger, #ef4444)',
+                        }}
+                      >
+                        {fit.fitPercent}% fit{fit.adapted ? ' · adapted' : ''}
+                      </span>
                     </button>
                   );
                 })}

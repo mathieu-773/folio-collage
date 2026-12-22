@@ -645,6 +645,99 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
   },
 ];
 
+// ---- Orientation awareness ----------------------------------------------
+// A template's slots are fractions of the page, so their physical shape
+// changes with the page shape. Each template declares the page orientation
+// it was tuned for; on the opposite orientation the arrangement transposes
+// (rows <-> columns) instead of stretching into slivers, and the picker
+// ranks templates by how close their slot shapes are to normal photo
+// shapes (4:3, 3:4, 16:9, 9:16, 1:1, ...) on the current page.
+export type TemplateOrientation = 'landscape' | 'portrait' | 'any';
+
+const TUNED_FOR: Record<string, TemplateOrientation> = {
+  'duo-horizontal': 'landscape',
+  'duo-vertical': 'portrait',
+  'hero-side-duo': 'landscape',
+  'hero-top-duo': 'portrait',
+  triptych: 'landscape',
+  'feature-strip-3': 'landscape',
+  'feature-side-3': 'landscape',
+  'grid-3x2': 'landscape',
+  'triple-stack': 'portrait',
+  'film-strip-4': 'landscape',
+  'center-column-5': 'portrait',
+  'wide-narrow-6': 'landscape',
+  'calendar-month-8': 'landscape',
+};
+
+export function templateTunedFor(tpl: LayoutTemplate): TemplateOrientation {
+  if (tpl.id.startsWith('land-')) return 'landscape';
+  if (tpl.id.startsWith('phone-') || tpl.id.startsWith('trim-')) return 'portrait';
+  return TUNED_FOR[tpl.id] ?? 'any';
+}
+
+export function pageOrientation(
+  canvas: Pick<CanvasConfig, 'widthMm' | 'heightMm'>
+): TemplateOrientation {
+  const r = canvas.widthMm / Math.max(1, canvas.heightMm);
+  if (r > 1.15) return 'landscape';
+  if (r < 1 / 1.15) return 'portrait';
+  return 'any';
+}
+
+/** True when the template will be transposed for this page. */
+export function templateAdapts(
+  tpl: LayoutTemplate,
+  canvas: Pick<CanvasConfig, 'widthMm' | 'heightMm'>
+): boolean {
+  const tuned = templateTunedFor(tpl);
+  const page = pageOrientation(canvas);
+  return tuned !== 'any' && page !== 'any' && tuned !== page;
+}
+
+/**
+ * Build slots for a page, transposing the arrangement when the template was
+ * tuned for the opposite page orientation. Builds on the swapped canvas so
+ * gutter/margin stay physical, then transposes coordinates back.
+ */
+export function buildTemplateSlots(tpl: LayoutTemplate, canvas: CanvasConfig): TemplateSlot[] {
+  if (!templateAdapts(tpl, canvas)) return tpl.build(canvas);
+  const swapped: CanvasConfig = {
+    ...canvas,
+    widthMm: canvas.heightMm,
+    heightMm: canvas.widthMm,
+  };
+  return tpl.build(swapped).map((s) => ({ ...s, x: s.y, y: s.x, w: s.h, h: s.w }));
+}
+
+const STANDARD_RATIOS = [16 / 9, 3 / 2, 4 / 3, 5 / 4, 1, 4 / 5, 3 / 4, 2 / 3, 9 / 16];
+
+export interface TemplateFit {
+  /** % of slots within ~10% of a standard photo shape on this page. */
+  fitPercent: number;
+  /** Slots thinner/flatter than ~3.2:1 (heavy crop for any photo). */
+  slivers: number;
+  tunedFor: TemplateOrientation;
+  adapted: boolean;
+}
+
+export function templateFit(tpl: LayoutTemplate, canvas: CanvasConfig): TemplateFit {
+  const slots = buildTemplateSlots(tpl, canvas);
+  let ok = 0;
+  let slivers = 0;
+  for (const s of slots) {
+    const r = (s.w * canvas.widthMm) / Math.max(0.001, s.h * canvas.heightMm);
+    if (STANDARD_RATIOS.some((x) => Math.abs(Math.log(r / x)) < 0.10)) ok++;
+    if (r > 3.2 || r < 1 / 3.2) slivers++;
+  }
+  return {
+    fitPercent: slots.length ? Math.round((ok / slots.length) * 100) : 0,
+    slivers,
+    tunedFor: templateTunedFor(tpl),
+    adapted: templateAdapts(tpl, canvas),
+  };
+}
+
 let frameIdSeq = 1;
 export function createFrameId(): string {
   return `frame_${Date.now().toString(36)}_${(frameIdSeq++).toString(36)}`;

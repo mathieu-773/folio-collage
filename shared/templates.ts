@@ -571,6 +571,78 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
         { weight: 0.75, cols: [1, 1, 1] },
       ]),
   },
+  // ---- Landscape-page phone pack -----------------------------------------
+  // Tuned for landscape A4/A3 (same √2 page ratio): slots land near
+  // 4:3 / 3:4 / 16:9 / 1:1 with occasional squarish/slim trims.
+  {
+    id: 'land-trio-3',
+    name: 'Landscape Trio 3',
+    category: 'Editorial',
+    frameCount: 3,
+    description: 'Squarish hero beside two wide frames (landscape page)',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.5, rows: [1] },
+        { weight: 1, rows: [1, 1] },
+      ]),
+  },
+  {
+    id: 'land-mix-5',
+    name: 'Landscape Mix 5',
+    category: 'Editorial',
+    frameCount: 5,
+    description: 'Square trio over a 3:2 pair (landscape page)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1, cols: [1, 1, 1] },
+        { weight: 1, cols: [1, 1] },
+      ]),
+  },
+  {
+    id: 'land-mix-6',
+    name: 'Landscape Mix 6',
+    category: 'Editorial',
+    frameCount: 6,
+    description: 'Square columns and a 3:4 column (landscape page)',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1, rows: [1, 1] },
+        { weight: 1, rows: [1, 1] },
+        { weight: 0.7, rows: [1, 1] },
+      ]),
+  },
+  {
+    id: 'land-hero-6',
+    name: 'Landscape Hero 6',
+    category: 'Editorial',
+    frameCount: 6,
+    description: 'Wide pair over four squarish frames (landscape page)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.3, cols: [1, 1] },
+        { weight: 1, cols: [1, 1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'land-phone-7',
+    name: 'Landscape Phone 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Squarish trio over four 3:4 portraits (landscape page)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.1, cols: [1.4, 1, 1] },
+        { weight: 1, cols: [1, 1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'land-grid-8',
+    name: 'Landscape Grid 8',
+    category: 'Grid',
+    frameCount: 8,
+    description: 'Eight portrait frames in two rows (landscape page)',
+    build: (c) => makeGrid(4, 2, c),
+  },
 ];
 
 let frameIdSeq = 1;

@@ -108,3 +108,26 @@ input); tray/swap HTML5 DnD conversion to Pointer Events stands.
 Estimate: spike ~1 day, usable MVP 1–2 weeks part-time, parity +
 packaging (.deb/AppImage) on top. Expected app size 15–30 MB.
 Android: not realistic, UI is desktop-shaped.
+
+## Spike result (2026-12-22)
+
+Implemented in `src-tauri/`: Tauri 2 shell (frontendDist `../dist`),
+`export_render_plan` command, plus headless CLI mode
+`folio --export <plan.json> <out.png>` for testing. Rust release
+binary 21 MB. Render plan generated from `computeImageTransform`
+(4 frames: Matterhorn, Display P3 rotated 3°, HEIC, Display P3 pano;
+A4 landscape @150 DPI, 1754×1240), exported by Rust and by sharp,
+pixel-compared:
+
+- Overall mean abs diff 1.0/255, p99 17, 0.16% pixels >32.
+- Non-rotated frames: mean 0.21–0.25 — moxcms P3→sRGB and HEIC
+  decode match sharp/libvips+lcms2 essentially exactly.
+- Rotated frame: mean 5.25, p99 29 — bilinear rotation in the spike
+  vs sharp's interpolation; needs a better resampler
+  (e.g. `fast_image_resize` / Lanczos rotation) for parity.
+- Rust export wall time ~1.0 s for the page.
+
+HEIC in the spike shells out to system `heif-convert` (same first
+choice as the Node pipeline); libheif-rs still to wire up — note the
+VM's custom libheif 1.23 has no matching -dev package, on stock
+Ubuntu 24.04 libheif-dev 1.17 + feature v1_17 applies.

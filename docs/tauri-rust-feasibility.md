@@ -81,6 +81,21 @@ First test (before Rust): run the current localhost app in GNOME Web
 (Epiphany = same WebKitGTK engine) and check layout, canvas,
 drag interactions, template picker.
 
+Result 2026-12-22 (Epiphany 46.5, WebKitGTK, Xvfb): layout, canvas,
+template picker with fit labels, page strip and status bar all render
+correctly. Two issues found:
+
+- Native `<select>` elements (Group/Sort, Page Format, Print DPI)
+  render as blank white boxes — WebKitGTK form-control styling ignores
+  the dark theme. Fix: explicit `color`/`background` + `appearance`
+  styling, or custom dropdowns. Cosmetic but must-fix.
+- Several media-tray thumbnails showed black/grey while canvas images
+  loaded. Thumbs are WebP; possibly lazy-load timing in the headless
+  run, needs one re-check with longer wait before blaming WebKitGTK.
+
+Drag interaction was not conclusively tested headless (synthetic X11
+input); tray/swap HTML5 DnD conversion to Pointer Events stands.
+
 ## Spike plan (prove/kill the risks)
 
 1. WebKitGTK smoke test of current app (Epiphany). ← first test

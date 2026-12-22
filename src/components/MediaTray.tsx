@@ -550,7 +550,11 @@ export const MediaTray: React.FC = () => {
                             });
                           }}
                           title={`${photo.filename}\n${photo.width}×${photo.height} px • ${photo.orientationType}${
-                            photo.dateSource === 'file' ? ' • Date from file mtime' : ''
+                            photo.dateSource === 'file'
+                              ? ' • Date from file mtime'
+                              : photo.dateSource === 'filename'
+                                ? ' • Date from filename (no EXIF date)'
+                                : ''
                           }${photo.hasEmbeddedProfile ? ' • Color-managed sRGB' : ''}`}
                         >
                           <div className="photo-thumb-wrap">
@@ -601,10 +605,14 @@ export const MediaTray: React.FC = () => {
                             <div className="photo-meta-row">
                               <span className="photo-date">
                                 {formatShortDate(photo.captureDate)}
-                                {photo.dateSource === 'file' && (
+                                {photo.dateSource !== 'exif' && (
                                   <span
                                     className="photo-date-fallback"
-                                    title="Date inferred from file modification time (no EXIF date)"
+                                    title={
+                                      photo.dateSource === 'filename'
+                                        ? 'Date inferred from filename (no EXIF date)'
+                                        : 'Date inferred from file modification time (no EXIF date)'
+                                    }
                                   >
                                     <CalendarClock size={10} />
                                   </span>

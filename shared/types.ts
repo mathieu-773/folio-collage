@@ -1,5 +1,5 @@
 export type OrientationType = 'landscape' | 'portrait' | 'square';
-export type DateSource = 'exif' | 'file';
+export type DateSource = 'exif' | 'filename' | 'file';
 export type Rotation90 = 0 | 90 | 180 | 270;
 export type Unit = 'mm' | 'cm' | 'in' | 'px';
 export type AspectPresetId =

@@ -54,6 +54,32 @@ function parseExifDate(raw: unknown): Date | null {
   return null;
 }
 
+/**
+ * Date embedded in common camera/phone filenames, e.g.
+ * IMG_20260619_coast.heic, DSC_20260812_..., IMG-20260619-WA0001.jpg,
+ * PXL_20260619_123456789.jpg, Screenshot_2026-06-19-12-34-56.png.
+ * Used between EXIF and file mtime: mtime is meaningless after a git clone,
+ * a copy, or a download, while the filename date usually survives all three.
+ */
+export function parseFilenameDate(filename: string): Date | null {
+  const base = path.basename(filename);
+  const m =
+    base.match(/(?:^|[^\d])(20\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?:[-_]([01]\d|2[0-3])[-_]?([0-5]\d)(?:[-_]?([0-5]\d))?)?/) ??
+    base.match(/(?:^|[^\d])(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[-_]([01]\d|2[0-3])([0-5]\d)([0-5]\d)?)?/);
+  if (!m) return null;
+  const [, y, mo, d, hh = '12', mm = '00', ss = '00'] = m;
+  const date = new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mm, +ss));
+  // Reject overflow dates like 2026-02-31 rolling into March
+  if (
+    date.getUTCFullYear() !== +y ||
+    date.getUTCMonth() !== +mo - 1 ||
+    date.getUTCDate() !== +d
+  ) {
+    return null;
+  }
+  return date;
+}
+
 export function classifyOrientation(width: number, height: number): OrientationType {
   if (height <= 0) return 'square';
   const ratio = width / height;
@@ -109,8 +135,9 @@ export async function extractPhotoMetadata(filePath: string): Promise<ParsedPhot
       parseExifDate(parsed.ModifyDate);
   }
 
-  const dateSource: DateSource = dateObj ? 'exif' : 'file';
-  const captureDate = (dateObj ?? stat.mtime).toISOString();
+  const filenameDate = dateObj ? null : parseFilenameDate(filePath);
+  const dateSource: DateSource = dateObj ? 'exif' : filenameDate ? 'filename' : 'file';
+  const captureDate = (dateObj ?? filenameDate ?? stat.mtime).toISOString();
 
   let rating = 0;
   if (parsed) {

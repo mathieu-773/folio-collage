@@ -97,6 +97,26 @@ describe('Templates & Phased Layout Engine', () => {
     }
   });
 
+  it('BSP never overlaps even on a tiny canvas with huge gutter/margin', () => {
+    const tiny: CanvasConfig = {
+      ...canvas, widthMm: 50, heightMm: 50, gutterMm: 10, outerMarginMm: 10,
+    };
+    for (const n of [4, 9, 16, 20]) {
+      for (let seed = 1; seed <= 10; seed++) {
+        const slots = generateBspLayout(n, tiny, seed * 97 + n);
+        expect(slots.length).toBe(n);
+        for (let i = 0; i < slots.length; i++) {
+          for (let j = i + 1; j < slots.length; j++) {
+            const a = slots[i], b = slots[j];
+            const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+            const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+            expect(ox * oy).toBeLessThan(1e-9);
+          }
+        }
+      }
+    }
+  });
+
   it('Phase 2 harmonious ratio layouts avoid awkward slivers', () => {
     const slots = generateHarmoniousRatioLayout(6, [4 / 3, 3 / 4, 1], canvas, 123);
     expect(slots.length).toBe(6);

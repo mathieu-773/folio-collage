@@ -64,7 +64,14 @@ export function generateBspLayout(
 ): TemplateSlot[] {
   const count = Math.max(1, Math.min(20, Math.round(frameCount)));
   const rand = mulberry32(seed);
-  const box = innerCanvasBox(canvas);
+  const rawBox = innerCanvasBox(canvas);
+  // On tiny canvases / huge gutters the requested gutter cannot fit between
+  // `count` slots; shrink it internally rather than producing overlaps.
+  const box = {
+    ...rawBox,
+    gx: Math.min(rawBox.gx, rawBox.w / (count + 1)),
+    gy: Math.min(rawBox.gy, rawBox.h / (count + 1)),
+  };
   const leaves: BspLeaf[] = [{ x: box.x, y: box.y, w: box.w, h: box.h }];
 
   while (leaves.length < count) {
@@ -121,14 +128,16 @@ export function generateBspLayout(
         { x: leaf.x, y: leaf.y + h1 + box.gy, w: leaf.w, h: h2 }
       );
     } else {
-      // Fallback: force split on larger normalized axis
-      const usableW = Math.max(0.02, leaf.w - box.gx);
+      // Fallback: leaf too small for a full gutter — split inside the leaf
+      // with a proportional gap so children never escape or overlap.
+      const gap = Math.min(box.gx, leaf.w * 0.2);
+      const usableW = Math.max(0.001, leaf.w - gap);
       const w1 = usableW * 0.5;
       leaves.splice(
         pickIdx,
         1,
         { x: leaf.x, y: leaf.y, w: w1, h: leaf.h },
-        { x: leaf.x + w1 + Math.min(box.gx, leaf.w * 0.1), y: leaf.y, w: usableW - w1, h: leaf.h }
+        { x: leaf.x + w1 + gap, y: leaf.y, w: usableW - w1, h: leaf.h }
       );
     }
   }
@@ -381,11 +390,14 @@ export function generateHarmoniousRatioLayout(
   const canvasInnerRatio =
     (box.w * canvas.widthMm) / Math.max(0.001, box.h * canvas.heightMm);
 
-  let bestSlots: TemplateSlot[] | null = null;
+  let bestTree: TreeNode | null = null;
+  let bestPicked: number[] = [];
   let bestScore = Infinity;
 
-  // Multi-start search over candidate ratio combinations & slicing trees
-  const trials = count <= 2 ? 12 : 48;
+  // Multi-start search over candidate ratio combinations & slicing trees.
+  // Note: exact ratio tiling + exact canvas fill is geometrically impossible
+  // for most count/canvas combos, so this is a best-effort optimization.
+  const trials = count <= 2 ? 24 : 96;
   for (let t = 0; t < trials; t++) {
     const picked: number[] = [];
     for (let i = 0; i < count; i++) {
@@ -402,17 +414,44 @@ export function generateHarmoniousRatioLayout(
       [picked[i], picked[j]] = [picked[j], picked[i]];
     }
 
-    const tree = buildRandomTree(picked, rand, canvasInnerRatio);
+    const tree = buildRandomTree(picked, rand, canvasInnerRatio, t % 2 === 0);
     const s = scoreTree(tree, box, canvas, picked);
     if (s < bestScore) {
       bestScore = s;
-      const out: Array<TemplateSlot & { photoIdx?: number }> = [];
-      layoutTreeExact(tree, box, box.gx, box.gy, canvas.widthMm, canvas.heightMm, out);
-      bestSlots = out.map(({ photoIdx: _unused, ...rest }) => rest);
+      bestTree = tree;
+      bestPicked = picked;
     }
   }
 
-  return bestSlots ?? generateBspLayout(count, canvas, seed);
+  if (!bestTree) return generateBspLayout(count, canvas, seed);
+
+  // Hill-climb the winner: flip splits, swap branches, nudge split shares.
+  for (let step = 0; step < 240; step++) {
+    const candidate = cloneTree(bestTree);
+    const internals = collectInternal(candidate);
+    if (internals.length === 0) break;
+    const n = internals[Math.floor(rand() * internals.length)];
+    const op = rand();
+    if (op < 0.4) {
+      n.kind = n.kind === 'h' ? 'v' : 'h';
+    } else if (op < 0.65) {
+      const tmp = n.left;
+      n.left = n.right;
+      n.right = tmp;
+    } else {
+      const cur = n.bias ?? 1;
+      n.bias = Math.min(1.35, Math.max(0.74, cur * Math.exp((rand() - 0.5) * 0.3)));
+    }
+    const s = scoreTree(candidate, box, canvas, bestPicked);
+    if (s < bestScore) {
+      bestScore = s;
+      bestTree = candidate;
+    }
+  }
+
+  const out: Array<TemplateSlot & { photoIdx?: number }> = [];
+  layoutTreeExact(bestTree, box, box.gx, box.gy, canvas.widthMm, canvas.heightMm, out);
+  return out.map(({ photoIdx: _unused, ...rest }) => rest);
 }
 
 // =========================================================================

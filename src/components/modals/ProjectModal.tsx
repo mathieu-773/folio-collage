@@ -12,6 +12,9 @@ export const ProjectModal: React.FC = () => {
     photos,
     sourceFolders,
     replaceDocument,
+    replaceProject,
+    pages,
+    activePageId,
     setLibrary,
     currentProjectPath,
     setCurrentProjectPath,
@@ -35,6 +38,8 @@ export const ProjectModal: React.FC = () => {
     try {
       const res = await saveProjectApi({
         document: doc,
+        pages,
+        activePageId,
         photos,
         sourceFolders,
         filePath: filePath.trim() || undefined,
@@ -57,6 +62,8 @@ export const ProjectModal: React.FC = () => {
     try {
       const res = await saveProjectApi({
         document: doc,
+        pages,
+        activePageId,
         photos,
         sourceFolders,
       });
@@ -83,7 +90,8 @@ export const ProjectModal: React.FC = () => {
     setError(null);
     try {
       const res = await openProjectApi({ filePath: filePath.trim() });
-      replaceDocument(res.document);
+      if (res.pages?.length) replaceProject(res.pages, res.activePageId);
+      else replaceDocument(res.document);
       setLibrary(res.photos, res.sourceFolders, false);
       setCurrentProjectPath(res.filePath || filePath.trim());
       pushToast(
@@ -106,7 +114,8 @@ export const ProjectModal: React.FC = () => {
     try {
       const parsed = JSON.parse(await file.text()) as ProjectFile;
       const res = await openProjectApi({ project: parsed });
-      replaceDocument(res.document);
+      if (res.pages?.length) replaceProject(res.pages, res.activePageId);
+      else replaceDocument(res.document);
       setLibrary(res.photos, res.sourceFolders, false);
       pushToast(
         res.missingCount > 0

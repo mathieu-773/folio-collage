@@ -29,12 +29,13 @@ import type {
   AspectPresetId,
   CanvasConfig,
   CollageDocument,
+  CollagePage,
   Frame,
   MediaFilterState,
   PhotoItem,
   SnapGuide,
 } from '@shared/types';
-import { loadSamplePhotosApi } from '../api/client';
+import { loadSamplePhotosApi, openProjectApi } from '../api/client';
 import {
   beginTransaction as histBegin,
   commitTransaction as histCommit,
@@ -50,6 +51,32 @@ import {
 const SETTINGS_KEY = 'folio.settings.v1';
 const FILTERS_KEY = 'folio.filters.v1';
 const UI_KEY = 'folio.ui.v1';
+const AUTOSAVE_KEY = 'folio.autosave.v1';
+
+export interface AutosaveState {
+  savedAt: string;
+  pages: CollagePage[];
+  activePageId: string;
+  photos: PhotoItem[];
+  sourceFolders: Array<{ path: string; recursive: boolean }>;
+  currentProjectPath: string | null;
+}
+
+function readAutosave(): AutosaveState | null {
+  try {
+    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AutosaveState;
+    return parsed.pages?.length ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+let pageSeq = 1;
+function createPageId(): string {
+  return `page-${Date.now().toString(36)}-${pageSeq++}`;
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   showDpiWarnings: true,
@@ -154,6 +181,18 @@ interface CollageContextValue {
   undo: () => void;
   redo: () => void;
   replaceDocument: (next: CollageDocument) => void;
+  pages: CollagePage[];
+  activePageId: string;
+  switchPage: (pageId: string) => void;
+  addPage: () => void;
+  duplicatePage: (pageId: string) => void;
+  deletePage: (pageId: string) => void;
+  renamePage: (pageId: string, name: string) => void;
+  movePage: (pageId: string, dir: -1 | 1) => void;
+  replaceProject: (pages: CollagePage[], activePageId?: string) => void;
+  recovery: AutosaveState | null;
+  restoreRecovery: () => Promise<void>;
+  discardRecovery: () => void;
 
   // Media library
   photos: PhotoItem[];
@@ -242,6 +281,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [history, setHistory] = useState<HistoryState<CollageDocument>>(() =>
     createHistoryState(createInitialDocument())
   );
+  const [pages, setPages] = useState<CollagePage[]>(() => [
+    { id: 'page-1', name: 'Page 1', document: history.present },
+  ]);
+  const [activePageId, setActivePageId] = useState('page-1');
+  const [recovery, setRecovery] = useState<AutosaveState | null>(() => readAutosave());
+  const pageHistories = useRef(new Map<string, HistoryState<CollageDocument>>());
+  const recoveryPending = useRef(recovery !== null);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [sourceFolders, setSourceFolders] = useState<Array<{ path: string; recursive: boolean }>>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
@@ -314,15 +360,23 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return map;
   }, [photos]);
 
+  // Active page's live document is history.present; other pages are stored.
+  const pagesWithActive = useMemo(
+    () => pages.map((pg) => (pg.id === activePageId ? { ...pg, document: doc } : pg)),
+    [pages, activePageId, doc]
+  );
+
   const usageCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const f of doc.frames) {
-      if (f.image?.photoId) {
-        counts[f.image.photoId] = (counts[f.image.photoId] || 0) + 1;
+    for (const pg of pagesWithActive) {
+      for (const f of pg.document.frames) {
+        if (f.image?.photoId) {
+          counts[f.image.photoId] = (counts[f.image.photoId] || 0) + 1;
+        }
       }
     }
     return counts;
-  }, [doc.frames]);
+  }, [pagesWithActive]);
 
   const missingPhotos = useMemo(
     () => photos.filter((p) => p.missing),
@@ -348,6 +402,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Load curated sample library once on initial mount so the studio opens rich & ready
   useEffect(() => {
+    if (recoveryPending.current) return;
     let cancelled = false;
     (async () => {
       setLoadingLibrary(true);
@@ -432,14 +487,186 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   }, [pushToast]);
 
-  const replaceDocument = useCallback((next: CollageDocument) => {
-    setHistory(createHistoryState(next));
+  const resetSelection = useCallback(() => {
     setSelectedFrameIdRaw(null);
     setEditingFrameId(null);
     setSwapSourceFrameId(null);
     setCanvasZoom(1);
     setCanvasPan({ x: 0, y: 0 });
   }, []);
+
+  const replaceProject = useCallback(
+    (nextPages: CollagePage[], nextActiveId?: string) => {
+      const list = nextPages.length
+        ? nextPages
+        : [{ id: createPageId(), name: 'Page 1', document: createInitialDocument() }];
+      const active = list.find((pg) => pg.id === nextActiveId) ?? list[0];
+      pageHistories.current.clear();
+      setPages(list);
+      setActivePageId(active.id);
+      setHistory(createHistoryState(active.document));
+      resetSelection();
+    },
+    [resetSelection]
+  );
+
+  const replaceDocument = useCallback(
+    (next: CollageDocument) => {
+      replaceProject([{ id: createPageId(), name: 'Page 1', document: next }]);
+    },
+    [replaceProject]
+  );
+
+  const switchPage = useCallback(
+    (pageId: string) => {
+      if (pageId === activePageId) return;
+      const target = pagesWithActive.find((pg) => pg.id === pageId);
+      if (!target) return;
+      pageHistories.current.set(activePageId, history);
+      setPages(pagesWithActive);
+      setActivePageId(pageId);
+      setHistory(pageHistories.current.get(pageId) ?? createHistoryState(target.document));
+      resetSelection();
+    },
+    [activePageId, history, pagesWithActive, resetSelection]
+  );
+
+  const addPage = useCallback(() => {
+    const id = createPageId();
+    const blank: CollageDocument = {
+      ...doc,
+      title: doc.title,
+      frames: doc.frames.map((f) => ({ ...f, id: createFrameId(), image: null, locked: false })),
+    };
+    pageHistories.current.set(activePageId, history);
+    setPages([...pagesWithActive, { id, name: `Page ${pagesWithActive.length + 1}`, document: blank }]);
+    setActivePageId(id);
+    setHistory(createHistoryState(blank));
+    resetSelection();
+  }, [activePageId, doc, history, pagesWithActive, resetSelection]);
+
+  const duplicatePage = useCallback(
+    (pageId: string) => {
+      const src = pagesWithActive.find((pg) => pg.id === pageId);
+      if (!src) return;
+      const id = createPageId();
+      const copy: CollageDocument = JSON.parse(JSON.stringify(src.document)) as CollageDocument;
+      copy.frames = copy.frames.map((f) => ({ ...f, id: createFrameId() }));
+      const idx = pagesWithActive.findIndex((pg) => pg.id === pageId);
+      const next = [...pagesWithActive];
+      next.splice(idx + 1, 0, { id, name: `${src.name} copy`, document: copy });
+      pageHistories.current.set(activePageId, history);
+      setPages(next);
+      setActivePageId(id);
+      setHistory(createHistoryState(copy));
+      resetSelection();
+    },
+    [activePageId, history, pagesWithActive, resetSelection]
+  );
+
+  const deletePage = useCallback(
+    (pageId: string) => {
+      if (pagesWithActive.length <= 1) return;
+      const next = pagesWithActive.filter((pg) => pg.id !== pageId);
+      pageHistories.current.delete(pageId);
+      setPages(next);
+      if (pageId === activePageId) {
+        setActivePageId(next[0].id);
+        setHistory(pageHistories.current.get(next[0].id) ?? createHistoryState(next[0].document));
+        resetSelection();
+      }
+    },
+    [activePageId, pagesWithActive, resetSelection]
+  );
+
+  const renamePage = useCallback((pageId: string, name: string) => {
+    setPages((prev) => prev.map((pg) => (pg.id === pageId ? { ...pg, name } : pg)));
+  }, []);
+
+  const movePage = useCallback(
+    (pageId: string, dir: -1 | 1) => {
+      const idx = pagesWithActive.findIndex((pg) => pg.id === pageId);
+      const swap = idx + dir;
+      if (idx < 0 || swap < 0 || swap >= pagesWithActive.length) return;
+      const next = [...pagesWithActive];
+      [next[idx], next[swap]] = [next[swap], next[idx]];
+      setPages(next);
+    },
+    [pagesWithActive]
+  );
+
+  // Autosave (debounced) once the user has actually changed something.
+  useEffect(() => {
+    if (recoveryPending.current) return;
+    if (history.past.length === 0 && pagesWithActive.length <= 1) return;
+    const t = window.setTimeout(() => {
+      try {
+        const state: AutosaveState = {
+          savedAt: new Date().toISOString(),
+          pages: pagesWithActive,
+          activePageId,
+          photos,
+          sourceFolders,
+          currentProjectPath,
+        };
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(state));
+      } catch {
+        // quota — autosave is best-effort
+      }
+    }, 800);
+    return () => window.clearTimeout(t);
+  }, [pagesWithActive, activePageId, photos, sourceFolders, currentProjectPath, history.past.length]);
+
+  const discardRecovery = useCallback(() => {
+    try {
+      localStorage.removeItem(AUTOSAVE_KEY);
+    } catch { /* ignore */ }
+    recoveryPending.current = false;
+    setRecovery(null);
+    window.location.reload();
+  }, []);
+
+  const restoreRecovery = useCallback(async () => {
+    if (!recovery) return;
+    recoveryPending.current = false;
+    try {
+      const res = await openProjectApi({
+        project: {
+          version: 1,
+          title: recovery.pages[0]?.document.title ?? 'Recovered',
+          savedAt: recovery.savedAt,
+          sourceFolders: recovery.sourceFolders,
+          document: recovery.pages.find((pg) => pg.id === recovery.activePageId)?.document
+            ?? recovery.pages[0].document,
+          pages: recovery.pages,
+          activePageId: recovery.activePageId,
+          photoRefs: recovery.photos.map((ph) => ({
+            id: ph.id, filename: ph.filename, relativePath: ph.relativePath,
+            absolutePath: ph.absolutePath, subfolder: ph.subfolder, width: ph.width,
+            height: ph.height, captureDate: ph.captureDate, dateSource: ph.dateSource,
+            rating: ph.rating, format: ph.format, colorSpace: ph.colorSpace,
+            hasEmbeddedProfile: ph.hasEmbeddedProfile, fileSize: ph.fileSize, hash: ph.hash,
+          })),
+        },
+      });
+      setPhotos(res.photos);
+      setSourceFolders(res.sourceFolders);
+      replaceProject(recovery.pages, recovery.activePageId);
+      setCurrentProjectPath(recovery.currentProjectPath);
+      pushToast(
+        res.missingCount > 0
+          ? `Recovered autosave (${res.missingCount} missing photo(s))`
+          : 'Recovered autosave',
+        res.missingCount > 0 ? 'warn' : 'success'
+      );
+    } catch {
+      setPhotos(recovery.photos);
+      setSourceFolders(recovery.sourceFolders);
+      replaceProject(recovery.pages, recovery.activePageId);
+      pushToast('Recovered autosave (photo links unverified)', 'warn');
+    }
+    setRecovery(null);
+  }, [recovery, replaceProject, pushToast]);
 
   const setLibrary = useCallback(
     (nextPhotos: PhotoItem[], folders?: Array<{ path: string; recursive: boolean }>, append = false) => {
@@ -1042,6 +1269,18 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     undo,
     redo,
     replaceDocument,
+    pages: pagesWithActive,
+    activePageId,
+    switchPage,
+    addPage,
+    duplicatePage,
+    deletePage,
+    renamePage,
+    movePage,
+    replaceProject,
+    recovery,
+    restoreRecovery,
+    discardRecovery,
 
     photos,
     photosById,

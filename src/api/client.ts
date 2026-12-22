@@ -1,4 +1,4 @@
-import type { CollageDocument, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
+import type { CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
 
 export interface ScanResponse {
   folder: string;
@@ -103,6 +103,8 @@ export async function exportCollageApi(
 
 export async function saveProjectApi(payload: {
   document: CollageDocument;
+  pages?: CollagePage[];
+  activePageId?: string;
   photos: PhotoItem[];
   sourceFolders: Array<{ path: string; recursive: boolean }>;
   filePath?: string;
@@ -122,6 +124,8 @@ export async function openProjectApi(payload: {
   project?: ProjectFile;
 }): Promise<{
   document: CollageDocument;
+  pages?: CollagePage[];
+  activePageId?: string;
   sourceFolders: Array<{ path: string; recursive: boolean }>;
   photos: PhotoItem[];
   missingCount: number;
@@ -166,4 +170,22 @@ export async function clearCacheApi(): Promise<{ clearedBytes: number }> {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Failed to clear cache');
   return data;
+}
+
+
+export async function exportBatchApi(
+  pages: CollagePage[],
+  photos: PhotoItem[],
+  options: ExportOptions
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch('/api/export/batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pages, photos, options }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Batch export failed' }));
+    throw new Error(err.error || 'Batch export failed');
+  }
+  return { blob: await res.blob(), filename: 'collage-pages.zip' };
 }

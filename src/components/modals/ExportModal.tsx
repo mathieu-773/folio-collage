@@ -3,7 +3,7 @@ import { AlertTriangle, Download, FileCheck2, X } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
 import { DPI_OPTIONS, canvasToPixels } from '@shared/presets';
 import type { ChromaSubsampling, ExportFormat } from '@shared/types';
-import { exportCollageApi } from '../../api/client';
+import { exportBatchApi, exportCollageApi } from '../../api/client';
 import { useCollage } from '../../state/store';
 
 const FORMAT_META: Array<{ id: ExportFormat; label: string; desc: string }> = [
@@ -15,7 +15,8 @@ const FORMAT_META: Array<{ id: ExportFormat; label: string; desc: string }> = [
 ];
 
 export const ExportModal: React.FC = () => {
-  const { activeModal, setActiveModal, doc, photos, photosById, settings, pushToast } = useCollage();
+  const { activeModal, setActiveModal, doc, photos, photosById, settings, pushToast, pages } = useCollage();
+  const [scope, setScope] = useState<'page' | 'all'>('page');
   const [format, setFormat] = useState<ExportFormat>('jpeg');
   const [quality, setQuality] = useState(95);
   const [chroma, setChroma] = useState<ChromaSubsampling>('4:4:4');
@@ -55,6 +56,22 @@ export const ExportModal: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
+      if (scope === 'all' && pages.length > 1) {
+        const batch = await exportBatchApi(pages, photos, {
+          format, quality, chromaSubsampling: chroma, dpi, filename,
+        });
+        const url = URL.createObjectURL(batch.blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = batch.filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        pushToast(`Exported ${pages.length} pages as ZIP`, 'success');
+        setActiveModal(null);
+        return;
+      }
       const res = await exportCollageApi(doc, photos, {
         format,
         quality,
@@ -132,6 +149,22 @@ export const ExportModal: React.FC = () => {
           )}
 
           {error && <div className="callout danger">{error}</div>}
+
+          {pages.length > 1 && (
+            <div className="field">
+              <span className="field-label">Pages</span>
+              <div className="chip-row">
+                <button className={`chip ${scope === 'page' ? 'active' : ''}`}
+                  style={{ padding: '5px 11px', fontSize: 12 }} onClick={() => setScope('page')}>
+                  This page
+                </button>
+                <button className={`chip ${scope === 'all' ? 'active' : ''}`}
+                  style={{ padding: '5px 11px', fontSize: 12 }} onClick={() => setScope('all')}>
+                  All {pages.length} pages (ZIP)
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="field">
             <span className="field-label">Format</span>

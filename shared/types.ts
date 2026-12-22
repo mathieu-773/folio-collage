@@ -87,6 +87,12 @@ export interface PhotoItem {
   missing?: boolean;
 }
 
+export interface CollagePage {
+  id: string;
+  name: string;
+  document: CollageDocument;
+}
+
 export interface ProjectFile {
   version: 1;
   title: string;
@@ -97,6 +103,9 @@ export interface ProjectFile {
     recursive: boolean;
   }>;
   document: CollageDocument;
+  /** Multi-page projects; `document` mirrors the active page for old readers. */
+  pages?: CollagePage[];
+  activePageId?: string;
   photoRefs: Array<{
     id: string;
     filename: string;

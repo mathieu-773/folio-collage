@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
-import type { CollageDocument, ExportOptions, PhotoItem, ProjectFile } from '../shared/types';
+import type { CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '../shared/types';
 import { renderCollageExport } from './exporter';
 import {
   SUPPORTED_EXTENSIONS,
@@ -20,6 +20,7 @@ import {
   resolveProjectPhotos,
 } from './projectStore';
 import { getSamplePhotosDir, listDirectory, scanFolder } from './scanner';
+import { createZip } from './zip';
 
 /**
  * In-memory registry mapping photoId -> absolutePath so image thumbnail/preview requests
@@ -239,16 +240,63 @@ export function createApiRouter(): express.Router {
     }
   });
 
+  // Batch export: render every page, return one ZIP (01-Name.jpg, 02-...)
+  router.post('/export/batch', async (req, res) => {
+    try {
+      const { pages, photos, options } = req.body as {
+        pages: CollagePage[];
+        photos: PhotoItem[];
+        options: ExportOptions;
+      };
+      if (!pages?.length || !options) {
+        res.status(400).json({ error: 'Missing pages or export options' });
+        return;
+      }
+      const photosById: Record<string, PhotoItem> = {};
+      for (const p of photos ?? []) {
+        const reg = registeredPhotos.get(p.id);
+        photosById[p.id] = reg && !reg.missing ? reg : p;
+      }
+      const files: Array<{ name: string; data: Buffer }> = [];
+      for (let i = 0; i < pages.length; i++) {
+        const page = pages[i];
+        const result = await renderCollageExport(page.document, photosById, {
+          ...options,
+          saveToPath: undefined,
+        });
+        const safe =
+          (page.name || `page-${i + 1}`).replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') ||
+          `page-${i + 1}`;
+        files.push({
+          name: `${String(i + 1).padStart(2, '0')}-${safe}.${result.extension}`,
+          data: result.buffer,
+        });
+      }
+      const zip = createZip(files);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="collage-pages.zip"');
+      res.send(zip);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Batch export failed',
+      });
+    }
+  });
+
   // Save project JSON (optionally writes directly to disk path if supplied)
   router.post('/project/save', async (req, res) => {
     try {
-      const { document, photos, sourceFolders, filePath } = req.body as {
+      const { document, photos, sourceFolders, filePath, pages, activePageId } = req.body as {
         document: CollageDocument;
         photos: PhotoItem[];
         sourceFolders: Array<{ path: string; recursive: boolean }>;
         filePath?: string;
+        pages?: CollagePage[];
+        activePageId?: string;
       };
-      const project = buildProjectFile(document, photos ?? [], sourceFolders ?? [], filePath);
+      const project = buildProjectFile(
+        document, photos ?? [], sourceFolders ?? [], filePath, pages, activePageId
+      );
 
       if (filePath && filePath.trim()) {
         const resolved = path.resolve(filePath.trim());
@@ -292,6 +340,8 @@ export function createApiRouter(): express.Router {
 
       res.json({
         document: project.document,
+        pages: project.pages,
+        activePageId: project.activePageId,
         sourceFolders: project.sourceFolders ?? [],
         photos,
         missingCount,

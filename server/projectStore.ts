@@ -1,13 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { CollageDocument, PhotoItem, ProjectFile } from '../shared/types';
+import type { CollageDocument, CollagePage, PhotoItem, ProjectFile } from '../shared/types';
 import { SUPPORTED_EXTENSIONS, inspectPhotoFile } from './imagePipeline';
 
 export function buildProjectFile(
   doc: CollageDocument,
   photos: PhotoItem[],
   sourceFolders: Array<{ path: string; recursive: boolean }>,
-  projectFilePath?: string
+  projectFilePath?: string,
+  pages?: CollagePage[],
+  activePageId?: string
 ): ProjectFile {
   const projectDir = projectFilePath ? path.dirname(path.resolve(projectFilePath)) : undefined;
 
@@ -21,6 +23,8 @@ export function buildProjectFile(
       recursive: sf.recursive,
     })),
     document: doc,
+    pages,
+    activePageId,
     photoRefs: photos.map((p) => {
       const relPath = projectDir
         ? path.relative(projectDir, p.absolutePath).split(path.sep).join('/')

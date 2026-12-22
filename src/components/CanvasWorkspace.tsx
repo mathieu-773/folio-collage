@@ -285,6 +285,7 @@ export const CanvasWorkspace: React.FC = () => {
 
   const handleStartMove = (e: React.PointerEvent, frame: Frame) => {
     if (spaceDown) return;
+    if (frame.locked) { setSelectedFrameId(frame.id); return; }
     setSelectedFrameId(frame.id);
     beginTx('Move frame');
     setActiveDrag({
@@ -298,6 +299,7 @@ export const CanvasWorkspace: React.FC = () => {
 
   const handleStartResize = (e: React.PointerEvent, frame: Frame, handle: ResizeHandle) => {
     setSelectedFrameId(frame.id);
+    if (frame.locked) return;
     beginTx('Resize frame');
     setActiveDrag({
       kind: 'resize',

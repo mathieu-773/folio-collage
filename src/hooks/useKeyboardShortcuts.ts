@@ -116,6 +116,25 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Tab / Shift+Tab cycles frame selection (z-order)
+      if (key === 'Tab' && ctx.doc.frames.length > 0) {
+        e.preventDefault();
+        const ordered = [...ctx.doc.frames].sort((a, b) => a.zIndex - b.zIndex);
+        const idx = ordered.findIndex((f) => f.id === ctx.selectedFrameId);
+        const next = e.shiftKey
+          ? ordered[(idx - 1 + ordered.length) % ordered.length]
+          : ordered[(idx + 1) % ordered.length];
+        ctx.setSelectedFrameId(next.id);
+        return;
+      }
+
+      // P pins/unpins (locks) the selected frame
+      if (lower === 'p' && ctx.selectedFrameId && !ctx.editingFrameId) {
+        e.preventDefault();
+        ctx.toggleFrameLock(ctx.selectedFrameId);
+        return;
+      }
+
       // Enter toggles Image Edit mode
       if (key === 'Enter' && ctx.selectedFrameId) {
         e.preventDefault();

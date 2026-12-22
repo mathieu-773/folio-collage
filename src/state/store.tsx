@@ -214,6 +214,7 @@ interface CollageContextValue {
   placePhotoInFrame: (frameId: string, photoId: string) => void;
   clearFrameImage: (frameId: string) => void;
   deleteFrame: (frameId: string) => void;
+  toggleFrameLock: (frameId: string) => void;
   duplicateFrame: (frameId: string) => void;
   reorderFrame: (frameId: string, op: 'front' | 'back' | 'forward' | 'backward') => void;
   setFrameAspect: (frameId: string, preset: AspectPresetId) => void;
@@ -831,10 +832,23 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (frameId: string) => {
       commitDoc((prev) => ({
         ...prev,
-        frames: prev.frames.filter((f) => f.id !== frameId),
+        frames: prev.frames.filter((f) => f.id !== frameId || f.locked),
       }), 'Delete frame');
       setSelectedFrameIdRaw((prev) => (prev === frameId ? null : prev));
       setEditingFrameId((prev) => (prev === frameId ? null : prev));
+    },
+    [commitDoc]
+  );
+
+  const toggleFrameLock = useCallback(
+    (frameId: string) => {
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          frames: prev.frames.map((f) => (f.id === frameId ? { ...f, locked: !f.locked } : f)),
+        }),
+        'Toggle frame lock'
+      );
     },
     [commitDoc]
   );
@@ -994,7 +1008,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         commitDoc((prev) => ({
           ...prev,
           frames: prev.frames.map((f) => {
-            if (f.id !== targetId) return f;
+            if (f.id !== targetId || f.locked) return f;
             const stepX = stepMm / Math.max(1, prev.canvas.widthMm);
             const stepY = stepMm / Math.max(1, prev.canvas.heightMm);
             return {
@@ -1082,6 +1096,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     placePhotoInFrame,
     clearFrameImage,
     deleteFrame,
+    toggleFrameLock,
     duplicateFrame,
     reorderFrame,
     setFrameAspect,

@@ -51,6 +51,8 @@ export interface Frame {
   zIndex: number;
   cornerRadiusMm: number;
   aspectLock: AspectPresetId;
+  /** Locked frames cannot be moved, resized, nudged or deleted. */
+  locked?: boolean;
   image: FrameImage | null;
 }
 

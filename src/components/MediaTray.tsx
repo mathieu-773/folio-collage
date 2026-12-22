@@ -86,6 +86,8 @@ export const MediaTray: React.FC = () => {
     if (filters.orientation !== 'all') c++;
     if (filters.minRating > 0) c++;
     if (filters.year !== 'all') c++;
+    if (filters.month !== 'all') c++;
+    if (filters.aspect !== 'all') c++;
     if (filters.dateFrom) c++;
     if (filters.dateTo) c++;
     if (filters.usageFilter !== 'all') c++;
@@ -105,6 +107,19 @@ export const MediaTray: React.FC = () => {
       const d = new Date(p.captureDate);
       const yStr = Number.isFinite(d.getFullYear()) ? String(d.getFullYear()) : '';
       if (filters.year !== 'all' && yStr !== filters.year) continue;
+      if (filters.month !== 'all' && String(d.getMonth() + 1) !== filters.month) continue;
+      if (filters.aspect !== 'all') {
+        // Measured from actual pixel dimensions; ~6% tolerance so
+        // lightly trimmed phone photos still count as their ratio.
+        const r = p.width / Math.max(1, p.height);
+        const targets: Record<string, number> = {
+          '4:3': 4 / 3, '3:4': 3 / 4, '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1,
+        };
+        const near = Object.values(targets).some((t) => Math.abs(Math.log(r / t)) < 0.06);
+        if (filters.aspect === 'other') {
+          if (near) continue;
+        } else if (Math.abs(Math.log(r / targets[filters.aspect])) >= 0.06) continue;
+      }
       if (filters.dateFrom) {
         const dayStr = formatShortDate(p.captureDate);
         if (dayStr < filters.dateFrom) continue;
@@ -381,6 +396,22 @@ export const MediaTray: React.FC = () => {
           </div>
 
           <div className="filter-field">
+            <span className="filter-label">Aspect ratio (measured)</span>
+            <div className="chip-row">
+              {(['all', '4:3', '3:4', '16:9', '9:16', '1:1', 'other'] as const).map((a) => (
+                <button
+                  key={a}
+                  id={`filter-aspect-${a.replace(':', '-')}`}
+                  className={`chip ${filters.aspect === a ? 'active' : ''}`}
+                  onClick={() => updateFilters({ aspect: a })}
+                >
+                  {a === 'all' ? 'All' : a === 'other' ? 'Trim/other' : a}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="filter-field">
             <span className="filter-label">
               <span>Minimum rating</span>
               <span className="mono">{filters.minRating === 0 ? 'Any' : `≥ ${filters.minRating}★`}</span>
@@ -436,14 +467,22 @@ export const MediaTray: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div className="filter-field" style={{ justifyContent: 'flex-end' }}>
-              <button
-                className="btn btn-sm btn-ghost"
-                style={{ height: 25 }}
-                onClick={resetFilters}
+            <div className="filter-field">
+              <span className="filter-label">Month</span>
+              <select
+                id="filter-month-select"
+                className="select"
+                style={{ height: 25, fontSize: 11.5 }}
+                value={filters.month}
+                onChange={(e) => updateFilters({ month: e.target.value })}
               >
-                Reset filters
-              </button>
+                <option value="all">All months</option>
+                {Array.from({ length: 12 }, (_, i) => (
+                  <option key={i + 1} value={String(i + 1)}>
+                    {new Date(2026, i, 1).toLocaleDateString(undefined, { month: 'long' })}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

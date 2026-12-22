@@ -72,6 +72,8 @@ export const DEFAULT_FILTERS: MediaFilterState = {
   orientation: 'all',
   minRating: 0,
   year: 'all',
+  month: 'all',
+  aspect: 'all',
   dateFrom: '',
   dateTo: '',
 };

@@ -125,6 +125,33 @@ describe('Templates & Phased Layout Engine', () => {
     expect(heroSlot.w * heroSlot.h).toBeGreaterThan(avgOtherArea);
   });
 
+  it('smart layout keeps identical photos within a sane area range', () => {
+    const photos = Array.from({ length: 6 }, (_, i) => ({
+      photoId: `p${i}`,
+      aspectRatio: 2160 / 3840,
+      rating: 3,
+    }));
+    const res = generateSmartPhotoLayout(photos, canvas, 42);
+    const areas = res.slots.map((s) => s.w * s.h);
+    // Was 6.9x before the area-fairness fix
+    expect(Math.max(...areas) / Math.min(...areas)).toBeLessThan(5);
+  });
+
+  it('smart layout does not dwarf a 5-star panorama hero', () => {
+    const portrait: CanvasConfig = { ...canvas, widthMm: 210, heightMm: 297 };
+    const photos = [
+      { photoId: 'hero', aspectRatio: 4, rating: 5 },
+      ...[1, 2, 3, 4].map((i) => ({ photoId: `x${i}`, aspectRatio: 0.5625, rating: 1 })),
+    ];
+    const res = generateSmartPhotoLayout(photos, portrait, 42);
+    const hero = res.slots.find((s) => s.assignedPhotoId === 'hero')!;
+    const areas = res.slots.map((s) => s.w * s.h);
+    // Was 0.116 vs a 0.53 slot before; geometry caps a full-width 4:1
+    // banner at ~0.18 of an A4 portrait page, so assert "not dwarfed".
+    expect(hero.w * hero.h).toBeGreaterThan(0.13);
+    expect(hero.w * hero.h).toBeGreaterThan(Math.max(...areas) * 0.55);
+  });
+
   it('preserves photos and auto-matches landscape/portrait slots on template change', () => {
     const land = makePhoto('land', 4000, 2000, 5);
     const port = makePhoto('port', 2000, 4000, 4);

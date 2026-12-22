@@ -17,6 +17,18 @@ interface TreeNode {
   photoIdx?: number;
   left?: TreeNode;
   right?: TreeNode;
+  /**
+   * Split-share multiplier (default 1). The ratio-implied split share is
+   * scaled by this, letting the optimizer trade a little aspect distortion
+   * for much fairer slot areas — without it, leaf area is fully coupled to
+   * leaf ratio and tree depth, so identical photos could differ 7x in area.
+   */
+  bias?: number;
+}
+
+function leafCount(node: TreeNode): number {
+  if (node.kind === 'leaf') return 1;
+  return leafCount(node.left!) + leafCount(node.right!);
 }
 
 function innerCanvasBox(canvas: Pick<CanvasConfig, 'widthMm' | 'heightMm' | 'gutterMm' | 'outerMarginMm'>) {
@@ -176,9 +188,11 @@ function layoutTreeExact(
   const rL = computeTreeRatio(node.left!);
   const rR = computeTreeRatio(node.right!);
 
+  const bias = node.bias ?? 1;
   if (node.kind === 'h') {
     const availW = Math.max(0.01, box.w - gx);
-    const wL = availW * (rL / Math.max(0.0001, rL + rR));
+    const share = Math.min(0.75, Math.max(0.25, (rL / Math.max(0.0001, rL + rR)) * bias));
+    const wL = availW * share;
     const wR = availW - wL;
     layoutTreeExact(
       node.left!,
@@ -201,7 +215,8 @@ function layoutTreeExact(
   } else {
     const availH = Math.max(0.01, box.h - gy);
     // For vertical join, heights satisfy w/hL = rL, w/hR = rR => hL : hR = (1/rL) : (1/rR) = rR : rL
-    const hL = availH * (rR / Math.max(0.0001, rL + rR));
+    const share = Math.min(0.75, Math.max(0.25, (rR / Math.max(0.0001, rL + rR)) * bias));
+    const hL = availH * share;
     const hR = availH - hL;
     layoutTreeExact(
       node.left!,
@@ -224,7 +239,12 @@ function layoutTreeExact(
   }
 }
 
-function buildRandomTree(ratios: number[], rand: () => number, canvasRatio: number): TreeNode {
+function buildRandomTree(
+  ratios: number[],
+  rand: () => number,
+  canvasRatio: number,
+  balanced = true
+): TreeNode {
   let nodes: TreeNode[] = ratios.map((r, idx) => ({
     kind: 'leaf',
     targetRatio: r,
@@ -232,10 +252,21 @@ function buildRandomTree(ratios: number[], rand: () => number, canvasRatio: numb
   }));
 
   while (nodes.length > 1) {
-    // Pick two nodes to merge
-    const i = Math.floor(rand() * nodes.length);
-    let j = Math.floor(rand() * (nodes.length - 1));
-    if (j >= i) j++;
+    // Merge among the smallest subtrees first (Huffman-style, with jitter).
+    // Purely random pairing produced deep unbalanced trees whose shallow
+    // leaves got several times the area of deep leaves.
+    const order = nodes
+      .map((n, idx) => ({ idx, leaves: leafCount(n) }))
+      .sort((a, b) => a.leaves - b.leaves);
+    const pool = balanced
+      ? order.slice(0, Math.min(4, order.length))
+      : order;
+    const i = pool[Math.floor(rand() * pool.length)].idx;
+    let j = pool[Math.floor(rand() * pool.length)].idx;
+    if (j === i) {
+      const rest = order.filter((o) => o.idx !== i);
+      j = rest[Math.floor(rand() * Math.min(3, rest.length))].idx;
+    }
     const a = nodes[Math.min(i, j)];
     const b = nodes[Math.max(i, j)];
     const ra = computeTreeRatio(a);
@@ -303,10 +334,14 @@ function scoreTree(
 
     // Per-cell aspect distortion penalty (avoids extreme crops & slivers!)
     const distortion = Math.abs(Math.log(slotRatio / desired));
-    score += distortion * 2.2;
+    score += distortion * 3.0;
 
-    // Penalize overly skinny slivers
-    if (slotRatio > 3.2 || slotRatio < 1 / 3.2) {
+    // Penalize overly skinny slivers — but not when the photo itself is a
+    // panorama / tall frame that wants that shape.
+    if (
+      (slotRatio > 3.2 && desired < 2.5) ||
+      (slotRatio < 1 / 3.2 && desired > 0.4)
+    ) {
       score += 5.0;
     }
 
@@ -316,10 +351,14 @@ function scoreTree(
       score += (avgArea * 0.42 - areaFrac) * 14;
     }
 
-    // Phase 3: Star-rating hero prominence (5-star photos earn larger area)
+    // Area fairness / hero prominence on a log scale, so a slot at 1/7 of
+    // its target share hurts far more than one at 80% of it. The old linear
+    // penalty was too weak to stop identical photos differing 7x in area.
     if (heroWeights && heroWeights.length > 0) {
       const targetShare = heroWeights[idx];
-      score += Math.abs(areaFrac - targetShare) * 5.2;
+      score += Math.abs(Math.log(Math.max(1e-4, areaFrac) / targetShare)) * 2.4;
+    } else {
+      score += Math.abs(Math.log(Math.max(1e-4, areaFrac) / avgArea)) * 0.8;
     }
   }
   return score;
@@ -461,12 +500,14 @@ export function generateSmartPhotoLayout(
   const canvasInnerRatio =
     (box.w * canvas.widthMm) / Math.max(0.001, box.h * canvas.heightMm);
 
-  const targetRatios = photos.map((p) => Math.max(0.45, Math.min(2.4, p.aspectRatio || 1)));
+  // Wide clamp: panoramas (4:1) and tall frames (1:3) are real photos.
+  // The old 0.45..2.4 clamp capped them at ~65-68% visible area by design.
+  const targetRatios = photos.map((p) => Math.max(0.28, Math.min(3.6, p.aspectRatio || 1)));
 
-  // Star-rating hero area weights: 5* ~1.95x weight vs unrated 1.0x
+  // Star-rating hero area weights: 5* ~2.25x weight vs unrated 1.0x
   const rawWeights = photos.map((p) => {
     const r = Math.max(0, Math.min(5, p.rating || 0));
-    return 1 + r * r * 0.042;
+    return 1 + r * r * 0.05;
   });
   const totalWeight = rawWeights.reduce((a, b) => a + b, 0);
   const heroShares = rawWeights.map((w) => w / totalWeight);
@@ -480,12 +521,13 @@ export function generateSmartPhotoLayout(
   let bestTree = buildRandomTree(buildRatios, rand, canvasInnerRatio);
   let bestScore = scoreTree(bestTree, box, canvas, targetRatios, heroShares);
 
-  // Multi-start simulated annealing (fast: runs in < 5ms for up to 12 photos)
-  const restarts = 6;
-  const stepsPerRestart = 120;
+  // Multi-start simulated annealing (still only a few ms for up to 12 photos)
+  const restarts = 10;
+  const stepsPerRestart = 240;
 
   for (let rs = 0; rs < restarts; rs++) {
-    let curTree = buildRandomTree(buildRatios, rand, canvasInnerRatio);
+    // Alternate balanced and free-form starting trees for topology diversity
+    let curTree = buildRandomTree(buildRatios, rand, canvasInnerRatio, rs % 2 === 0);
     let curScore = scoreTree(curTree, box, canvas, targetRatios, heroShares);
 
     for (let step = 0; step < stepsPerRestart; step++) {
@@ -494,16 +536,54 @@ export function generateSmartPhotoLayout(
       const leaves = collectLeaves(candidate);
       const op = rand();
 
-      if (op < 0.45 && internals.length > 0) {
+      if (op < 0.32 && internals.length > 0) {
         // Flip split orientation
         const n = internals[Math.floor(rand() * internals.length)];
         n.kind = n.kind === 'h' ? 'v' : 'h';
-      } else if (op < 0.72 && internals.length > 0) {
+      } else if (op < 0.62 && internals.length > 0) {
+        // Nudge a split share (area fairness vs distortion tradeoff)
+        const n = internals[Math.floor(rand() * internals.length)];
+        const cur = n.bias ?? 1;
+        n.bias = Math.min(1.35, Math.max(0.74, cur * Math.exp((rand() - 0.5) * 0.3)));
+      } else if (op < 0.74 && internals.length > 0) {
         // Swap left/right branch order for visual composition variety
         const n = internals[Math.floor(rand() * internals.length)];
         const tmp = n.left;
         n.left = n.right;
         n.right = tmp;
+      } else if (op < 0.88 && internals.length > 0) {
+        // Tree rotation: ((A B) C) -> (A (B C)) and mirror. Without a
+        // topology-changing move, annealing could never reach layouts like
+        // "wide hero on top, portrait columns below" from a bad start.
+        const parents = internals.filter(
+          (n) => n.left!.kind !== 'leaf' || n.right!.kind !== 'leaf'
+        );
+        if (parents.length > 0) {
+          const n = parents[Math.floor(rand() * parents.length)];
+          if (n.left!.kind !== 'leaf' && (n.right!.kind === 'leaf' || rand() < 0.5)) {
+            const a = n.left!;
+            const b = a.right!;
+            const c = n.right!;
+            a.right = c;
+            n.left = a.left;
+            n.right = a;
+            a.left = b;
+            const k = n.kind;
+            n.kind = a.kind;
+            a.kind = k;
+          } else if (n.right!.kind !== 'leaf') {
+            const a = n.right!;
+            const b = a.left!;
+            const c = n.left!;
+            a.left = c;
+            n.right = a.right;
+            n.left = a;
+            a.right = b;
+            const k = n.kind;
+            n.kind = a.kind;
+            a.kind = k;
+          }
+        }
       } else if (leaves.length >= 2) {
         // Swap two photos between leaves
         const a = leaves[Math.floor(rand() * leaves.length)];

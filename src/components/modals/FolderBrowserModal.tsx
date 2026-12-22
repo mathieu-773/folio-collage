@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUp, Folder, FolderOpen, Sparkles, X } from 'lucide-react';
-import { listFs, loadSamplePhotosApi, scanFolderApi, type DirectoryListing } from '../../api/client';
+import { isTauri, listFs, loadSamplePhotosApi, pickFolder, scanFolderApi, type DirectoryListing } from '../../api/client';
 import { useCollage } from '../../state/store';
 
 export const FolderBrowserModal: React.FC = () => {
@@ -25,8 +25,22 @@ export const FolderBrowserModal: React.FC = () => {
 
   useEffect(() => {
     if (activeModal === 'folder') {
-      void loadDir();
+      if (isTauri) {
+        // Native folder dialog instead of the in-app browser.
+        void (async () => {
+          const folder = await pickFolder();
+          if (folder) {
+            setManualPath(folder);
+            await handleScan(folder);
+          } else {
+            setActiveModal(null);
+          }
+        })();
+      } else {
+        void loadDir();
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeModal]);
 
   if (activeModal !== 'folder') return null;

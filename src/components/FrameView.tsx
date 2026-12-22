@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -17,6 +17,7 @@ import type { ResizeHandle } from '@shared/snapping';
 import type { Frame } from '@shared/types';
 import { getImageUrl, uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
+import { POINTER_DRAG_OVER_EVENT, POINTER_DROP_EVENT, startPointerDrag, type PointerDropDetail } from '../state/pointerDrag';
 
 interface FrameViewProps {
   frame: Frame;
@@ -152,6 +153,31 @@ export const FrameView: React.FC<FrameViewProps> = ({
       }
     }
   };
+
+  useEffect(() => {
+    const onOver = (e: Event) => {
+      const d = (e as CustomEvent<PointerDropDetail>).detail;
+      setDragTarget(d.targetFrameId === frame.id && !(d.kind === 'swap' && d.id === frame.id));
+    };
+    const onDrop = (e: Event) => {
+      const d = (e as CustomEvent<PointerDropDetail>).detail;
+      setDragTarget(false);
+      if (d.targetFrameId !== frame.id) return;
+      if (frame.locked) {
+        pushToast('Frame is locked — press P to unlock', 'warn');
+        return;
+      }
+      if (d.kind === 'swap' && d.id !== frame.id) swapFrames(d.id, frame.id);
+      else if (d.kind === 'photo') placePhotoInFrame(frame.id, d.id);
+    };
+    window.addEventListener(POINTER_DRAG_OVER_EVENT, onOver);
+    window.addEventListener(POINTER_DROP_EVENT, onDrop);
+    return () => {
+      window.removeEventListener(POINTER_DRAG_OVER_EVENT, onOver);
+      window.removeEventListener(POINTER_DROP_EVENT, onDrop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame.id, frame.locked]);
 
   return (
     <div
@@ -382,10 +408,10 @@ export const FrameView: React.FC<FrameViewProps> = ({
                 <>
                   <button
                     className="fq-btn"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('application/x-folio-swap', frame.id);
-                      e.dataTransfer.effectAllowed = 'move';
+                    onPointerDown={(e) => {
+                      if (e.button === 0) {
+                        startPointerDrag({ kind: 'swap', id: frame.id, label: 'Swap photo' }, e.nativeEvent);
+                      }
                     }}
                     onClick={() => startSwapMode(frame.id)}
                     title="Swap photo with another frame (click or drag onto target, X)"

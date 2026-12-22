@@ -7,6 +7,7 @@ import type { Frame } from '@shared/types';
 import { uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
 import { FrameView } from './FrameView';
+import { POINTER_DROP_EVENT, type PointerDropDetail } from '../state/pointerDrag';
 
 type InteractionState =
   | {
@@ -382,6 +383,21 @@ export const CanvasWorkspace: React.FC = () => {
       setCanvasZoom((z) => clamp(+(z * factor).toFixed(3), 0.25, 4));
     }
   };
+
+  useEffect(() => {
+    const onDrop = (e: Event) => {
+      const d = (e as CustomEvent<PointerDropDetail>).detail;
+      if (d.kind !== 'photo' || d.targetFrameId || !paperRef.current) return;
+      const rect = paperRef.current.getBoundingClientRect();
+      if (d.x < rect.left || d.x > rect.right || d.y < rect.top || d.y > rect.bottom) return;
+      const nx = clamp((d.x - rect.left) / Math.max(1, rect.width), 0.1, 0.9);
+      const ny = clamp((d.y - rect.top) / Math.max(1, rect.height), 0.1, 0.9);
+      addFrameWithPhoto(d.id, nx, ny);
+    };
+    window.addEventListener(POINTER_DROP_EVENT, onDrop);
+    return () => window.removeEventListener(POINTER_DROP_EVENT, onDrop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleDeskPointerDown = (e: React.PointerEvent) => {
     if (e.button === 1 || (e.button === 0 && spaceDown)) {

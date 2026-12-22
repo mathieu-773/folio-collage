@@ -17,6 +17,7 @@ import { fuzzyMatch } from '@shared/fuzzy';
 import type { GroupByMode, OrientationType, PhotoItem, SortByMode } from '@shared/types';
 import { getImageUrl, loadSamplePhotosApi, uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
+import { startPointerDrag } from '../state/pointerDrag';
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -586,10 +587,10 @@ export const MediaTray: React.FC = () => {
                           data-photo-id={photo.id}
                           data-filename={photo.filename}
                           data-used={usedCount > 0 ? 'true' : 'false'}
-                          draggable={!photo.missing}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('application/x-folio-photo', photo.id);
-                            e.dataTransfer.effectAllowed = 'copy';
+                          onPointerDown={(e) => {
+                            if (e.button === 0 && !photo.missing) {
+                              startPointerDrag({ kind: 'photo', id: photo.id, label: photo.filename }, e.nativeEvent);
+                            }
                           }}
                           onDoubleClick={() => {
                             if (photo.missing) return;

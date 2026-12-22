@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Minimize2 } from 'lucide-react';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
 import { ContextMenu } from './components/ContextMenu';
@@ -15,6 +15,7 @@ import { SettingsModal } from './components/modals/SettingsModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { CollageProvider, useCollage } from './state/store';
+import { inspectFileApi, isTauri, scanFolderApi } from './api/client';
 
 const StudioShell: React.FC = () => {
   useKeyboardShortcuts();
@@ -28,7 +29,39 @@ const StudioShell: React.FC = () => {
     recovery,
     restoreRecovery,
     discardRecovery,
+    setLibrary,
+    pushToast,
   } = useCollage();
+
+  // Native OS file/folder drop (Tauri): paths, not File objects.
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+      unlisten = await getCurrentWebview().onDragDropEvent(async (event) => {
+        if (event.payload.type !== 'drop') return;
+        const paths = event.payload.paths;
+        const photos = [];
+        for (const path of paths) {
+          try {
+            photos.push(await inspectFileApi(path));
+          } catch {
+            try {
+              const res = await scanFolderApi(path, true);
+              photos.push(...res.photos);
+            } catch { /* not an image or folder */ }
+          }
+        }
+        if (photos.length > 0) {
+          setLibrary(photos, undefined, true);
+          pushToast(`Imported ${photos.length} photo(s)`, 'success');
+        }
+      });
+    })();
+    return () => unlisten?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [resizingTray, setResizingTray] = useState(false);
   const startXRef = useRef(0);

@@ -36,7 +36,7 @@ import type {
   PhotoItem,
   SnapGuide,
 } from '@shared/types';
-import { loadSamplePhotosApi, openProjectApi } from '../api/client';
+import { autosaveClearApi, autosaveReadApi, autosaveWriteApi, isTauri, loadSamplePhotosApi, openProjectApi } from '../api/client';
 import {
   beginTransaction as histBegin,
   commitTransaction as histCommit,
@@ -290,6 +290,20 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ]);
   const [activePageId, setActivePageId] = useState('page-1');
   const [recovery, setRecovery] = useState<AutosaveState | null>(() => readAutosave());
+  useEffect(() => {
+    if (!isTauri) return;
+    void autosaveReadApi()
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as AutosaveState;
+        if (parsed.pages?.length) {
+          recoveryPending.current = true;
+          setRecovery(parsed);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const pageHistories = useRef(new Map<string, HistoryState<CollageDocument>>());
   const recoveryPending = useRef(recovery !== null);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
@@ -619,6 +633,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           currentProjectPath,
         };
         localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(state));
+        // Desktop: also persist to a real file in the app data dir.
+        void autosaveWriteApi(JSON.stringify(state)).catch(() => {});
       } catch {
         // quota — autosave is best-effort
       }
@@ -630,6 +646,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       localStorage.removeItem(AUTOSAVE_KEY);
     } catch { /* ignore */ }
+    void autosaveClearApi().catch(() => {});
   }, []);
 
   const discardRecovery = useCallback(() => {

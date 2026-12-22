@@ -81,6 +81,13 @@ export const RATIO_COMBO_PRESETS: RatioComboPreset[] = [
     labels: ['4:3', '3:4', '1:1'],
   },
   {
+    id: 'phone-43',
+    name: 'Phone 4:3 Mix',
+    description: 'Phone camera ratios: 4:3 / 3:4 stills, 16:9 / 9:16 video crops, square',
+    ratios: [4 / 3, 3 / 4, 16 / 9, 9 / 16, 1],
+    labels: ['4:3', '3:4', '16:9', '9:16', '1:1'],
+  },
+  {
     id: 'film-32',
     name: '35mm 3:2 Mix',
     description: 'Classic camera aspect ratios tailored for travel & street photography',

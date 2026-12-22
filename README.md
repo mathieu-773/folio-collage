@@ -95,3 +95,22 @@ npx vitest run
 # End-to-end Playwright verification against running server on :8080
 python3 tests/e2e/verify_app.py
 ```
+
+## Desktop app (Tauri, Linux)
+
+Linux-first native build: React frontend in WebKitGTK, Rust backend
+(scan, thumbnails, ICC-correct export via moxcms, HEIC via libheif).
+No localhost server needed.
+
+Prerequisites (Ubuntu 24.04+):
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+  librsvg2-dev libheif-dev pkg-config libssl-dev
+# Rust toolchain via https://rustup.rs
+npm install
+npm run desktop:dev     # build frontend + run the app
+npm run desktop:build   # .deb / AppImage bundle
+```
+
+The browser/Express mode (`npm start`) still works for development.

@@ -17,7 +17,9 @@
     "start": "node dist-server/index.js",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
-    "test:integration": "vitest run tests/integration"
+    "test:integration": "vitest run tests/integration",
+    "desktop:dev": "npm run build && cargo run --release --manifest-path src-tauri/Cargo.toml",
+    "desktop:build": "npm run build && npx @tauri-apps/cli@^2 build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

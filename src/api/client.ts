@@ -1,6 +1,7 @@
 import type { CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
 import { computeImageTransform } from '@shared/geometry';
 import { canvasToPixels } from '@shared/presets';
+import { convertFileSrc, invoke as tauriInvoke } from '@tauri-apps/api/core';
 
 // --- Tauri bridge -------------------------------------------------------
 // In the desktop app there is no HTTP server: commands go to Rust via
@@ -15,19 +16,11 @@ export function setCacheDir(dir: string | undefined) {
 }
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke: tauriInvoke } = await import('@tauri-apps/api/core');
   return tauriInvoke<T>(cmd, args);
 }
 
 function assetUrl(path: string): string {
-  // convertFileSrc is synchronous once imported; cache the module fn.
-  return assetUrlFn ? assetUrlFn(path) : path;
-}
-let assetUrlFn: ((path: string) => string) | null = null;
-if (isTauri) {
-  void import('@tauri-apps/api/core').then((m) => {
-    assetUrlFn = m.convertFileSrc;
-  });
+  return convertFileSrc(path);
 }
 
 export async function pickFolder(): Promise<string | null> {

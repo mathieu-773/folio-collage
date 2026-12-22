@@ -6,7 +6,11 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "**"
+          "**",
+          "$HOME/**",
+          "$APPCACHE/**",
+          "$APPDATA/**",
+          "$RESOURCE/**"
         ]
       }
     },

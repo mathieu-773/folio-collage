@@ -21,6 +21,8 @@ export const SUPPORTED_EXTENSIONS = new Set([
 
 export const CACHE_ROOT = path.resolve(process.cwd(), '.cache', 'folio-collage');
 export const UPLOAD_DIR = path.join(CACHE_ROOT, 'uploads');
+/** Bump when PhotoItem metadata extraction changes; old entries re-inspect. */
+const META_CACHE_VERSION = 2;
 
 export type CacheTier = 'thumb' | 'preview' | 'hi';
 
@@ -223,14 +225,23 @@ export async function inspectPhotoFile(
   const subfolder = relDir === '.' ? '' : relDir.split(path.sep).join('/');
 
   try {
-    const cached = JSON.parse(await fs.readFile(metaCachePath, 'utf8')) as PhotoItem;
-    return {
-      ...cached,
-      absolutePath: absPath,
-      relativePath: relPath.split(path.sep).join('/'),
-      subfolder,
-      missing: false,
+    // Versioned cache: unversioned/old entries are treated as misses so
+    // metadata fixes (e.g. filename-date fallback) actually take effect
+    // for photos scanned before the fix.
+    const raw = JSON.parse(await fs.readFile(metaCachePath, 'utf8')) as {
+      version?: number;
+      item?: PhotoItem;
     };
+    if (raw.version === META_CACHE_VERSION && raw.item) {
+      return {
+        ...raw.item,
+        filename: path.basename(absPath),
+        absolutePath: absPath,
+        relativePath: relPath.split(path.sep).join('/'),
+        subfolder,
+        missing: false,
+      };
+    }
   } catch {
     // Miss — inspect fresh
   }
@@ -281,7 +292,9 @@ export async function inspectPhotoFile(
     missing: false,
   };
 
-  await fs.writeFile(metaCachePath, JSON.stringify(item)).catch(() => {});
+  await fs
+    .writeFile(metaCachePath, JSON.stringify({ version: META_CACHE_VERSION, item }))
+    .catch(() => {});
   return item;
 }
 

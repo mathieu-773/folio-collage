@@ -51,6 +51,60 @@ function innerBounds(canvas: CanvasConfig) {
   };
 }
 
+/**
+ * Column layout: each column has a width weight and a stack of row weights.
+ * Unequal column widths / row splits give masonry-style variety while staying
+ * a clean non-overlapping partition with exact gutters.
+ */
+function makeColumns(
+  canvas: CanvasConfig,
+  cols: Array<{ weight: number; rows: number[] }>
+): TemplateSlot[] {
+  const b = innerBounds(canvas);
+  const sumW = cols.reduce((a, c) => a + c.weight, 0);
+  const availW = Math.max(0.05, b.w - b.gx * (cols.length - 1));
+  const slots: TemplateSlot[] = [];
+  let x = b.mx;
+  for (const col of cols) {
+    const w = availW * (col.weight / sumW);
+    const sumR = col.rows.reduce((a, r) => a + r, 0);
+    const availH = Math.max(0.05, b.h - b.gy * (col.rows.length - 1));
+    let y = b.my;
+    for (const rw of col.rows) {
+      const h = availH * (rw / sumR);
+      slots.push({ x, y, w, h });
+      y += h + b.gy;
+    }
+    x += w + b.gx;
+  }
+  return slots;
+}
+
+/** Row layout: each row has a height weight and a set of column weights. */
+function makeRows(
+  canvas: CanvasConfig,
+  rows: Array<{ weight: number; cols: number[] }>
+): TemplateSlot[] {
+  const b = innerBounds(canvas);
+  const sumH = rows.reduce((a, r) => a + r.weight, 0);
+  const availH = Math.max(0.05, b.h - b.gy * (rows.length - 1));
+  const slots: TemplateSlot[] = [];
+  let y = b.my;
+  for (const row of rows) {
+    const h = availH * (row.weight / sumH);
+    const sumC = row.cols.reduce((a, c) => a + c, 0);
+    const availW = Math.max(0.05, b.w - b.gx * (row.cols.length - 1));
+    let x = b.mx;
+    for (const cw of row.cols) {
+      const w = availW * (cw / sumC);
+      slots.push({ x, y, w, h });
+      x += w + b.gx;
+    }
+    y += h + b.gy;
+  }
+  return slots;
+}
+
 export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
   {
     id: 'single-full',
@@ -278,6 +332,163 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
     frameCount: 9,
     description: 'Uniform nine-frame mosaic grid',
     build: (c) => makeGrid(3, 3, c),
+  },
+  // ---- Added variety pack (non-overlapping; overlap stays a manual move) ----
+  {
+    id: 'duo-uneven',
+    name: 'Uneven Duo',
+    category: 'Editorial',
+    frameCount: 2,
+    description: 'Dominant hero beside a narrow companion column',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.9, rows: [1] },
+        { weight: 1, rows: [1] },
+      ]),
+  },
+  {
+    id: 'triple-stack',
+    name: 'Triple Stack',
+    category: 'Classic',
+    frameCount: 3,
+    description: 'Three wide frames stacked — the portrait-page triptych',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1, cols: [1] },
+        { weight: 1, cols: [1] },
+        { weight: 1, cols: [1] },
+      ]),
+  },
+  {
+    id: 'film-strip-4',
+    name: 'Film Strip',
+    category: 'Editorial',
+    frameCount: 4,
+    description: 'Four frames in a centered band with breathing room above and below',
+    build: (c) => {
+      const b = innerBounds(c);
+      const bandH = b.h * 0.62;
+      const y = b.my + (b.h - bandH) / 2;
+      const colW = (b.w - 3 * b.gx) / 4;
+      return [0, 1, 2, 3].map((i) => ({
+        x: b.mx + i * (colW + b.gx),
+        y,
+        w: colW,
+        h: bandH,
+      }));
+    },
+  },
+  {
+    id: 'hero-corner-5',
+    name: 'Hero Corner 5',
+    category: 'Editorial',
+    frameCount: 5,
+    description: 'Small top trio anchored by a large bottom-right hero',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 0.72, cols: [1, 1, 1] },
+        { weight: 1.28, cols: [0.62, 1.5] },
+      ]),
+  },
+  {
+    id: 'center-column-5',
+    name: 'Center Column 5',
+    category: 'Editorial',
+    frameCount: 5,
+    description: 'Tall central hero flanked by stacked pairs',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1, rows: [1, 1] },
+        { weight: 1.45, rows: [1] },
+        { weight: 1, rows: [1, 1] },
+      ]),
+  },
+  {
+    id: 'wide-narrow-6',
+    name: 'Wide / Narrow 6',
+    category: 'Editorial',
+    frameCount: 6,
+    description: 'Alternating wide and narrow rows for rhythm',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1, cols: [2.2, 1] },
+        { weight: 1, cols: [1, 2.2] },
+        { weight: 1, cols: [2.2, 1] },
+      ]),
+  },
+  {
+    id: 'offset-columns-6',
+    name: 'Offset Columns 6',
+    category: 'Editorial',
+    frameCount: 6,
+    description: 'Three columns with staggered splits — no two seams line up',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1, rows: [1.55, 1] },
+        { weight: 1, rows: [1, 1.55] },
+        { weight: 1, rows: [1.55, 1] },
+      ]),
+  },
+  {
+    id: 'masonry-7',
+    name: 'Masonry 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Unequal columns and stacks, scrapbook-style but tidy',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.18, rows: [1.45, 1] },
+        { weight: 0.84, rows: [1, 1, 1] },
+        { weight: 1, rows: [1, 1.45] },
+      ]),
+  },
+  {
+    id: 'gallery-frame-7',
+    name: 'Gallery Frame 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Central hero bordered by six smaller tiles',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 0.52, cols: [1, 1] },
+        { weight: 1.45, cols: [0.55, 1.45, 0.55] },
+        { weight: 0.52, cols: [1, 1] },
+      ]),
+  },
+  {
+    id: 'editorial-7',
+    name: 'Editorial 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Hero pair over a trio over a closing pair',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.3, cols: [1.6, 1] },
+        { weight: 1, cols: [1, 1, 1] },
+        { weight: 0.85, cols: [1, 1] },
+      ]),
+  },
+  {
+    id: 'calendar-month-8',
+    name: 'Calendar Month 8',
+    category: 'Grid',
+    frameCount: 8,
+    description: 'Banner photo over rows of three and four — a month page',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 0.85, cols: [1] },
+        { weight: 1, cols: [1, 1, 1] },
+        { weight: 1, cols: [1, 1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'calendar-12',
+    name: 'Calendar 12',
+    category: 'Grid',
+    frameCount: 12,
+    description: 'Twelve frames, grid orientation follows the page',
+    build: (c) =>
+      c.widthMm >= c.heightMm ? makeGrid(4, 3, c) : makeGrid(3, 4, c),
   },
 ];
 

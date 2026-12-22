@@ -57,6 +57,31 @@ describe('Templates & Phased Layout Engine', () => {
     }
   });
 
+  it('variety-pack templates are non-overlapping partitions on portrait and landscape', () => {
+    const portrait: CanvasConfig = { ...canvas, id: 'a4-port', widthMm: 210, heightMm: 297 };
+    const variety = LAYOUT_TEMPLATES.filter((t) => t.category !== 'Overlap');
+    expect(variety.length).toBeGreaterThanOrEqual(26);
+    for (const c of [canvas, portrait]) {
+      for (const tpl of variety) {
+        const slots = tpl.build(c);
+        expect(slots.length).toBe(tpl.frameCount);
+        for (let i = 0; i < slots.length; i++) {
+          const a = slots[i];
+          expect(a.x).toBeGreaterThanOrEqual(-0.001);
+          expect(a.y).toBeGreaterThanOrEqual(-0.001);
+          expect(a.x + a.w).toBeLessThanOrEqual(1.001);
+          expect(a.y + a.h).toBeLessThanOrEqual(1.001);
+          for (let j = i + 1; j < slots.length; j++) {
+            const b = slots[j];
+            const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+            const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+            expect(ox * oy).toBeLessThan(1e-9);
+          }
+        }
+      }
+    }
+  });
+
   it('Phase 1 BSP produces exact requested count with zero overlap and respects margins', () => {
     for (const n of [1, 2, 4, 6, 9]) {
       const slots = generateBspLayout(n, canvas, 42 + n);

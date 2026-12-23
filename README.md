@@ -100,7 +100,9 @@ python3 tests/e2e/verify_app.py
 
 Linux-first native build: React frontend in WebKitGTK, Rust backend
 (scan, thumbnails, ICC-correct export via moxcms, HEIC via libheif).
-No localhost server needed.
+No localhost server needed. App icon: v2 "stepped 3-sheet collage"
+(`src-tauri/icons/`; transparent variant with a subtle baked sheet
+outline at `public/folio-icon.svg`).
 
 Prerequisites (Ubuntu 24.04+):
 

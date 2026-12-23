@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Folio icon v2, transparent variant. Local tweak vs branding pack:
+       each paper sheet carries a subtle baked dark outline
+       (stroke #3a2f28, 38% opacity, 4/512 wide) so the cream front sheet
+       stays defined on light backgrounds. -->
+  <defs>
+    <!-- Tile background & subtle rim -->
+    <linearGradient id="tileBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2c221d"/>
+      <stop offset="55%" stop-color="#201b19"/>
+      <stop offset="100%" stop-color="#161419"/>
+    </linearGradient>
+    <linearGradient id="tileRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5d5046" stop-opacity="0.78"/>
+      <stop offset="45%" stop-color="#3c332d" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#2b2528" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <!-- Paper sheet fills -->
+    <linearGradient id="paperBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#968573"/>
+      <stop offset="100%" stop-color="#877666"/>
+    </linearGradient>
+    <linearGradient id="paperMid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ddd0b7"/>
+      <stop offset="100%" stop-color="#d0be9f"/>
+    </linearGradient>
+    <linearGradient id="paperFront" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#fff8ea"/>
+      <stop offset="100%" stop-color="#f7ecd8"/>
+    </linearGradient>
+
+    <!-- Hero sunset frame gradients -->
+    <linearGradient id="heroSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f97c69"/>
+      <stop offset="55%" stop-color="#fba879"/>
+      <stop offset="100%" stop-color="#fdcb8b"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="36%" stop-color="#feeab0" stop-opacity="0.32"/>
+      <stop offset="68%" stop-color="#fdcb8b" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#fba879" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mtnViolet" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#8562c7"/>
+      <stop offset="100%" stop-color="#7656b3"/>
+    </linearGradient>
+    <linearGradient id="mtnDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3f2b5c"/>
+      <stop offset="100%" stop-color="#35244e"/>
+    </linearGradient>
+
+    <!-- Bottom-left lake frame gradients -->
+    <linearGradient id="lakeSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8de0d2"/>
+      <stop offset="100%" stop-color="#c3f1e6"/>
+    </linearGradient>
+    <linearGradient id="lakeWater" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8ce0db"/>
+      <stop offset="45%" stop-color="#4da8bc"/>
+      <stop offset="100%" stop-color="#247498"/>
+    </linearGradient>
+    <linearGradient id="lakeFarMtn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5ab5c0"/>
+      <stop offset="100%" stop-color="#499eb0"/>
+    </linearGradient>
+    <linearGradient id="lakeNearMtn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2a80a3"/>
+      <stop offset="100%" stop-color="#226e91"/>
+    </linearGradient>
+
+    <!-- Bottom-right golden hills frame gradients -->
+    <linearGradient id="hillSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7be52"/>
+      <stop offset="100%" stop-color="#fce07c"/>
+    </linearGradient>
+    <linearGradient id="hillOrange" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f49d56"/>
+      <stop offset="100%" stop-color="#ec8948"/>
+    </linearGradient>
+    <linearGradient id="hillAmber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f6b343"/>
+      <stop offset="100%" stop-color="#ee9e37"/>
+    </linearGradient>
+    <linearGradient id="hillCoral" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e77353"/>
+      <stop offset="100%" stop-color="#df6246"/>
+    </linearGradient>
+
+    <!-- Rounded-corner clip paths for all 3 photo frames -->
+    <clipPath id="clipHero">
+      <rect x="112" y="91" width="288" height="200" rx="16"/>
+    </clipPath>
+    <clipPath id="clipLake">
+      <rect x="112" y="313" width="133" height="116" rx="16"/>
+    </clipPath>
+    <clipPath id="clipHills">
+      <rect x="267" y="313" width="133" height="116" rx="12"/>
+    </clipPath>
+  </defs>
+
+  <!-- Sheet 3 (back, taupe): stepped up-left, -7.2 deg -->
+  <g transform="translate(-22, -16) rotate(-7.2 256 260)">
+    <rect x="87" y="66" width="338" height="388" rx="22" fill="url(#paperBack)" stroke="#3a2f28" stroke-opacity="0.38" stroke-width="4"/>
+  </g>
+
+  <!-- Sheet 2 (middle, warm beige): slight clockwise tilt +2.3 deg -->
+  <g transform="translate(2, -3) rotate(2.3 256 260)">
+    <rect x="85" y="69" width="338" height="388" rx="22" fill="#1a1412" fill-opacity="0.14"/>
+    <rect x="87" y="66" width="338" height="388" rx="22" fill="url(#paperMid)" stroke="#3a2f28" stroke-opacity="0.38" stroke-width="4"/>
+  </g>
+
+  <!-- Sheet 1 (front, cream collage page): -5.7 deg -->
+  <g transform="rotate(-5.7 256 260)">
+    <!-- Subtle shadow edge under front sheet -->
+    <rect x="89" y="69" width="338" height="388" rx="22" fill="#1a1412" fill-opacity="0.16"/>
+    <!-- Front cream paper -->
+    <rect x="87" y="66" width="338" height="388" rx="22" fill="url(#paperFront)" stroke="#3a2f28" stroke-opacity="0.38" stroke-width="4"/>
+
+    <!-- Frame 1: Hero sunset mountains -->
+    <g clip-path="url(#clipHero)">
+      <rect x="112" y="91" width="288" height="200" fill="url(#heroSky)"/>
+      <!-- Soft sun bloom & disc -->
+      <circle cx="295" cy="165" r="78" fill="url(#sunGlow)"/>
+      <circle cx="295" cy="165" r="33" fill="#feeab0"/>
+
+      <!-- Rear right mountain (dark shadow + mid-purple lit slope) -->
+      <path d="M 284 246 L 336 205 Q 346 197 356 205 L 405 246 L 405 294 L 284 294 Z" fill="url(#mtnDark)"/>
+      <path d="M 284 246 L 336 205 Q 344 199 348 201 L 343 226 Q 342 232 347 236 L 357 246 Q 361 251 358 257 L 342 294 L 284 294 Z" fill="#60428d"/>
+
+      <!-- Main left mountain (dark shadow + faceted violet lit slope) -->
+      <path d="M 108 234 L 188 164 Q 198 155 208 164 L 346 294 L 108 294 Z" fill="url(#mtnDark)"/>
+      <path d="M 199 159 Q 204 159 209 164 L 346 294 L 236 294 L 190 255 Q 184 250 189 243 L 210 221 Q 214 216 209 211 L 191 198 Q 186 194 188 187 L 196 161 Q 197 159 199 159 Z" fill="url(#mtnViolet)"/>
+    </g>
+
+    <!-- Frame 2: Bottom-left alpine lake -->
+    <g clip-path="url(#clipLake)">
+      <rect x="112" y="313" width="133" height="72" fill="url(#lakeSky)"/>
+      <!-- Distant teal range -->
+      <path d="M 108 354 Q 124 342 134 338 Q 140 336 146 341 L 161 353 Q 166 356 171 353 Q 177 349 183 353 L 204 368 L 204 385 L 108 385 Z" fill="url(#lakeFarMtn)"/>
+      <!-- Left dark promontory -->
+      <path d="M 108 359 Q 124 357 132 363 Q 140 368 150 367 Q 158 367 169 383 L 108 383 Z" fill="url(#lakeNearMtn)"/>
+      <!-- Right dark promontory -->
+      <path d="M 188 383 L 203 363 Q 208 357 215 357 Q 223 357 228 350 L 248 338 L 248 383 Z" fill="url(#lakeNearMtn)"/>
+      <!-- Lake water -->
+      <rect x="112" y="382" width="133" height="48" fill="url(#lakeWater)"/>
+      <!-- Soft mountain reflections in water -->
+      <path d="M 108 383 L 169 383 Q 156 396 144 398 Q 130 400 108 408 Z" fill="#237396" fill-opacity="0.32"/>
+      <path d="M 188 383 L 248 383 L 248 408 Q 225 402 214 398 Q 200 394 188 383 Z" fill="#237396" fill-opacity="0.32"/>
+    </g>
+
+    <!-- Frame 3: Bottom-right golden hills (rounded corners) -->
+    <g clip-path="url(#clipHills)">
+      <rect x="267" y="313" width="133" height="116" fill="url(#hillSky)"/>
+      <!-- Back-right orange hill -->
+      <path d="M 318 378 Q 348 356 368 349 Q 382 344 404 355 L 404 432 L 318 432 Z" fill="url(#hillOrange)"/>
+      <!-- Mid-left golden amber hill -->
+      <path d="M 264 363 Q 292 359 314 370 Q 336 381 360 390 L 360 432 L 264 432 Z" fill="url(#hillAmber)"/>
+      <!-- Foreground coral hill -->
+      <path d="M 264 396 Q 302 396 326 385 Q 352 373 378 375 L 404 377 L 404 432 L 264 432 Z" fill="url(#hillCoral)"/>
+    </g>
+
+    <!-- Cobalt selection bounding box + 4 square corner resize handles -->
+    <rect x="267" y="313" width="133" height="116" rx="2" fill="none" stroke="#3b82f6" stroke-width="5.5"/>
+    <rect x="258" y="304" width="18" height="18" rx="3" fill="#ffffff" stroke="#3b82f6" stroke-width="4.5"/>
+    <rect x="391" y="304" width="18" height="18" rx="3" fill="#ffffff" stroke="#3b82f6" stroke-width="4.5"/>
+    <rect x="258" y="420" width="18" height="18" rx="3" fill="#ffffff" stroke="#3b82f6" stroke-width="4.5"/>
+    <rect x="391" y="420" width="18" height="18" rx="3" fill="#ffffff" stroke="#3b82f6" stroke-width="4.5"/>
+  </g>
+</svg>

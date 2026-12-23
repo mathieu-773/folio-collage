@@ -3,7 +3,9 @@ import {
   allFrameCornersInsideImage,
   computeImageTransform,
   createDefaultFrameImage,
+  flipFrameOrientation,
   getDpiStatus,
+  resizeFrameToAspect,
 } from '../../shared/geometry';
 
 const canvas = { widthMm: 297, heightMm: 210 };
@@ -90,5 +92,20 @@ describe('Cover-Lock Geometry Engine', () => {
     expect(t2.effectiveDpi).toBeCloseTo(127, 1);
     expect(getDpiStatus(t2.effectiveDpi)).toBe('warning');
     expect(getDpiStatus(175)).toBe('info');
+  });
+
+  it('aspect change and flip are center-anchored and round-trip near edges', () => {
+    const frame: any = { id: 'f', x: 0.82, y: 0.05, w: 0.16, h: 0.3, zIndex: 1, cornerRadiusMm: 0, aspectLock: 'free', image: null };
+    const ratio = (frame.w * canvas.widthMm) / (frame.h * canvas.heightMm);
+    const changed = resizeFrameToAspect(frame, 16 / 9, canvas);
+    const back = resizeFrameToAspect(changed, ratio, canvas);
+    expect(back.x).toBeCloseTo(frame.x, 6);
+    expect(back.y).toBeCloseTo(frame.y, 6);
+    expect(back.w).toBeCloseTo(frame.w, 6);
+    expect(back.h).toBeCloseTo(frame.h, 6);
+    const flipped = flipFrameOrientation(frame, canvas);
+    const unflipped = flipFrameOrientation(flipped, canvas);
+    expect(unflipped.x).toBeCloseTo(frame.x, 6);
+    expect(unflipped.y).toBeCloseTo(frame.y, 6);
   });
 });

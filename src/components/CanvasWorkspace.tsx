@@ -163,8 +163,12 @@ export const CanvasWorkspace: React.FC = () => {
           bypassSnap,
         });
         setSnapGuides(snapped.guides);
-        const nextX = bypassSnap ? snapped.rect.x : clamp(snapped.rect.x, -0.05, 1.05 - raw.w);
-        const nextY = bypassSnap ? snapped.rect.y : clamp(snapped.rect.y, -0.05, 1.05 - raw.h);
+        // Free drag off-canvas (export clips), but always keep a grabbable
+        // strip on the page so a frame can never be lost outside.
+        const minVisX = Math.min(raw.w, 48 / Math.max(1, paperW));
+        const minVisY = Math.min(raw.h, 48 / Math.max(1, paperH));
+        const nextX = clamp(snapped.rect.x, -raw.w + minVisX, 1 - minVisX);
+        const nextY = clamp(snapped.rect.y, -raw.h + minVisY, 1 - minVisY);
         draftDoc((prev) => ({
           ...prev,
           frames: prev.frames.map((f) =>

@@ -276,8 +276,10 @@ export function resizeFrameToAspect(
   const newH = newHmm / canvas.heightMm;
   const cx = frame.x + frame.w / 2;
   const cy = frame.y + frame.h / 2;
-  const x = clamp(cx - newW / 2, 0, Math.max(0, 1 - newW));
-  const y = clamp(cy - newH / 2, 0, Math.max(0, 1 - newH));
+  // Anchor on frame center without clamping into the canvas, so changing
+  // ratio and back restores the exact position (frames may hang off-page).
+  const x = cx - newW / 2;
+  const y = cy - newH / 2;
 
   return {
     ...frame,
@@ -315,8 +317,8 @@ export function flipFrameOrientation(
   const cy = frame.y + frame.h / 2;
   return {
     ...frame,
-    x: clamp(cx - newW / 2, 0, Math.max(0, 1 - newW)),
-    y: clamp(cy - newH / 2, 0, Math.max(0, 1 - newH)),
+    x: cx - newW / 2,
+    y: cy - newH / 2,
     w: newW,
     h: newH,
   };

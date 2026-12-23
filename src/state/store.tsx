@@ -192,6 +192,7 @@ interface CollageContextValue {
   deletePage: (pageId: string) => void;
   renamePage: (pageId: string, name: string) => void;
   movePage: (pageId: string, dir: -1 | 1) => void;
+  reorderPage: (pageId: string, toIndex: number) => void;
   replaceProject: (pages: CollagePage[], activePageId?: string) => void;
   recovery: AutosaveState | null;
   restoreRecovery: () => Promise<void>;
@@ -613,6 +614,20 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (idx < 0 || swap < 0 || swap >= pagesWithActive.length) return;
       const next = [...pagesWithActive];
       [next[idx], next[swap]] = [next[swap], next[idx]];
+      setPages(next);
+    },
+    [pagesWithActive]
+  );
+
+  const reorderPage = useCallback(
+    (pageId: string, toIndex: number) => {
+      const idx = pagesWithActive.findIndex((pg) => pg.id === pageId);
+      if (idx < 0) return;
+      const target = Math.max(0, Math.min(pagesWithActive.length - 1, toIndex));
+      if (target === idx) return;
+      const next = [...pagesWithActive];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
       setPages(next);
     },
     [pagesWithActive]
@@ -1357,6 +1372,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     deletePage,
     renamePage,
     movePage,
+    reorderPage,
     replaceProject,
     recovery,
     restoreRecovery,

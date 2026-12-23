@@ -23,6 +23,7 @@ export const PageStrip: React.FC = () => {
     deletePage,
     renamePage,
     movePage,
+    reorderPage,
     photosById,
   } = useCollage();
 
@@ -30,6 +31,44 @@ export const PageStrip: React.FC = () => {
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const prevCountRef = useRef(pages.length);
+  const [dragPageId, setDragPageId] = useState<string | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const startPageDrag = (e: React.PointerEvent, pageId: string) => {
+    if (e.button !== 0 || editingPageId) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    const onMove = (ev: PointerEvent) => {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+      active = true;
+      setDragPageId(pageId);
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-page-id]') as HTMLElement | null;
+      if (el?.dataset.pageId) {
+        const targetIdx = pages.findIndex((pg) => pg.id === el.dataset.pageId);
+        const rect = el.getBoundingClientRect();
+        const after = ev.clientX > rect.left + rect.width / 2;
+        setDropIndex(Math.max(0, Math.min(pages.length - 1, targetIdx + (after ? 1 : 0) - (pages.findIndex(pg=>pg.id===pageId) < targetIdx + (after?1:0) ? 1 : 0))));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (active) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => { suppressClickRef.current = false; }, 50);
+        setDropIndex((di) => {
+          if (di !== null) reorderPage(pageId, di);
+          return null;
+        });
+      }
+      setDragPageId(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   const renameInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auto-expand when user adds/duplicates/loads a second page; auto-collapse back only when dropping to 1 page if untouched? Keep explicit user toggle once >1, but expand on 1 -> 2+.
@@ -177,10 +216,11 @@ export const PageStrip: React.FC = () => {
             <div
               key={page.id}
               data-page-id={page.id}
-              className={`page-thumb ${active ? 'active' : ''}`}
-              title={`${page.name} — ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Double-click to rename.`}
+              className={`page-thumb ${active ? 'active' : ''} ${dragPageId === page.id ? 'dragging' : ''} ${dragPageId && dropIndex === idx ? 'drop-target' : ''}`}
+              title={`${page.name} — ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Drag to reorder, double-click to rename.`}
+              onPointerDown={(e) => startPageDrag(e, page.id)}
               onClick={() => {
-                if (!isEditing) switchPage(page.id);
+                if (!isEditing && !suppressClickRef.current) switchPage(page.id);
               }}
               onDoubleClick={() => startRename(page.id, page.name)}
             >
@@ -234,7 +274,8 @@ export const PageStrip: React.FC = () => {
                 />
               ) : (
                 <div className="page-thumb-label">
-                  {idx + 1}. {page.name}
+                  <span className="page-seq-badge">{idx + 1}</span>
+                  <span className="page-thumb-name">{page.name}</span>
                 </div>
               )}
               {active && (

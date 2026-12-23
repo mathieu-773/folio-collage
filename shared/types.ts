@@ -93,6 +93,8 @@ export interface CollagePage {
   id: string;
   name: string;
   document: CollageDocument;
+  /** Locked pages reject edits (finished-page protection / done marker). */
+  locked?: boolean;
 }
 
 export interface ProjectFile {

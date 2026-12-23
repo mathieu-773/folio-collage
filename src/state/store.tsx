@@ -193,6 +193,8 @@ interface CollageContextValue {
   renamePage: (pageId: string, name: string) => void;
   movePage: (pageId: string, dir: -1 | 1) => void;
   reorderPage: (pageId: string, toIndex: number) => void;
+  togglePageLock: (pageId: string) => void;
+  activePageLocked: boolean;
   replaceProject: (pages: CollagePage[], activePageId?: string) => void;
   recovery: AutosaveState | null;
   restoreRecovery: () => Promise<void>;
@@ -472,21 +474,36 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // History primitives
+  // History primitives. A locked active page rejects all document edits.
+  const activePageLocked = pages.find((pg) => pg.id === activePageId)?.locked ?? false;
+  const lockedToastAt = useRef(0);
+  const guardPageLocked = useCallback((): boolean => {
+    if (!activePageLocked) return false;
+    const now = Date.now();
+    if (now - lockedToastAt.current > 1500) {
+      lockedToastAt.current = now;
+      pushToast('Page is locked — unlock it in the page strip to edit', 'warn');
+    }
+    return true;
+  }, [activePageLocked, pushToast]);
+
   const commitDoc = useCallback(
     (updater: (prev: CollageDocument) => CollageDocument, label: string, coalesceKey?: string) => {
+      if (guardPageLocked()) return;
       setHistory((prev) => pushHistory(prev, updater(prev.present), label, coalesceKey));
     },
-    []
+    [guardPageLocked]
   );
 
   const beginTx = useCallback((label: string) => {
+    if (guardPageLocked()) return;
     setHistory((prev) => histBegin(prev, label));
-  }, []);
+  }, [guardPageLocked]);
 
   const draftDoc = useCallback((updater: (prev: CollageDocument) => CollageDocument) => {
+    if (activePageLocked) return;
     setHistory((prev) => histUpdateDraft(prev, updater(prev.present)));
-  }, []);
+  }, [activePageLocked]);
 
   const commitTx = useCallback((label?: string) => {
     setHistory((prev) => histCommit(prev, label));
@@ -497,20 +514,22 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const undo = useCallback(() => {
+    if (guardPageLocked()) return;
     setHistory((prev) => {
       const { state, undoneLabel } = undoHistory(prev);
       if (undoneLabel) pushToast(`Undo: ${undoneLabel}`);
       return state;
     });
-  }, [pushToast]);
+  }, [pushToast, guardPageLocked]);
 
   const redo = useCallback(() => {
+    if (guardPageLocked()) return;
     setHistory((prev) => {
       const { state, redoneLabel } = redoHistory(prev);
       if (redoneLabel) pushToast(`Redo: ${redoneLabel}`);
       return state;
     });
-  }, [pushToast]);
+  }, [pushToast, guardPageLocked]);
 
   const resetSelection = useCallback(() => {
     setSelectedFrameIdRaw(null);
@@ -592,6 +611,10 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const deletePage = useCallback(
     (pageId: string) => {
       if (pagesWithActive.length <= 1) return;
+      if (pagesWithActive.find((pg) => pg.id === pageId)?.locked) {
+        pushToast('Page is locked — unlock it before deleting', 'warn');
+        return;
+      }
       const next = pagesWithActive.filter((pg) => pg.id !== pageId);
       pageHistories.current.delete(pageId);
       setPages(next);
@@ -601,12 +624,21 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         resetSelection();
       }
     },
-    [activePageId, pagesWithActive, resetSelection]
+    [activePageId, pagesWithActive, resetSelection, pushToast]
   );
 
   const renamePage = useCallback((pageId: string, name: string) => {
     setPages((prev) => prev.map((pg) => (pg.id === pageId ? { ...pg, name } : pg)));
   }, []);
+
+  const togglePageLock = useCallback(
+    (pageId: string) => {
+      const target = pagesWithActive.find((pg) => pg.id === pageId);
+      setPages(pagesWithActive.map((pg) => (pg.id === pageId ? { ...pg, locked: !pg.locked } : pg)));
+      pushToast(target?.locked ? 'Page unlocked' : 'Page locked — edits blocked', 'success');
+    },
+    [pagesWithActive, pushToast]
+  );
 
   const movePage = useCallback(
     (pageId: string, dir: -1 | 1) => {
@@ -1391,6 +1423,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     renamePage,
     movePage,
     reorderPage,
+    togglePageLock,
+    activePageLocked,
     replaceProject,
     recovery,
     restoreRecovery,

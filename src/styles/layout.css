@@ -524,3 +524,12 @@
   color: var(--accent);
   background: var(--bg-panel-elevated);
 }
+
+.page-thumb { position: relative; }
+.page-lock-badge {
+  position: absolute; top: 6px; right: 6px; z-index: 3;
+  width: 18px; height: 18px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--accent); color: var(--text-on-accent);
+  box-shadow: var(--shadow-floating);
+}

@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Copy,
   Layers,
+  Lock,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ export const PageStrip: React.FC = () => {
     renamePage,
     movePage,
     reorderPage,
+    togglePageLock,
     photosById,
   } = useCollage();
 
@@ -278,8 +280,21 @@ export const PageStrip: React.FC = () => {
                   <span className="page-thumb-name">{page.name}</span>
                 </div>
               )}
+              {page.locked && (
+                <div className="page-lock-badge" title="Page locked (finished)">
+                  <Lock size={10} />
+                </div>
+              )}
               {active && (
                 <div className="page-thumb-actions" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    className={`btn btn-ghost btn-icon btn-sm ${page.locked ? 'active' : ''}`}
+                    style={{ width: 20, height: 20, padding: 0 }}
+                    title={page.locked ? 'Unlock page' : 'Lock page (finished — block edits)'}
+                    onClick={() => togglePageLock(page.id)}
+                  >
+                    <Lock size={12} />
+                  </button>
                   <button
                     className="btn btn-ghost btn-icon btn-sm"
                     style={{ width: 20, height: 20, padding: 0 }}

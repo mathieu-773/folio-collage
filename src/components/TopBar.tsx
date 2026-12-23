@@ -52,7 +52,9 @@ export const TopBar: React.FC = () => {
           id="doc-title-input"
           className="doc-title-input"
           value={doc.title}
-          aria-label="Collage title"
+          aria-label="Project title"
+          placeholder="Project title"
+          title="Project title — saved inside the project file (Ctrl+S). Export filenames use page names."
           onChange={(e) =>
             commitDoc((prev) => ({ ...prev, title: e.target.value }), 'Rename collage', 'title')
           }

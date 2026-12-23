@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Check,
@@ -70,6 +70,8 @@ export const MediaTray: React.FC = () => {
   } = useCollage();
 
   const [dragOver, setDragOver] = useState(false);
+  const [trayFocus, setTrayFocus] = useState(false);
+  const [trayIndex, setTrayIndex] = useState(0);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -253,6 +255,57 @@ export const MediaTray: React.FC = () => {
     }
   };
 
+  // Keyboard tray navigation: T focuses the tray, h/j/k/l or arrows move,
+  // Enter places into the selected frame (or adds a frame), Esc leaves.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const editing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      if (editing || e.metaKey || e.ctrlKey) return;
+      const key = e.key.toLowerCase();
+      if (!trayFocus) {
+        if (key === 't') {
+          e.preventDefault();
+          if (ui.leftCollapsed) updateUi({ leftCollapsed: false });
+          setTrayFocus(true);
+          setTrayIndex(0);
+        }
+        return;
+      }
+      const cols = 2;
+      const move = (d: number) => {
+        e.preventDefault();
+        setTrayIndex((i) => Math.max(0, Math.min(filteredPhotos.length - 1, i + d)));
+      };
+      if (key === 'escape' || key === 't') { e.preventDefault(); setTrayFocus(false); }
+      else if (key === 'h' || e.key === 'ArrowLeft') move(-1);
+      else if (key === 'l' || e.key === 'ArrowRight') move(1);
+      else if (key === 'j' || e.key === 'ArrowDown') move(cols);
+      else if (key === 'k' || e.key === 'ArrowUp') move(-cols);
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        const photo = filteredPhotos[trayIndex];
+        if (photo && !photo.missing) {
+          if (selectedFrameId) placePhotoInFrame(selectedFrameId, photo.id);
+          else addFrameWithPhoto(photo.id);
+        }
+      } else {
+        return;
+      }
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [trayFocus, trayIndex, filteredPhotos, selectedFrameId, placePhotoInFrame, addFrameWithPhoto, ui.leftCollapsed, updateUi]);
+
+  useEffect(() => {
+    if (!trayFocus) return;
+    const photo = filteredPhotos[trayIndex];
+    if (photo) {
+      document.querySelector(`[data-photo-id="${photo.id}"]`)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [trayFocus, trayIndex, filteredPhotos]);
+
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -262,7 +315,7 @@ export const MediaTray: React.FC = () => {
   return (
     <aside
       id="media-tray-panel"
-      className={`media-panel ${ui.leftCollapsed ? 'collapsed' : ''} ${dragOver ? 'drag-over' : ''}`}
+      className={`media-panel ${ui.leftCollapsed ? 'collapsed' : ''} ${dragOver ? 'drag-over' : ''} ${trayFocus ? 'tray-keyboard-focus' : ''}`}
       style={{ '--tray-width': `${ui.trayWidth}px` } as React.CSSProperties}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -583,7 +636,7 @@ export const MediaTray: React.FC = () => {
                       return (
                         <div
                           key={photo.id}
-                          className="photo-card"
+                          className={`photo-card ${trayFocus && filteredPhotos[trayIndex]?.id === photo.id ? 'tray-focused' : ''}`}
                           data-photo-id={photo.id}
                           data-filename={photo.filename}
                           data-used={usedCount > 0 ? 'true' : 'false'}

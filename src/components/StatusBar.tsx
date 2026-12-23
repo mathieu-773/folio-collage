@@ -10,6 +10,7 @@ export const StatusBar: React.FC = () => {
     selectedFrame,
     editingFrameId,
     swapSourceFrameId,
+    activePageLocked,
     settings,
     setActiveModal,
   } = useCollage();
@@ -30,7 +31,9 @@ export const StatusBar: React.FC = () => {
     return count;
   }, [doc.canvas, doc.frames, photosById, settings.dpiInfoThreshold, settings.dpiWarnThreshold]);
 
-  const modeLabel = editingFrameId
+  const modeLabel = activePageLocked
+    ? 'Page Locked'
+    : editingFrameId
     ? 'Image Crop Mode'
     : swapSourceFrameId
       ? 'Swap Pick Mode'

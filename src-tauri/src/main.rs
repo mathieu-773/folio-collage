@@ -1170,7 +1170,21 @@ fn encode_export(
             Ok(png_set_dpi(buf, dpi))
         }
         "webp" => {
-            // image crate WebP encoder is lossless-only; quality ignored.
+            // Lossy via libwebp when the webp-lossy feature is on
+            // (quality 100 = lossless); otherwise image crate lossless.
+            #[cfg(feature = "webp-lossy")]
+            {
+                let enc = webp::Encoder::from_rgba(img.as_raw(), img.width(), img.height());
+                let mem = if quality >= 100 {
+                    enc.encode_lossless()
+                } else {
+                    enc.encode(quality.clamp(1, 99) as f32)
+                };
+                if !mem.is_empty() {
+                    return Ok(mem.to_vec());
+                }
+                // fall through to lossless on encoder failure
+            }
             let enc = image::codecs::webp::WebPEncoder::new_lossless(&mut buf);
             enc.write_image(
                 img.as_raw(),
@@ -1727,3 +1741,33 @@ mod dpi_tests {
     }
 }
 
+#[cfg(test)]
+mod webp_tests {
+    use super::*;
+
+    #[test]
+    fn webp_lossy_smaller_and_decodes() {
+        // Noisy gradient: lossless is big, lossy q80 much smaller.
+        let mut img = RgbaImage::new(256, 256);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let mut h = x.wrapping_mul(2654435761) ^ y.wrapping_mul(2246822519);
+            h ^= h >> 13;
+            let n = (h % 48) as i32 - 24;
+            let clamp = |v: i32| v.clamp(0, 255) as u8;
+            *p = Rgba([clamp(x as i32 + n), clamp(y as i32 + n), clamp((x + y) as i32 / 2 + n), 255]);
+        }
+        let lossy = encode_export(&img, "webp", 80, 300.0, 100.0, 100.0).unwrap();
+        let lossless = encode_export(&img, "webp", 100, 300.0, 100.0, 100.0).unwrap();
+        assert_eq!(&lossy[0..4], b"RIFF");
+        assert_eq!(&lossy[8..12], b"WEBP");
+        #[cfg(feature = "webp-lossy")]
+        assert!(
+            lossy.len() < lossless.len() / 2,
+            "lossy {} vs lossless {}",
+            lossy.len(),
+            lossless.len()
+        );
+        let decoded = image::load_from_memory(&lossy).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (256, 256));
+    }
+}

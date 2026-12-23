@@ -106,7 +106,7 @@ Prerequisites (Ubuntu 24.04+):
 
 ```bash
 sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-  librsvg2-dev libheif-dev pkg-config libssl-dev
+  librsvg2-dev libheif-dev libwebp-dev pkg-config libssl-dev
 # Rust toolchain via https://rustup.rs
 npm install
 npm run desktop:dev     # build frontend + run the app
@@ -114,3 +114,14 @@ npm run desktop:build   # .deb / AppImage bundle
 ```
 
 The browser/Express mode (`npm start`) still works for development.
+
+Exports embed print DPI metadata (JPEG JFIF density, PNG pHYs, TIFF
+resolution tags) and WebP export is lossy via libwebp at the chosen
+quality (100 = lossless). Runtime dependencies for the .deb:
+`libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0 libsoup-3.0-0
+libgtk-3-0t64 libheif1 libwebp7`. Building with `--no-default-features`
+drops libheif (falls back to `heif-convert`) and lossy WebP (falls back
+to lossless-only) — the route for platforms without those libraries.
+
+UI smoke tests drive the real Tauri window via WebDriver
+(tauri-driver + WebKitWebDriver): see `tests/webdriver/README.md`.

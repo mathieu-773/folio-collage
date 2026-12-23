@@ -20,10 +20,15 @@ libc = "0.2"
 # Building needs libheif dev headers (Ubuntu: `sudo apt install libheif-dev`).
 # `--no-default-features` falls back to shelling out to heif-convert.
 libheif-rs = { version = "2", optional = true, default-features = false, features = ["v1_17"] }
+# Lossy WebP via libwebp (system libwebp7 at runtime; build needs
+# libwebp-dev headers or the vendored build). `--no-default-features`
+# falls back to the image crate's lossless-only WebP encoder.
+webp = { version = "0.3", optional = true }
 
 [features]
-default = ["libheif"]
+default = ["libheif", "webp-lossy"]
 libheif = ["dep:libheif-rs"]
+webp-lossy = ["dep:webp"]
 
 [profile.release]
 opt-level = 3

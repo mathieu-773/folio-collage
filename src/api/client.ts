@@ -415,3 +415,418 @@ export async function inspectFileApi(path: string): Promise<PhotoItem> {
   setCacheDir(item.cacheDir);
   return item;
 }
+
+
+// --- Project storage + bundle export/import ------------------------------
+// A stored project is the full editor state for one project. In the
+// desktop app each record lives as JSON under app-data/projects/<id>.json
+// (Rust: projects_list / project_write / project_delete). In a plain
+// browser (dev) records live in localStorage under folio.projects.v1.
+//
+// A bundle (.folio.zip, desktop only) packages project.json plus the
+// original image files under images/, with photo paths in the bundled
+// JSON rewritten to those relative entries, so a project can move to
+// another machine. Import always assigns a fresh id and timestamps, so
+// importing never overwrites an existing project.
+
+export interface StoredProjectState {
+  pages: CollagePage[];
+  activePageId: string;
+  photos: PhotoItem[];
+  sourceFolders: Array<{ path: string; recursive: boolean }>;
+}
+
+export interface StoredProjectRecord {
+  id: string;
+  title: string;
+  createdAt: string;
+  modifiedAt: string;
+  state: StoredProjectState;
+}
+
+const PROJECTS_STORAGE_KEY = 'folio.projects.v1';
+
+function newProjectId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `project-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+type UnknownRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): UnknownRecord | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as UnknownRecord)
+    : null;
+}
+
+function isStoredProjectRecord(value: unknown): value is StoredProjectRecord {
+  const rec = asRecord(value);
+  const state = rec ? asRecord(rec.state) : null;
+  return Boolean(
+    rec &&
+      typeof rec.id === 'string' &&
+      typeof rec.title === 'string' &&
+      state &&
+      Array.isArray(state.pages)
+  );
+}
+
+function recordBytes(record: StoredProjectRecord): number {
+  return new TextEncoder().encode(JSON.stringify(record)).length;
+}
+
+function sortByModifiedDesc<T extends { record: StoredProjectRecord }>(entries: T[]): T[] {
+  return entries.sort((a, b) =>
+    String(b.record.modifiedAt ?? '').localeCompare(String(a.record.modifiedAt ?? ''))
+  );
+}
+
+function readBrowserProjectRecords(): StoredProjectRecord[] {
+  try {
+    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(isStoredProjectRecord) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeBrowserProjectRecords(records: StoredProjectRecord[]): void {
+  try {
+    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(records));
+  } catch (e) {
+    throw new Error(
+      `Failed to save project in browser storage: ${e instanceof Error ? e.message : String(e)}`
+    );
+  }
+}
+
+export async function listProjectRecordsApi(): Promise<
+  Array<{ record: StoredProjectRecord; bytes: number }>
+> {
+  if (isTauri) {
+    const entries = await invoke<Array<{ record: unknown; bytes: number }>>('projects_list');
+    return sortByModifiedDesc(
+      entries
+        .filter((e) => isStoredProjectRecord(e.record))
+        .map((e) => ({ record: e.record as StoredProjectRecord, bytes: e.bytes }))
+    );
+  }
+  return sortByModifiedDesc(
+    readBrowserProjectRecords().map((record) => ({ record, bytes: recordBytes(record) }))
+  );
+}
+
+export async function writeProjectRecordApi(record: StoredProjectRecord): Promise<void> {
+  if (isTauri) {
+    await invoke('project_write', { record });
+    return;
+  }
+  const records = readBrowserProjectRecords();
+  const idx = records.findIndex((r) => r.id === record.id);
+  if (idx >= 0) records[idx] = record;
+  else records.push(record);
+  writeBrowserProjectRecords(records);
+}
+
+export async function deleteProjectRecordApi(id: string): Promise<void> {
+  if (isTauri) {
+    await invoke('project_delete', { id });
+    return;
+  }
+  writeBrowserProjectRecords(readBrowserProjectRecords().filter((r) => r.id !== id));
+}
+
+// --- Bundle export ---
+
+/** Filename-safe title: strip path-hostile characters, keep the rest. */
+function sanitizeTitleForFilename(title: string): string {
+  const cleaned = title
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  return cleaned || 'project';
+}
+
+/** Zip-entry-safe component: letters/digits (incl. umlauts), dot, dash, underscore. */
+function sanitizeEntryComponent(value: string, fallback: string): string {
+  const cleaned = value.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '');
+  return cleaned || fallback;
+}
+
+export async function exportProjectBundleApi(
+  record: StoredProjectRecord
+): Promise<{ savedPath?: string; blob?: Blob; filename: string }> {
+  const base = sanitizeTitleForFilename(record.title || 'project');
+  if (!isTauri) {
+    // Dev-mode caveat: the browser cannot read the original image files
+    // off disk, so this is project JSON only — photo paths still point at
+    // the original locations and no images are bundled. Use the desktop
+    // app for a self-contained .folio.zip bundle.
+    const filename = `${base}.folio.json`;
+    return {
+      blob: new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }),
+      filename,
+    };
+  }
+
+  // Rewrite each photo to images/<photoId>-<filename> inside the bundle,
+  // deduping photos that share a source file (and entry-name collisions).
+  const entryBySource = new Map<string, string>();
+  const sourceByEntry = new Map<string, string>();
+  const files: Array<{ sourcePath: string; entryName: string }> = [];
+  const photos = record.state.photos.map((photo) => {
+    const sourcePath = photo.absolutePath;
+    if (!sourcePath) return photo;
+    let entryName = entryBySource.get(sourcePath);
+    if (!entryName) {
+      const rawName =
+        photo.filename || sourcePath.split(/[\\/]/).pop() || `${photo.id}.jpg`;
+      const safeId = sanitizeEntryComponent(photo.id, 'photo');
+      const safeName = sanitizeEntryComponent(rawName, `${safeId}.jpg`);
+      entryName = `images/${safeId}-${safeName}`;
+      for (let n = 2; sourceByEntry.has(entryName); n++) {
+        const dot = safeName.lastIndexOf('.');
+        const stem = dot > 0 ? safeName.slice(0, dot) : safeName;
+        const ext = dot > 0 ? safeName.slice(dot) : '';
+        entryName = `images/${safeId}-${stem}-${n}${ext}`;
+      }
+      entryBySource.set(sourcePath, entryName);
+      sourceByEntry.set(entryName, sourcePath);
+      files.push({ sourcePath, entryName });
+    }
+    return { ...photo, absolutePath: entryName, relativePath: entryName };
+  });
+  const bundled: StoredProjectRecord = {
+    ...record,
+    state: { ...record.state, photos },
+  };
+
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const picked = await save({
+    defaultPath: `${base}.folio.zip`,
+    filters: [{ name: 'Folio project bundle', extensions: ['zip'] }],
+  });
+  if (!picked) throw new Error('Export cancelled');
+  const outPath = /\.zip$/i.test(picked) ? picked : `${picked}.zip`;
+  const res = await invoke<{ savedPath: string; includedCount: number; skippedCount: number }>(
+    'export_project_bundle',
+    { outPath, projectJson: JSON.stringify(bundled, null, 2), files }
+  );
+  if (res.skippedCount > 0) {
+    console.warn(
+      `Bundle export: ${res.skippedCount} photo file(s) were missing and not included`
+    );
+  }
+  return { savedPath: res.savedPath, filename: res.savedPath.split(/[\\/]/).pop() || `${base}.folio.zip` };
+}
+
+// --- Import ---
+
+function normalizeImportedPhoto(value: unknown): PhotoItem | null {
+  const p = asRecord(value);
+  if (!p || typeof p.id !== 'string') return null;
+  const width = typeof p.width === 'number' ? p.width : 0;
+  const height = typeof p.height === 'number' ? p.height : 0;
+  const aspectRatio =
+    typeof p.aspectRatio === 'number' && p.aspectRatio > 0
+      ? p.aspectRatio
+      : height > 0
+        ? width / height
+        : 1;
+  const defaults: PhotoItem = {
+    id: p.id,
+    filename: typeof p.filename === 'string' ? p.filename : '',
+    relativePath: typeof p.relativePath === 'string' ? p.relativePath : '',
+    absolutePath: typeof p.absolutePath === 'string' ? p.absolutePath : '',
+    subfolder: typeof p.subfolder === 'string' ? p.subfolder : '',
+    width,
+    height,
+    aspectRatio,
+    orientationType:
+      aspectRatio > 1.08 ? 'landscape' : aspectRatio < 1 / 1.08 ? 'portrait' : 'square',
+    captureDate: typeof p.captureDate === 'string' ? p.captureDate : new Date(0).toISOString(),
+    dateSource: 'file',
+    rating: typeof p.rating === 'number' ? p.rating : 0,
+    format: typeof p.format === 'string' ? p.format : '',
+    colorSpace: typeof p.colorSpace === 'string' ? p.colorSpace : 'srgb',
+    hasEmbeddedProfile: p.hasEmbeddedProfile === true,
+    fileSize: typeof p.fileSize === 'number' ? p.fileSize : 0,
+    hash: typeof p.hash === 'string' ? p.hash : '',
+  };
+  // Stored photos keep every field they were saved with; the defaults
+  // only fill gaps (legacy photoRefs lack aspectRatio/orientationType).
+  return { ...defaults, ...(p as Partial<PhotoItem>), id: p.id, width, height, aspectRatio };
+}
+
+function normalizeSourceFolders(value: unknown): Array<{ path: string; recursive: boolean }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const folder = asRecord(entry);
+    return folder && typeof folder.path === 'string'
+      ? [{ path: folder.path, recursive: folder.recursive === true }]
+      : [];
+  });
+}
+
+/**
+ * Turn parsed project JSON into a StoredProjectRecord with a fresh id and
+ * timestamps. Accepts a stored record (bundle project.json, browser
+ * .folio.json) or a legacy ProjectFile (document/pages/photoRefs).
+ */
+function normalizeImportedProject(parsed: unknown): StoredProjectRecord {
+  const root = asRecord(parsed);
+  if (!root) throw new Error('Not a Folio project file');
+  const now = new Date().toISOString();
+
+  const state = asRecord(root.state);
+  if (state) {
+    const pages = Array.isArray(state.pages) ? (state.pages as CollagePage[]) : [];
+    if (pages.length === 0) throw new Error('Project file contains no pages');
+    const activePageId =
+      typeof state.activePageId === 'string' &&
+      pages.some((page) => page.id === state.activePageId)
+        ? state.activePageId
+        : pages[0].id;
+    return {
+      id: newProjectId(),
+      title:
+        (typeof root.title === 'string' && root.title) ||
+        pages[0]?.document?.title ||
+        'Untitled project',
+      createdAt: now,
+      modifiedAt: now,
+      state: {
+        pages,
+        activePageId,
+        photos: Array.isArray(state.photos)
+          ? state.photos.flatMap((p) => {
+              const photo = normalizeImportedPhoto(p);
+              return photo ? [photo] : [];
+            })
+          : [],
+        sourceFolders: normalizeSourceFolders(state.sourceFolders),
+      },
+    };
+  }
+
+  // Legacy ProjectFile: pages (or the single document) + photoRefs.
+  const document = asRecord(root.document) as CollageDocument | null;
+  let pages = Array.isArray(root.pages) ? (root.pages as CollagePage[]) : [];
+  if (pages.length === 0 && document) {
+    pages = [{ id: 'page-1', name: 'Page 1', document }];
+  }
+  if (pages.length === 0) throw new Error('Not a Folio project file');
+  const activePageId =
+    typeof root.activePageId === 'string' &&
+    pages.some((page) => page.id === root.activePageId)
+      ? root.activePageId
+      : pages[0].id;
+  return {
+    id: newProjectId(),
+    title:
+      (typeof root.title === 'string' && root.title) ||
+      pages[0]?.document?.title ||
+      'Untitled project',
+    createdAt: now,
+    modifiedAt: now,
+    state: {
+      pages,
+      activePageId,
+      photos: Array.isArray(root.photoRefs)
+        ? root.photoRefs.flatMap((ref) => {
+            const photo = normalizeImportedPhoto(ref);
+            return photo ? [photo] : [];
+          })
+        : [],
+      sourceFolders: normalizeSourceFolders(root.sourceFolders),
+    },
+  };
+}
+
+function isAbsolutePhotoPath(path: string): boolean {
+  return path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\');
+}
+
+/** Point relative (bundled images/…) photo paths at the extracted files. */
+function absolutizeImportedPhotos(
+  record: StoredProjectRecord,
+  baseDir: string | null | undefined
+): StoredProjectRecord {
+  if (!baseDir) return record;
+  const base = baseDir.replace(/[\\/]+$/, '');
+  const photos = record.state.photos.map((photo) => {
+    const rel = photo.absolutePath || photo.relativePath;
+    if (!rel || isAbsolutePhotoPath(rel)) return photo;
+    return { ...photo, absolutePath: `${base}/${rel.replace(/^\.\//, '')}` };
+  });
+  return { ...record, state: { ...record.state, photos } };
+}
+
+function parseImportedProjectJson(text: string): StoredProjectRecord {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Project file is not valid JSON');
+  }
+  return normalizeImportedProject(parsed);
+}
+
+export async function importProjectApi(): Promise<StoredProjectRecord | null> {
+  if (isTauri) {
+    const path = await pickFile([
+      { name: 'Folio project', extensions: ['zip', 'json'] },
+    ]);
+    if (!path) return null;
+    const res = await invoke<{ projectJson: string; baseDir: string | null }>(
+      'import_project_bundle',
+      { path }
+    );
+    return absolutizeImportedPhotos(parseImportedProjectJson(res.projectJson), res.baseDir);
+  }
+
+  // Browser (dev): JSON only — there is nowhere to extract a bundle to.
+  const file = await new Promise<File | null>((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,.zip,application/json,application/zip';
+    input.style.display = 'none';
+    const done = (picked: File | null) => {
+      input.remove();
+      resolve(picked);
+    };
+    input.addEventListener('change', () => done(input.files?.[0] ?? null));
+    input.addEventListener('cancel', () => done(null));
+    document.body.appendChild(input);
+    input.click();
+  });
+  if (!file) return null;
+  if (/\.zip$/i.test(file.name) || file.type === 'application/zip') {
+    throw new Error(
+      'Importing .folio.zip bundles is only supported in the desktop app; ' +
+        'in the browser, import a .folio.json project file instead.'
+    );
+  }
+  return parseImportedProjectJson(await file.text());
+}
+
+/**
+ * Populate the thumbnail/preview cache for a project's photos (e.g. after
+ * opening or importing it) and return the resolved photos — files that no
+ * longer exist come back flagged `missing`. Browser: photos unchanged.
+ */
+export async function ensurePhotoCacheApi(photos: PhotoItem[]): Promise<PhotoItem[]> {
+  if (!isTauri) return photos;
+  const resolved = await invoke<{
+    photos: PhotoItem[];
+    missingCount: number;
+    cacheDir?: string;
+  }>('resolve_photos', { refs: photos, projectDir: null, sourceFolders: [] });
+  setCacheDir(resolved.cacheDir);
+  return resolved.photos;
+}

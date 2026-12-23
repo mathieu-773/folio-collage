@@ -60,6 +60,15 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Alt+Left/Right switches pages
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !editingInput) {
+        e.preventDefault();
+        const idx = ctx.pages.findIndex((pg) => pg.id === ctx.activePageId);
+        const next = ctx.pages[idx + (e.key === 'ArrowRight' ? 1 : -1)];
+        if (next) ctx.switchPage(next.id);
+        return;
+      }
+
       // Global Cmd/Ctrl shortcuts (work even when focused on sliders/buttons, skip inside text inputs for Z)
       if (mod) {
         const lower = e.key.toLowerCase();
@@ -87,6 +96,21 @@ export function useKeyboardShortcuts() {
         if (lower === 'e') {
           e.preventDefault();
           ctx.setActiveModal('export');
+          return;
+        }
+        if (lower === 'c' && ctx.selectedFrameId && !editingInput) {
+          e.preventDefault();
+          ctx.copyFrame(ctx.selectedFrameId);
+          return;
+        }
+        if (lower === 'v' && !editingInput) {
+          e.preventDefault();
+          ctx.pasteFrame();
+          return;
+        }
+        if (lower === 'x' && ctx.selectedFrameId && !editingInput) {
+          e.preventDefault();
+          ctx.cutFrame(ctx.selectedFrameId);
           return;
         }
         if (lower === 'd' && ctx.selectedFrameId && !editingInput) {

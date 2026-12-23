@@ -262,6 +262,9 @@ interface CollageContextValue {
   deleteFrame: (frameId: string) => void;
   toggleFrameLock: (frameId: string) => void;
   duplicateFrame: (frameId: string) => void;
+  copyFrame: (frameId: string) => void;
+  pasteFrame: () => void;
+  cutFrame: (frameId: string) => void;
   reorderFrame: (frameId: string, op: 'front' | 'back' | 'forward' | 'backward') => void;
   setFrameAspect: (frameId: string, preset: AspectPresetId) => void;
   flipFrame: (frameId: string) => void;
@@ -1220,6 +1223,45 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [commitDoc, setSelectedFrameId]
   );
 
+  const frameClipboard = useRef<Frame | null>(null);
+  const copyFrame = useCallback(
+    (frameId: string) => {
+      const src = doc.frames.find((f) => f.id === frameId);
+      if (!src) return;
+      frameClipboard.current = JSON.parse(JSON.stringify(src)) as Frame;
+      pushToast('Frame copied (Ctrl+V to paste)');
+    },
+    [doc.frames, pushToast]
+  );
+  const pasteFrame = useCallback(() => {
+    const src = frameClipboard.current;
+    if (!src) return;
+    const newId = createFrameId();
+    commitDoc((prev) => {
+      const maxZ = prev.frames.reduce((mx, f) => Math.max(mx, f.zIndex), 0);
+      const dup: Frame = {
+        ...JSON.parse(JSON.stringify(src)) as Frame,
+        id: newId,
+        locked: false,
+        x: src.x + 0.03,
+        y: src.y + 0.03,
+        zIndex: maxZ + 1,
+      };
+      return { ...prev, frames: [...prev.frames, dup] };
+    }, 'Paste frame');
+    setSelectedFrameId(newId);
+  }, [commitDoc, setSelectedFrameId]);
+  const cutFrame = useCallback(
+    (frameId: string) => {
+      copyFrame(frameId);
+      commitDoc(
+        (prev) => ({ ...prev, frames: prev.frames.filter((f) => f.id !== frameId || f.locked) }),
+        'Cut frame'
+      );
+    },
+    [copyFrame, commitDoc]
+  );
+
   const reorderFrame = useCallback(
     (frameId: string, op: 'front' | 'back' | 'forward' | 'backward') => {
       commitDoc((prev) => {
@@ -1486,6 +1528,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     deleteFrame,
     toggleFrameLock,
     duplicateFrame,
+    copyFrame,
+    pasteFrame,
+    cutFrame,
     reorderFrame,
     setFrameAspect,
     flipFrame,

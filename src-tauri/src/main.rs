@@ -33,6 +33,8 @@ pub struct PlanFrame {
     pub pan_x: f64,
     pub pan_y: f64,
     pub corner_radius_px: f64,
+    #[serde(default)]
+    pub mirror: bool,
 }
 
 // ---------- PhotoItem / scan types (mirror shared/types.ts) ----------
@@ -839,6 +841,7 @@ fn rotate_expand(img: &RgbaImage, angle_deg: f64) -> RgbaImage {
 
 fn render_frame(frame: &PlanFrame) -> Result<RgbaImage, String> {
     let src = decode_to_srgb(Path::new(&frame.source_path))?;
+    let src = if frame.mirror { image::imageops::flip_horizontal(&src) } else { src };
     let scaled = image::imageops::resize(
         &src,
         frame.scaled_width.max(1),

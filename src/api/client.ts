@@ -69,6 +69,7 @@ export function buildRenderPlan(document: CollageDocument, photos: PhotoItem[], 
         panX: t.panX,
         panY: t.panY,
         cornerRadiusPx: (frame.cornerRadiusMm / 25.4) * dpi,
+        mirror: Boolean(frame.image.mirror),
       }];
     });
   return { widthPx, heightPx, background: hexToRgba(document.canvas.backgroundColor), frames };

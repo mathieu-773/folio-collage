@@ -405,4 +405,35 @@ describe('Full-Res Exporter & Project Persistence', () => {
     const meanAbsDiff = diffSum / Math.max(1, samples);
     expect(meanAbsDiff).toBeLessThan(2);
   });
+
+  it('mirrors the photo horizontally in export when mirror is set', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'folio-mirror-'));
+    const imgPath = path.join(dir, 'halves.png');
+    // Left half red, right half blue
+    const raw = Buffer.alloc(200 * 100 * 3);
+    for (let y = 0; y < 100; y++) for (let x = 0; x < 200; x++) {
+      const i = (y * 200 + x) * 3;
+      if (x < 100) { raw[i] = 255; } else { raw[i + 2] = 255; }
+    }
+    await sharp(raw, { raw: { width: 200, height: 100, channels: 3 } }).png().toFile(imgPath);
+    const photo = await inspectPhotoFile(imgPath, dir);
+    const mkDoc = (mirror: boolean): CollageDocument => ({
+      version: 1, title: 'Mirror',
+      canvas: { id: 't', name: 't', widthMm: 100, heightMm: 50, dpi: 100, backgroundColor: '#ffffff', gutterMm: 0, outerMarginMm: 0, linkMargins: true },
+      frames: [{ id: 'f1', x: 0, y: 0, w: 1, h: 1, zIndex: 1, cornerRadiusMm: 0, aspectLock: 'free',
+        image: { ...createDefaultFrameImage(photo.id, true), mirror } }],
+      layoutSeed: 1,
+    });
+    const px = async (mirror: boolean, fx: number) => {
+      const out = await renderCollageExport(mkDoc(mirror), { [photo.id]: photo }, { format: 'png', quality: 100, chromaSubsampling: '4:4:4' });
+      const { data, info } = await sharp(out.buffer).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const x = Math.floor(info.width * fx), y = Math.floor(info.height / 2);
+      const i = (y * info.width + x) * 3;
+      return { r: data[i], b: data[i + 2] };
+    };
+    const normalLeft = await px(false, 0.25);
+    const mirrorLeft = await px(true, 0.25);
+    expect(normalLeft.r).toBeGreaterThan(200);
+    expect(mirrorLeft.b).toBeGreaterThan(200);
+  });
 });

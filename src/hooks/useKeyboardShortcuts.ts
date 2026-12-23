@@ -132,6 +132,13 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // B mirrors the photo inside the selected frame
+      if (lower === 'b' && ctx.selectedFrameId && ctx.selectedFrame?.image) {
+        e.preventDefault();
+        ctx.toggleMirrorPhoto(ctx.selectedFrameId);
+        return;
+      }
+
       // P pins/unpins (locks) the selected frame
       if (lower === 'p' && ctx.selectedFrameId && !ctx.editingFrameId) {
         e.preventDefault();

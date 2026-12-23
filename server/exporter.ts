@@ -60,7 +60,9 @@ async function renderFrameBuffer(
   const scaledH = Math.max(1, Math.round(t.displayHNorm * canvasHpx));
 
   // Step 1: Resize original full-resolution source to exact placed pixel dimensions
-  let imgBuf = await loaded.pipeline
+  let pipeline = loaded.pipeline;
+  if (frame.image.mirror) pipeline = pipeline.flop();
+  let imgBuf = await pipeline
     .resize(scaledW, scaledH, { fit: 'fill', kernel: sharp.kernel.lanczos3 })
     .ensureAlpha()
     .png({ compressionLevel: 1 })

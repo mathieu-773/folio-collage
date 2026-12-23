@@ -263,6 +263,7 @@ interface CollageContextValue {
   reorderFrame: (frameId: string, op: 'front' | 'back' | 'forward' | 'backward') => void;
   setFrameAspect: (frameId: string, preset: AspectPresetId) => void;
   flipFrame: (frameId: string) => void;
+  toggleMirrorPhoto: (frameId: string) => void;
   rotateFrameImage90: (frameId: string, delta: 90 | -90) => void;
   resetFrameImage: (frameId: string) => void;
   nudgeSelected: (dx: number, dy: number, fine?: boolean) => void;
@@ -1259,6 +1260,23 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [commitDoc, doc.frames, photosById, pushToast]
   );
 
+  const toggleMirrorPhoto = useCallback(
+    (frameId: string) => {
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          frames: prev.frames.map((f) =>
+            f.id === frameId && f.image
+              ? { ...f, image: { ...f.image, mirror: !f.image.mirror } }
+              : f
+          ),
+        }),
+        'Mirror photo'
+      );
+    },
+    [commitDoc]
+  );
+
   const rotateFrameImage90 = useCallback(
     (frameId: string, delta: 90 | -90) => {
       commitDoc((prev) => ({
@@ -1437,6 +1455,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     reorderFrame,
     setFrameAspect,
     flipFrame,
+    toggleMirrorPhoto,
     rotateFrameImage90,
     resetFrameImage,
     nudgeSelected,

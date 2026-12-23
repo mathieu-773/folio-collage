@@ -78,7 +78,7 @@ export const InspectorPanel: React.FC = () => {
     smartCompose,
     commitDoc,
     setFrameAspect,
-    flipFrame,
+    toggleMirrorPhoto,
     toggleFrameLock,
     reorderFrame,
     rotateFrameImage90,
@@ -713,14 +713,14 @@ export const InspectorPanel: React.FC = () => {
                     {selectedFrame.locked ? 'Locked' : 'Lock'}
                   </button>
                   <button
-                    className="btn btn-sm btn-ghost"
+                    className={`btn btn-sm ${selectedFrame.image?.mirror ? 'active' : 'btn-ghost'}`}
                     style={{ height: 22, padding: '0 6px' }}
-                    disabled={Boolean(selectedFrame.locked)}
-                    onClick={() => flipFrame(selectedFrame.id)}
-                    title="Flip W ↔ H (W)"
+                    disabled={!selectedFrame.image}
+                    onClick={() => toggleMirrorPhoto(selectedFrame.id)}
+                    title="Mirror photo horizontally (B). Flip frame orientation is in the right-click menu (W)."
                   >
                     <FlipHorizontal2 size={12} />
-                    Flip
+                    Mirror
                   </button>
                 </div>
               </div>

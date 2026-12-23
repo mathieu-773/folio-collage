@@ -39,6 +39,8 @@ export interface FrameImage {
   fineRotationDeg: number;
   /** When true, clamps zoom & pan so 100% of frame area is covered (zero void corners). */
   coverLock: boolean;
+  /** Mirror photo horizontally inside the frame (preview + export). */
+  mirror?: boolean;
 }
 
 export interface Frame {

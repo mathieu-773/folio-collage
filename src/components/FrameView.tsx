@@ -98,7 +98,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
     ? {
         width: `${transform.displayWNorm * canvasWidthPx}px`,
         height: `${transform.displayHNorm * canvasHeightPx}px`,
-        transform: `translate(-50%, -50%) translate(${transform.panX * framePxW}px, ${transform.panY * framePxH}px) rotate(${transform.angleDeg}deg)`,
+        transform: `translate(-50%, -50%) translate(${transform.panX * framePxW}px, ${transform.panY * framePxH}px) rotate(${transform.angleDeg}deg)${frame.image?.mirror ? ' scaleX(-1)' : ''}`,
       }
     : undefined;
 

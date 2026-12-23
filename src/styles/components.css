@@ -1156,3 +1156,26 @@
 
 .btn svg, .seg-btn svg, .chip svg { display: block; flex: none; }
 button { line-height: 1; }
+
+.os-drop-overlay {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.os-drop-overlay span {
+  margin-top: 10px;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  box-shadow: var(--shadow-floating);
+}

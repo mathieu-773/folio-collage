@@ -31,19 +31,62 @@ const StudioShell: React.FC = () => {
     discardRecovery,
     setLibrary,
     pushToast,
+    placePhotoInFrame,
+    addFrameWithPhoto,
   } = useCollage();
 
   // Native OS file/folder drop (Tauri): paths, not File objects.
+  // Hover feedback + drop-onto-frame targeting via the event position.
+  const [osDrag, setOsDrag] = useState<null | {
+    kind: 'tray' | 'frame' | 'canvas' | 'other';
+    frameId?: string;
+    rect?: { left: number; top: number; width: number; height: number };
+    label: string;
+  }>(null);
   useEffect(() => {
     if (!isTauri) return;
     let unlisten: (() => void) | undefined;
+    const zoneAt = (pos: { x: number; y: number }) => {
+      const dpr = window.devicePixelRatio || 1;
+      const x = pos.x / dpr;
+      const y = pos.y / dpr;
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      const frameEl = el?.closest('[data-frame-id]') as HTMLElement | null;
+      if (frameEl?.dataset.frameId) {
+        const r = frameEl.getBoundingClientRect();
+        return { kind: 'frame' as const, frameId: frameEl.dataset.frameId, rect: { left: r.left, top: r.top, width: r.width, height: r.height }, label: 'Drop to place in this frame' };
+      }
+      const trayEl = el?.closest('.media-panel') as HTMLElement | null;
+      if (trayEl) {
+        const r = trayEl.getBoundingClientRect();
+        return { kind: 'tray' as const, rect: { left: r.left, top: r.top, width: r.width, height: r.height }, label: 'Drop to import photos' };
+      }
+      const paperEl = document.getElementById('collage-paper');
+      if (paperEl) {
+        const r = paperEl.getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+          return { kind: 'canvas' as const, rect: { left: r.left, top: r.top, width: r.width, height: r.height }, label: 'Drop to add as new frame' };
+        }
+      }
+      return { kind: 'other' as const, label: 'Drop to import photos' };
+    };
     void (async () => {
       const { getCurrentWebview } = await import('@tauri-apps/api/webview');
       unlisten = await getCurrentWebview().onDragDropEvent(async (event) => {
-        if (event.payload.type !== 'drop') return;
-        const paths = event.payload.paths;
+        const payload = event.payload;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          setOsDrag(zoneAt(payload.position));
+          return;
+        }
+        if (payload.type === 'leave') {
+          setOsDrag(null);
+          return;
+        }
+        if (payload.type !== 'drop') return;
+        const zone = zoneAt(payload.position);
+        setOsDrag(null);
         const photos = [];
-        for (const path of paths) {
+        for (const path of payload.paths) {
           try {
             photos.push(await inspectFileApi(path));
           } catch {
@@ -55,7 +98,18 @@ const StudioShell: React.FC = () => {
         }
         if (photos.length > 0) {
           setLibrary(photos, undefined, true);
-          pushToast(`Imported ${photos.length} photo(s)`, 'success');
+          if (zone.kind === 'frame' && zone.frameId) {
+            placePhotoInFrame(zone.frameId, photos[0].id);
+            pushToast(photos.length > 1 ? `Placed 1 photo, imported ${photos.length}` : 'Photo placed in frame', 'success');
+          } else if (zone.kind === 'canvas' && zone.rect) {
+            const dpr = window.devicePixelRatio || 1;
+            const nx = (payload.position.x / dpr - zone.rect.left) / Math.max(1, zone.rect.width);
+            const ny = (payload.position.y / dpr - zone.rect.top) / Math.max(1, zone.rect.height);
+            addFrameWithPhoto(photos[0].id, Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny)));
+            pushToast(`Imported ${photos.length} photo(s)`, 'success');
+          } else {
+            pushToast(`Imported ${photos.length} photo(s)`, 'success');
+          }
         }
       });
     })();
@@ -174,6 +228,14 @@ const StudioShell: React.FC = () => {
 
       {!fullscreen && <StatusBar />}
 
+      {osDrag?.rect && (
+        <div
+          className="os-drop-overlay"
+          style={{ left: osDrag.rect.left, top: osDrag.rect.top, width: osDrag.rect.width, height: osDrag.rect.height }}
+        >
+          <span>{osDrag.label}</span>
+        </div>
+      )}
       <ContextMenu />
       <FolderBrowserModal />
       <ExportModal />

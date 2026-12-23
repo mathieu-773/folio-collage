@@ -6,9 +6,6 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
 - **Linux-first, libheif for HEIC.** Folio targets Mathieu's Ubuntu
   desktop (Tauri + WebKitGTK); native libheif decoding instead of
   hoping a WASM fallback keeps up. Other platforms are not a goal.
-- **No overlapping templates.** Curated layouts tile the page without
-  frames covering each other — print collages read cleaner and every
-  photo stays fully visible.
 - **Adaptive templates.** Templates reflow to the page's aspect ratio
   and photo count instead of forcing one fixed grid per page size.
 - **`n`/`m` zoom keys.** Single-key zoom in/out fits the vim/lazygit

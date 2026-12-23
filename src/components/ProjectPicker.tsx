@@ -106,6 +106,7 @@ export const ProjectPicker: React.FC = () => {
     currentProjectId,
     closePicker,
     createProject,
+    createExampleProject,
     openProject,
     duplicateProject,
     deleteProject,
@@ -445,6 +446,13 @@ export const ProjectPicker: React.FC = () => {
                     onClick={() => void runBusy('import', async () => { await importProject(); })}
                   >
                     <Import size={14} /> Import project
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() => void runBusy('example', async () => { await createExampleProject(); })}
+                  >
+                    Open example project
                   </button>
                 </div>
               </div>

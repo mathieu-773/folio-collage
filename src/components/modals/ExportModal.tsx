@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Download, FileCheck2, X } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
 import { DPI_OPTIONS, canvasToPixels } from '@shared/presets';
@@ -25,6 +25,14 @@ export const ExportModal: React.FC = () => {
   const [saveToPath, setSaveToPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeModal === 'export') {
+      setDpi(doc.canvas.dpi);
+      setFilename(doc.title || 'collage');
+      setError(null);
+    }
+  }, [activeModal, doc.canvas.dpi, doc.title]);
 
   const pixels = useMemo(
     () => canvasToPixels({ widthMm: doc.canvas.widthMm, heightMm: doc.canvas.heightMm, dpi }),

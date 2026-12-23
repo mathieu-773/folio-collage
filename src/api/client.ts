@@ -212,7 +212,10 @@ export async function exportCollageApi(
     const dpi = options.dpi && options.dpi > 0 ? options.dpi : document.canvas.dpi;
     const plan = buildRenderPlan(document, photos, dpi);
     const extMap: Record<string, string> = { jpeg: 'jpg', png: 'png', tiff: 'tif', webp: 'webp', pdf: 'pdf' };
-    const outPath = options.saveToPath?.trim() || (await pickSavePath(`${document.title || 'collage'}.${extMap[options.format]}`));
+    const baseName = (options.filename || document.title || 'collage')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+      .trim() || 'collage';
+    const outPath = options.saveToPath?.trim() || (await pickSavePath(`${baseName}.${extMap[options.format]}`));
     if (!outPath) throw new Error('Export cancelled');
     const res = await invoke<{ savedPath: string; widthPx: number; heightPx: number }>('export_plan', {
       plan, outPath, format: options.format, quality: options.quality, dpi,
@@ -367,8 +370,17 @@ export async function exportBatchApi(
 ): Promise<{ blob?: Blob; filename?: string; savedPath?: string; pageCount?: number }> {
   if (isTauri) {
     const dpi = options.dpi && options.dpi > 0 ? options.dpi : pages[0]?.document.canvas.dpi ?? 300;
-    const plans = pages.map((p) => ({ name: p.name, plan: buildRenderPlan(p.document, photos, dpi) }));
-    const outPath = options.saveToPath?.trim() || (await pickSavePath('collage-pages.zip'));
+    const plans = pages.map((p) => ({
+      name: p.name,
+      pageWidthMm: p.document.canvas.widthMm,
+      pageHeightMm: p.document.canvas.heightMm,
+      plan: buildRenderPlan(p.document, photos, dpi),
+    }));
+    const safeBase = (options.filename || '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    const defaultZip = safeBase ? `${safeBase}-pages.zip` : 'collage-pages.zip';
+    const outPath = options.saveToPath?.trim() || (await pickSavePath(defaultZip));
     if (!outPath) throw new Error('Export cancelled');
     const first = pages[0]?.document.canvas;
     const res = await invoke<{ savedPath: string; pageCount: number }>('export_batch', {
@@ -508,6 +520,11 @@ export async function listProjectRecordsApi(): Promise<
   Array<{ record: StoredProjectRecord; bytes: number }>
 > {
   if (isTauri) {
+    try {
+      setCacheDir(await invoke<string>('get_cache_dir'));
+    } catch {
+      // older backend fallback
+    }
     const entries = await invoke<Array<{ record: unknown; bytes: number }>>('projects_list');
     return sortByModifiedDesc(
       entries
@@ -820,13 +837,16 @@ export async function importProjectApi(): Promise<StoredProjectRecord | null> {
  * opening or importing it) and return the resolved photos — files that no
  * longer exist come back flagged `missing`. Browser: photos unchanged.
  */
-export async function ensurePhotoCacheApi(photos: PhotoItem[]): Promise<PhotoItem[]> {
+export async function ensurePhotoCacheApi(
+  photos: PhotoItem[],
+  sourceFolders: Array<{ path: string; recursive: boolean }> = []
+): Promise<PhotoItem[]> {
   if (!isTauri) return photos;
   const resolved = await invoke<{
     photos: PhotoItem[];
     missingCount: number;
     cacheDir?: string;
-  }>('resolve_photos', { refs: photos, projectDir: null, sourceFolders: [] });
+  }>('resolve_photos', { refs: photos, projectDir: null, sourceFolders });
   setCacheDir(resolved.cacheDir);
   return resolved.photos;
 }

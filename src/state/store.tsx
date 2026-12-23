@@ -212,7 +212,7 @@ const DEFAULT_UI: UiPersistedState = {
   },
 };
 
-export type ModalKind = null | 'folder' | 'export' | 'settings' | 'shortcuts' | 'relink' | 'project-save' | 'project-open';
+export type ModalKind = null | 'folder' | 'export' | 'settings' | 'shortcuts' | 'relink';
 
 export type ContextMenuState =
   | null
@@ -240,7 +240,7 @@ function createInitialDocument(): CollageDocument {
   const tpl = LAYOUT_TEMPLATES.find((t) => t.id === 'feature-side-3') ?? LAYOUT_TEMPLATES[0];
   return {
     version: 1,
-    title: 'Alpine & Coast 2026',
+    title: 'Untitled project',
     canvas: { ...DEFAULT_CANVAS },
     frames: slotsToFrames(tpl.build(DEFAULT_CANVAS)),
     activeTemplateId: tpl.id,
@@ -277,6 +277,7 @@ interface CollageContextValue {
   activePageLocked: boolean;
   replaceProject: (pages: CollagePage[], activePageId?: string) => void;
   clearAutosave: () => void;
+  saveNow: () => Promise<void>;
 
   // Stored projects & project picker
   projects: ProjectListEntry[];
@@ -287,6 +288,7 @@ interface CollageContextValue {
   closePicker: () => void;
   togglePicker: () => void;
   createProject: () => Promise<string | null>;
+  createExampleProject: () => Promise<string | null>;
   openProject: (id: string) => Promise<boolean>;
   duplicateProject: (id: string) => Promise<string | null>;
   deleteProject: (id: string) => Promise<boolean>;
@@ -907,12 +909,14 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     else openPicker();
   }, [closePicker, openPicker]);
 
-  // TopBar logo (and anything else) can open the picker via this event.
-  useEffect(() => {
-    const onOpenPicker = () => openPicker();
-    window.addEventListener('folio:open-picker', onOpenPicker);
-    return () => window.removeEventListener('folio:open-picker', onOpenPicker);
-  }, [openPicker]);
+  const saveNow = useCallback(async (): Promise<void> => {
+    try {
+      await flushAutosave();
+      pushToast('All changes saved', 'success');
+    } catch {
+      pushToast('Could not save project', 'error');
+    }
+  }, [flushAutosave, pushToast]);
 
   const openProject = useCallback(
     async (id: string): Promise<boolean> => {
@@ -938,7 +942,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const record = projectsRef.current.find((e) => e.record.id === id)?.record ?? entry.record;
       let ensuredPhotos = record.state.photos ?? [];
       try {
-        ensuredPhotos = await ensurePhotoCacheApi(ensuredPhotos);
+        ensuredPhotos = await ensurePhotoCacheApi(ensuredPhotos, record.state.sourceFolders ?? []);
       } catch {
         // keep stored photo metadata; missing thumbs degrade gracefully
       }
@@ -980,17 +984,15 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('Could not save the current project — not switching', 'error');
       return null;
     }
-    const snap = latestEditorRef.current;
     const title = 'Untitled project';
     const page: CollagePage = {
       id: createPageId(),
       name: 'Page 1',
       document: { ...createInitialDocument(), title },
     };
-    // Keep the current photo library so a new project can reuse it; from the
-    // start screen the library is empty and the user imports a folder.
-    const nextPhotos = snap?.photos ?? [];
-    const nextFolders = snap?.sourceFolders ?? [];
+    // New projects are genuinely blank: no inherited photos or missing links.
+    const nextPhotos: PhotoItem[] = [];
+    const nextFolders: Array<{ path: string; recursive: boolean }> = [];
     const now = new Date().toISOString();
     const record: StoredProjectRecord = {
       id: createProjectId(),
@@ -1007,6 +1009,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     projectSessionRef.current++;
     replaceProject([page], page.id);
+    setPhotos([]);
+    setSourceFolders([]);
     setCurrentProjectPath(null);
     setCurrentProjectId(record.id);
     lastPersistedRef.current = {
@@ -1023,6 +1027,81 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setPickerOpen(false);
     return record.id;
   }, [flushAutosave, pushToast, replaceProject, setCurrentProjectId, setPickerOpen, upsertProjectEntry]);
+
+  const createExampleProject = useCallback(async (): Promise<string | null> => {
+    try {
+      await flushAutosave();
+    } catch {
+      pushToast('Could not save the current project — not switching', 'error');
+      return null;
+    }
+    setLoadingLibrary(true);
+    try {
+      const res = await loadSamplePhotosApi();
+      const title = 'Alpine & Coast (Example)';
+      const baseDoc = { ...createInitialDocument(), title };
+      const byHint = (sub: string) => res.photos.find((p) => p.filename.includes(sub));
+      const seeded = [
+        byHint('zermatt'),
+        byHint('coast_cliff'),
+        byHint('alpine_lake'),
+        byHint('alpine_chalet'),
+      ];
+      const docWithSamples: CollageDocument = {
+        ...baseDoc,
+        frames: baseDoc.frames.map((f, idx) => {
+          const p = seeded[idx];
+          return p
+            ? { ...f, image: createDefaultFrameImage(p.id, settings.defaultCoverLock) }
+            : f;
+        }),
+      };
+      const page: CollagePage = {
+        id: createPageId(),
+        name: 'Page 1',
+        document: docWithSamples,
+      };
+      const nextFolders = res.folder ? [{ path: res.folder, recursive: res.recursive }] : [];
+      const now = new Date().toISOString();
+      const record: StoredProjectRecord = {
+        id: createProjectId(),
+        title,
+        createdAt: now,
+        modifiedAt: now,
+        state: {
+          pages: [page],
+          activePageId: page.id,
+          photos: res.photos,
+          sourceFolders: nextFolders,
+        },
+      };
+      await writeProjectRecordApi(record);
+      projectSessionRef.current++;
+      replaceProject([page], page.id);
+      setPhotos(res.photos);
+      setSourceFolders(nextFolders);
+      setCurrentProjectPath(null);
+      setCurrentProjectId(record.id);
+      lastPersistedRef.current = {
+        projectId: record.id,
+        signature: editorSignature({
+          pages: [page],
+          activePageId: page.id,
+          photos: res.photos,
+          sourceFolders: nextFolders,
+          title,
+        }),
+      };
+      upsertProjectEntry(record);
+      setPickerOpen(false);
+      return record.id;
+    } catch {
+      pushToast('Could not load example project', 'error');
+      return null;
+    } finally {
+      setLoadingLibrary(false);
+    }
+  }, [flushAutosave, pushToast, replaceProject, setCurrentProjectId, setPickerOpen, settings.defaultCoverLock, upsertProjectEntry]);
 
   const duplicateProject = useCallback(
     async (id: string): Promise<string | null> => {
@@ -1089,11 +1168,11 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           replaceProject([
             { id: createPageId(), name: 'Page 1', document: createInitialDocument() },
           ]);
+          suppressAutosaveRef.current = true;
           setPhotos([]);
           setSourceFolders([]);
           setCurrentProjectPath(null);
-          setPickerOpen(false);
-          void loadInitialSampleLibrary();
+          setPickerOpen(true);
         }
       }
       pushToast(`Deleted "${entry.record.title || 'Untitled project'}"`, 'success');
@@ -1101,7 +1180,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [
       flushAutosave,
-      loadInitialSampleLibrary,
       pushToast,
       replaceProject,
       setCurrentProjectId,
@@ -1261,7 +1339,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Boot: list stored projects; migrate a legacy autosave into a record when
   // no projects exist yet; picker is the start screen iff projects exist,
-  // otherwise the editor opens with the sample library as before.
+  // otherwise seed a real stored example project so users start cleanly.
   useEffect(() => {
     if (bootPromiseRef.current) return;
     bootPromiseRef.current = (async () => {
@@ -1326,7 +1404,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         legacyAutosavePendingRef.current = true;
         let ensuredPhotos = legacy.photos ?? [];
         try {
-          ensuredPhotos = await ensurePhotoCacheApi(ensuredPhotos);
+          ensuredPhotos = await ensurePhotoCacheApi(ensuredPhotos, legacy.sourceFolders ?? []);
         } catch {
           // keep stored photo metadata
         }
@@ -1340,11 +1418,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return;
       }
 
-      // Fresh profile: editor + sample photos, no picker.
+      // Fresh profile: seed a stored example project and open it directly.
       suppressAutosaveRef.current = false;
       bootDoneRef.current = true;
       setProjectsLoading(false);
-      void loadInitialSampleLibrary();
+      if (entries) {
+        const exampleId = await createExampleProject();
+        if (!exampleId) void loadInitialSampleLibrary();
+      } else {
+        void loadInitialSampleLibrary();
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2070,6 +2153,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     activePageLocked,
     replaceProject,
     clearAutosave,
+    saveNow,
     projects,
     projectsLoading,
     currentProjectId,
@@ -2078,6 +2162,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     closePicker,
     togglePicker,
     createProject,
+    createExampleProject,
     openProject,
     duplicateProject,
     deleteProject,

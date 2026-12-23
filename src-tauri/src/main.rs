@@ -747,6 +747,7 @@ fn find_sample_photos() -> Option<PathBuf> {
             candidates.push(dir.join("../sample-photos"));
             candidates.push(dir.join("../resources/sample-photos"));
             candidates.push(dir.join("../share/folio/sample-photos"));
+            candidates.push(dir.join("../lib/Folio/sample-photos"));
             candidates.push(dir.join("../../sample-photos"));
             candidates.push(dir.join("../../../sample-photos"));
         }
@@ -755,6 +756,7 @@ fn find_sample_photos() -> Option<PathBuf> {
         candidates.push(cwd.join("sample-photos"));
         candidates.push(cwd.join("../sample-photos"));
     }
+    candidates.push(PathBuf::from("/usr/share/folio/sample-photos"));
     candidates.into_iter().find(|p| p.is_dir())
 }
 
@@ -1319,6 +1321,10 @@ fn export_plan(
 pub struct BatchPage {
     pub name: String,
     pub plan: RenderPlan,
+    #[serde(default)]
+    pub page_width_mm: Option<f64>,
+    #[serde(default)]
+    pub page_height_mm: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1349,7 +1355,9 @@ fn export_batch(
     let ext = format_ext(&format);
     for (i, page) in plans.iter().enumerate() {
         let img = render_plan_buffer(&page.plan)?;
-        let bytes = encode_export(&img, &format, quality, dpi, page_width_mm, page_height_mm)?;
+        let pw = page.page_width_mm.unwrap_or(page_width_mm);
+        let ph = page.page_height_mm.unwrap_or(page_height_mm);
+        let bytes = encode_export(&img, &format, quality, dpi, pw, ph)?;
         let entry = format!("{:02}-{}.{}", i + 1, sanitize_name(&page.name), ext);
         zip.start_file(entry, options).map_err(|e| e.to_string())?;
         zip.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -1465,6 +1473,29 @@ fn missing_item(refv: &serde_json::Value) -> PhotoItem {
     }
 }
 
+fn resolve_sample_fallback(
+    abs_path: Option<&str>,
+    filename: &str,
+    sample_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    if filename.is_empty() {
+        return None;
+    }
+    let abs = abs_path?;
+    if !abs.contains("sample-photos") {
+        return None;
+    }
+    let dir = sample_dir?;
+    let safe = Path::new(filename).file_name()?;
+    let candidate = dir.join(safe);
+    candidate.is_file().then_some(candidate)
+}
+
+#[tauri::command]
+fn get_cache_dir(app: tauri::AppHandle) -> String {
+    cache_dir(&app).to_string_lossy().to_string()
+}
+
 #[tauri::command]
 fn resolve_photos(
     app: tauri::AppHandle,
@@ -1473,6 +1504,13 @@ fn resolve_photos(
     source_folders: Vec<serde_json::Value>,
 ) -> Result<ResolveResult, String> {
     let cache = cache_dir(&app);
+    let sample_dir = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("sample-photos"))
+        .filter(|p| p.is_dir())
+        .or_else(find_sample_photos);
     let folders: Vec<PathBuf> = source_folders
         .iter()
         .filter_map(|v| {
@@ -1486,13 +1524,14 @@ fn resolve_photos(
     let mut missing_count = 0;
     for refv in &refs {
         let filename = value_str(refv, "filename").unwrap_or_default();
+        let abs_opt = value_str(refv, "absolutePath");
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let (Some(dir), Some(rel)) = (&project_dir, value_str(refv, "relativePath")) {
             if !rel.is_empty() {
                 candidates.push(Path::new(dir).join(&rel));
             }
         }
-        if let Some(abs) = value_str(refv, "absolutePath") {
+        if let Some(ref abs) = abs_opt {
             if !abs.is_empty() {
                 candidates.push(PathBuf::from(abs));
             }
@@ -1500,7 +1539,8 @@ fn resolve_photos(
         let found = candidates
             .into_iter()
             .find(|p| p.is_file())
-            .or_else(|| find_by_filename(&filename, &folders));
+            .or_else(|| find_by_filename(&filename, &folders))
+            .or_else(|| resolve_sample_fallback(abs_opt.as_deref(), &filename, sample_dir.as_deref()));
 
         match found.and_then(|p| {
             let base = p.parent().map(|d| d.to_path_buf());
@@ -1963,6 +2003,7 @@ fn main() {
             autosave_clear,
             resolve_photos,
             relink_folder,
+            get_cache_dir,
             clear_cache,
             projects_list,
             project_write,
@@ -2147,6 +2188,32 @@ mod project_bundle_tests {
         assert_eq!(imported.project_json, "{}");
         assert!(!dir.join("evil.txt").exists());
         assert!(!imports.join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_sample_fallback_finds_relocated_sample() {
+        let dir = temp_dir("sample-fallback");
+        let sample_file = dir.join("DSC_20260812_zermatt_matterhorn.jpg");
+        std::fs::write(&sample_file, b"sample-bytes").unwrap();
+
+        let resolved = resolve_sample_fallback(
+            Some("/old/path/sample-photos/DSC_20260812_zermatt_matterhorn.jpg"),
+            "DSC_20260812_zermatt_matterhorn.jpg",
+            Some(&dir),
+        );
+        assert_eq!(resolved, Some(sample_file));
+
+        // Non-sample paths must NOT fall back to sample-photos.
+        assert_eq!(
+            resolve_sample_fallback(
+                Some("/home/user/vacation/DSC_20260812_zermatt_matterhorn.jpg"),
+                "DSC_20260812_zermatt_matterhorn.jpg",
+                Some(&dir),
+            ),
+            None
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

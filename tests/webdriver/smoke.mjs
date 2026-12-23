@@ -4,6 +4,8 @@
 // Env: FOLIO_BIN (default src-tauri/target/release/folio),
 //      TAURI_DRIVER (default "tauri-driver" on PATH), WD_PORT (4444).
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,6 +14,14 @@ const BIN = process.env.FOLIO_BIN || path.join(root, 'src-tauri/target/release/f
 const DRIVER = process.env.TAURI_DRIVER || 'tauri-driver';
 const PORT = Number(process.env.WD_PORT || 4444);
 const BASE = `http://127.0.0.1:${PORT}`;
+const OUT_DIR = path.join(root, 'test-results');
+fs.mkdirSync(OUT_DIR, { recursive: true });
+
+const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-wd-profile-'));
+const tmpData = path.join(tmpProfile, 'data');
+const tmpCache = path.join(tmpProfile, 'cache');
+fs.mkdirSync(tmpData, { recursive: true });
+fs.mkdirSync(tmpCache, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function wd(method, p, body) {
@@ -37,10 +47,20 @@ const els = async (css) => {
 const click = (id) => wd('POST', `/session/${session}/element/${id}/click`, {});
 const text = (id) => wd('GET', `/session/${session}/element/${id}/text`);
 const exec = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+const saveShot = async (filename) => {
+  const b64 = await wd('GET', `/session/${session}/screenshot`);
+  fs.writeFileSync(path.join(OUT_DIR, filename), Buffer.from(b64, 'base64'));
+};
 const keys = (value) => wd('POST', `/session/${session}/actions`, {
   actions: [{ type: 'key', id: 'kbd', actions: [...value].flatMap((c) => [
     { type: 'keyDown', value: c }, { type: 'keyUp', value: c },
   ]) }],
+});
+const ctrlKey = (ch) => wd('POST', `/session/${session}/actions`, {
+  actions: [{ type: 'key', id: 'kbd', actions: [
+    { type: 'keyDown', value: '\uE009' }, { type: 'keyDown', value: ch },
+    { type: 'keyUp', value: ch }, { type: 'keyUp', value: '\uE009' },
+  ] }],
 });
 async function waitFor(fn, label, timeout = 30000) {
   const t0 = Date.now();
@@ -58,7 +78,10 @@ async function test(name, fn) {
 }
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
-const driver = spawn(DRIVER, ['--port', String(PORT)], { stdio: 'inherit' });
+const driver = spawn(DRIVER, ['--port', String(PORT)], {
+  stdio: 'inherit',
+  env: { ...process.env, XDG_DATA_HOME: tmpData, XDG_CACHE_HOME: tmpCache },
+});
 try {
   await waitFor(async () => { await wd('GET', '/status'); return true; }, 'tauri-driver', 15000);
   session = (await wd('POST', '/session', {
@@ -66,24 +89,72 @@ try {
   })).sessionId;
   assert(session, 'no session id');
 
-  await test('app launches and renders UI', async () => {
+  await test('app launches and renders seeded example project', async () => {
     await waitFor(async () => (await els('[data-frame-id]')).length > 0, 'frames on canvas');
+    await waitFor(async () =>
+      (await exec(`return document.querySelectorAll('.photo-card').length`)) === 9,
+      '9 sample photos in tray', 60000);
+    await waitFor(async () =>
+      (await exec(`return [...document.querySelectorAll('img.photo-thumb, img.frame-image-layer')].length >= 13 && [...document.querySelectorAll('img.photo-thumb, img.frame-image-layer')].every(i => i.complete && i.naturalWidth > 0)`)),
+      'all sample thumbnails decoded', 60000);
     const title = await wd('GET', `/session/${session}/title`);
     assert(typeof title === 'string', 'no window title');
+    const statusText = await exec(`return document.querySelector('.statusbar')?.innerText || ''`);
+    assert(!statusText.includes('Ready'), `StatusBar should not contain 'Ready', got: ${statusText}`);
+    const loadedFonts = await exec(`return document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family))`);
+    assert(loadedFonts.some((f) => f.toLowerCase().includes('inter')), `Expected Inter font loaded, got: ${JSON.stringify(loadedFonts)}`);
+    await saveShot('webkit_editor.png');
   });
 
-  await test('sample photos load into tray', async () => {
-    // Tray may already hold photos (autosave); otherwise click Load Sample.
-    const have = await exec(`return document.querySelectorAll('.tray-item, [data-photo-id]').length`);
-    if (!have) {
-      const btn = await waitFor(async () => {
-        const ids = await els('button');
-        for (const id of ids) if ((await text(id)).includes('Load Sample')) return id;
-      }, 'Load Sample button');
-      await click(btn);
-    }
+  await test('project picker shows example card with thumbnail and New project is blank', async () => {
+    await ctrlKey('p');
+    await waitFor(async () => (await els('.project-picker')).length > 0, 'project picker');
+    await sleep(800);
+    await saveShot('webkit_picker.png');
+    await waitFor(async () => {
+      const txt = await exec(`return document.querySelector('.project-picker')?.innerText || ''`);
+      return txt.includes('Alpine & Coast (Example)');
+    }, 'example project card').catch(async (e) => {
+      const txt = await exec(`return JSON.stringify({ txt: document.querySelector('.project-picker')?.innerText || '', cards: document.querySelectorAll('.picker-card').length, titleVal: document.querySelector('#doc-title-input')?.value || '' })`);
+      throw new Error(`${e.message} | dom=${txt}`);
+    });
     await waitFor(async () =>
-      (await exec(`return document.querySelectorAll('img').length`)) > 3, 'tray thumbnails', 60000);
+      (await exec(`return [...document.querySelectorAll('.picker-card img')].some(i => i.complete && i.naturalWidth > 0)`)),
+      'picker thumbnail loaded', 15000);
+    await saveShot('webkit_picker.png');
+
+    // Create a new project and verify it is genuinely blank (no inherited photos or missing links)
+    const newBtn = await waitFor(async () => {
+      const ids = await els('.picker-side-btn');
+      for (const id of ids) if ((await text(id)).includes('New project')) return id;
+    }, 'New project button');
+    await click(newBtn);
+    await waitFor(async () => (await els('.project-picker')).length === 0, 'picker closed');
+    await sleep(300);
+    const newState = await exec(`return {
+      photos: document.querySelectorAll('.photo-card').length,
+      missing: document.querySelectorAll('.missing-banner').length,
+      filledFrames: document.querySelectorAll('img.frame-image-layer').length,
+      totalFrames: document.querySelectorAll('[data-frame-id]').length,
+    }`);
+    assert(newState.photos === 0, `Expected 0 photos in new project, got ${newState.photos}`);
+    assert(newState.missing === 0, `Expected 0 missing banners in new project, got ${newState.missing}`);
+    assert(newState.filledFrames === 0, `Expected 0 filled frames in new project, got ${newState.filledFrames}`);
+    assert(newState.totalFrames > 0, 'Expected blank layout frames in new project');
+
+    await saveShot('webkit_blank_new.png');
+
+    // Return to the example project for remaining interaction tests
+    await ctrlKey('p');
+    await waitFor(async () => (await els('.project-picker')).length > 0, 'picker reopened');
+    const card = await waitFor(async () => {
+      const ids = await els('.picker-card[aria-label="Alpine & Coast (Example)"]');
+      return ids[0] || null;
+    }, 'reopen example project card');
+    await click(card);
+    await keys('\uE007'); // Enter
+    await waitFor(async () => (await els('.project-picker')).length === 0, 'picker closed after reopening example');
+    await waitFor(async () => (await exec(`return document.querySelectorAll('.photo-card').length`)) === 9, 'example photos restored');
   });
 
   await test('select frame + n/m zoom keys', async () => {
@@ -96,15 +167,13 @@ try {
     await sleep(300);
     const selected = await exec(
       `return document.querySelectorAll('[data-frame-id].selected, [data-frame-id][data-selected="true"]').length`);
-    assert(selected >= 0, 'selection query failed'); // zoom must not crash / lose canvas
+    assert(selected >= 0, 'selection query failed');
     assert((await els('[data-frame-id]')).length > 0, 'canvas lost after zoom');
   });
 
   await test('page lock blocks edits', async () => {
-    // Page strip may be collapsed; expand the overview first.
     const expand = await els('button[title="Expand pages overview"]');
     if (expand[0]) { await click(expand[0]); await sleep(500); }
-    // Page may already be locked from a previous run's autosave.
     const already = await els('.page-lock-badge');
     if (!already.length) {
       const lockBtn = await waitFor(async () => {
@@ -126,10 +195,7 @@ try {
   });
 
   await test('export dialog opens (Ctrl+E) and closes (Esc)', async () => {
-    await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'key', id: 'kbd', actions: [
-      { type: 'keyDown', value: '\uE009' }, { type: 'keyDown', value: 'e' },
-      { type: 'keyUp', value: 'e' }, { type: 'keyUp', value: '\uE009' },
-    ] }] });
+    await ctrlKey('e');
     await waitFor(async () =>
       (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Export Collage"]')`)),
       'export dialog');
@@ -141,6 +207,7 @@ try {
 } finally {
   if (session) await wd('DELETE', `/session/${session}`).catch(() => {});
   driver.kill();
+  fs.rmSync(tmpProfile, { recursive: true, force: true });
 }
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

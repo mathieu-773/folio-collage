@@ -302,17 +302,27 @@ def main():
         page.keyboard.press("Escape")
         print("[OK] Settings DPI warning toggle & Studio Light theme verified")
 
-        # 10. Test Project Save to disk & Reopen
-        with tempfile.TemporaryDirectory() as td:
-            proj_file = str(Path(td) / "e2e_test.folio.json")
-            page.click("#btn-save-project")
-            page.fill("#project-path-input", proj_file)
-            page.click("#btn-confirm-project")
-            page.wait_for_timeout(400)
-            assert Path(proj_file).exists(), "Project file should be saved to disk"
-            saved_data = json.loads(Path(proj_file).read_text())
-            assert len(saved_data["photoRefs"]) == 9
-            print("[OK] Project saved cleanly as .folio.json with all photoRefs")
+        # 10. Test Project Picker (example card + genuinely blank New project + reopen)
+        assert "Ready" not in page.locator(".statusbar").inner_text(), "StatusBar must not contain 'Ready'"
+        page.click("#btn-open-project")
+        page.wait_for_selector(".project-picker")
+        assert "Alpine & Coast (Example)" in page.locator(".project-picker").inner_text()
+        page.screenshot(path=str(OUT_DIR / "12_project_picker.png"))
+        page.locator(".picker-side-btn", has_text="New project").click()
+        page.wait_for_selector(".project-picker", state="detached")
+        page.wait_for_timeout(250)
+        assert page.locator(".photo-card").count() == 0, "New project must be blank (0 photos)"
+        assert page.locator(".missing-banner").count() == 0, "New project must have 0 missing banners"
+        assert page.locator("img.frame-image-layer").count() == 0, "New project must have 0 filled frames"
+        print("[OK] Project Picker verified: New project opens genuinely blank with zero missing files")
+
+        # Re-open example project for export tests
+        page.click("#btn-open-project")
+        page.wait_for_selector(".project-picker")
+        page.locator(".picker-card", has_text="Alpine & Coast (Example)").dblclick()
+        page.wait_for_selector(".project-picker", state="detached")
+        page.wait_for_function("() => document.querySelectorAll('.photo-card').length === 9", timeout=10000)
+        print("[OK] Reopened Alpine & Coast (Example) project cleanly")
 
         # 11. Test Full-Res Export Modal (JPEG 4:4:4 & PDF download)
         page.click("#btn-export")

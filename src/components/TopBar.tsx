@@ -3,14 +3,12 @@ import {
   Download,
   FolderOpen,
   HelpCircle,
-  LayoutGrid,
   Maximize2,
   Minimize2,
   PanelLeft,
   PanelRight,
   Plus,
   Redo2,
-  Save,
   Settings,
   Shuffle,
   Sparkles,
@@ -38,15 +36,28 @@ export const TopBar: React.FC = () => {
     setActiveModal,
   } = useCollage();
 
+  const openProjectPicker = () => window.dispatchEvent(new CustomEvent('folio:open-picker'));
+
   return (
     <header className="topbar" role="banner">
       <div className="topbar-left">
-        <div className="brand-mark">
-          <div className="brand-icon" aria-hidden="true">
-            <LayoutGrid size={14} strokeWidth={2.2} />
-          </div>
-          <h1 className="brand-title">Folio</h1>
-        </div>
+        <button
+          type="button"
+          className="brand-mark"
+          title="Projects (Ctrl+P)"
+          aria-label="Folio — open projects"
+          onClick={openProjectPicker}
+        >
+          <img
+            className="brand-icon"
+            src="/folio-icon.svg"
+            alt=""
+            width={30}
+            height={30}
+            draggable={false}
+          />
+          <span className="brand-title">Folio</span>
+        </button>
 
         <input
           id="doc-title-input"
@@ -54,7 +65,7 @@ export const TopBar: React.FC = () => {
           value={doc.title}
           aria-label="Project title"
           placeholder="Project title"
-          title="Project title — saved inside the project file (Ctrl+S). Export filenames use page names."
+          title="Project title — autosaved with the project. Export filenames use page names."
           onChange={(e) =>
             commitDoc((prev) => ({ ...prev, title: e.target.value }), 'Rename collage', 'title')
           }
@@ -65,18 +76,11 @@ export const TopBar: React.FC = () => {
         <button
           id="btn-open-project"
           className="btn btn-ghost btn-icon"
-          title="Open project (Ctrl+O)"
-          onClick={() => setActiveModal('project-open')}
+          title="Projects (Ctrl+P)"
+          aria-label="Projects"
+          onClick={openProjectPicker}
         >
           <FolderOpen size={15} />
-        </button>
-        <button
-          id="btn-save-project"
-          className="btn btn-ghost btn-icon"
-          title="Save project (Ctrl+S)"
-          onClick={() => setActiveModal('project-save')}
-        >
-          <Save size={15} />
         </button>
 
         <div className="toolbar-divider" />

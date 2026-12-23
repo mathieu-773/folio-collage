@@ -134,6 +134,7 @@ textarea,
 select {
   font-family: inherit;
   font-size: inherit;
+  line-height: 1.2;
   color: inherit;
   user-select: text;
 }
@@ -141,6 +142,7 @@ select {
 button {
   font-family: inherit;
   font-size: inherit;
+  line-height: 1;
   color: inherit;
   cursor: pointer;
 }

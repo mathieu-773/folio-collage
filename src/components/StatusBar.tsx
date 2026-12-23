@@ -44,11 +44,8 @@ export const StatusBar: React.FC = () => {
   return (
       <footer className="statusbar">
         <div className="statusbar-group">
-          <span>
-            <span className="status-dot" />
-            <span className={editingFrameId || swapSourceFrameId ? 'status-badge-active' : ''}>
-              {modeLabel}
-            </span>
+          <span className={editingFrameId || swapSourceFrameId ? 'status-badge-active' : undefined}>
+            {modeLabel}
           </span>
           <span className="mono">
             {formatLength(doc.canvas.widthMm, settings.units, doc.canvas.dpi)} ×{' '}

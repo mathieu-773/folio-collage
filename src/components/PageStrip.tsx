@@ -195,9 +195,7 @@ export const PageStrip: React.FC = () => {
   return (
     <div id="page-strip-expanded" className="page-strip-wrap" aria-label="Collage pages">
       <div className="page-strip-header">
-        <span>
-          Pages ({pages.length}) — double-click label to rename
-        </span>
+        <span>Pages ({pages.length})</span>
         <button
           id="btn-toggle-page-strip"
           className="btn btn-ghost btn-sm"

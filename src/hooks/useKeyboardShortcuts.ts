@@ -116,15 +116,19 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Tab / Shift+Tab cycles frame selection (z-order) in Frame Mode
-      if (key === 'Tab' && !ctx.editingFrameId && ctx.doc.frames.length > 0) {
+      // Tab / Shift+Tab cycles frame selection (z-order) in both modes.
+      // Always preventDefault so focus never escapes into the panels.
+      if (key === 'Tab') {
         e.preventDefault();
+        if (ctx.doc.frames.length === 0) return;
         const ordered = [...ctx.doc.frames].sort((a, b) => a.zIndex - b.zIndex);
-        const idx = ordered.findIndex((f) => f.id === ctx.selectedFrameId);
+        const currentId = ctx.editingFrameId ?? ctx.selectedFrameId;
+        const idx = ordered.findIndex((f) => f.id === currentId);
         const next = e.shiftKey
           ? ordered[(idx - 1 + ordered.length) % ordered.length]
           : ordered[(idx + 1) % ordered.length];
         ctx.setSelectedFrameId(next.id);
+        if (ctx.editingFrameId) ctx.enterImageEdit(next.id);
         return;
       }
 

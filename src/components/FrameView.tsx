@@ -263,7 +263,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
         style={{ borderRadius: borderRadiusPx > 0 ? `${borderRadiusPx}px` : undefined }}
       >
         {!frame.image ? (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, pointerEvents: 'none' }}>
+          <div className="frame-empty-placeholder">
             <ImagePlus size={18} strokeWidth={1.6} />
             <span>Drop photo</span>
           </div>

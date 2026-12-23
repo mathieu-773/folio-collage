@@ -219,7 +219,7 @@ export const InspectorPanel: React.FC = () => {
                 >
                   {CANVAS_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} — {p.label}
+                      {p.name} ({p.label})
                     </option>
                   ))}
                   {!CANVAS_PRESETS.some((p) => p.id === doc.canvas.id) && (

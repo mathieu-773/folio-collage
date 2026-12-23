@@ -1,6 +1,7 @@
 /* Buttons */
 .btn {
   display: inline-flex;
+  line-height: 1;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -101,6 +102,7 @@
 .seg-btn {
   flex: 1;
   display: inline-flex;
+  line-height: 1;
   align-items: center;
   justify-content: center;
   gap: 5px;
@@ -329,7 +331,11 @@
 }
 
 .chip {
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  padding: 5px 8px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border-default);
   background: var(--bg-input);
@@ -1046,7 +1052,7 @@
 /* Toasts */
 .toast-container {
   position: absolute;
-  bottom: 16px;
+  bottom: 44px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1060,9 +1066,12 @@
 .toast {
   padding: 7px 14px;
   border-radius: var(--radius-full);
-  background: var(--bg-menu);
+  background: color-mix(in srgb, var(--bg-menu) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   font-size: 12px;
+  line-height: 1.25;
   font-weight: 500;
   box-shadow: var(--shadow-floating);
   display: flex;
@@ -1144,3 +1153,6 @@
   border-color: var(--accent-border);
   color: var(--accent);
 }
+
+.btn svg, .seg-btn svg, .chip svg { display: block; flex: none; }
+button { line-height: 1; }

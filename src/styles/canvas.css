@@ -445,3 +445,16 @@
   box-shadow: var(--shadow-floating);
   z-index: 85;
 }
+
+.frame-empty-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  pointer-events: none;
+  color: var(--text-secondary);
+  line-height: 1.2;
+}

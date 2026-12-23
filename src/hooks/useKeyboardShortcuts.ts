@@ -249,51 +249,35 @@ export function useKeyboardShortcuts() {
         }
       }
 
-      // Zoom inner image in Image Edit mode or canvas otherwise
-      if (key === '+' || key === '=') {
+      // Zoom inner image in Image Edit mode or canvas otherwise.
+      // n = out, m = in (left/right on the keyboard, like -/+); +/- kept as aliases.
+      const zoomIn = key === '+' || key === '=' || lower === 'm';
+      const zoomOut = key === '-' || lower === 'n';
+      if (zoomIn || zoomOut) {
         e.preventDefault();
+        const dir = zoomIn ? 1 : -1;
         if (ctx.editingFrameId && ctx.selectedFrame?.image) {
+          const img = ctx.selectedFrame.image;
+          const nextZoom = dir > 0
+            ? Math.min(8, img.zoom * 1.1)
+            : Math.max(img.coverLock ? 1 : 0.2, img.zoom / 1.1);
           ctx.commitDoc(
             (prev) => ({
               ...prev,
               frames: prev.frames.map((f) =>
                 f.id === ctx.editingFrameId && f.image
-                  ? { ...f, image: { ...f.image, zoom: Math.min(8, f.image.zoom * 1.1) } }
+                  ? { ...f, image: { ...f.image, zoom: nextZoom } }
                   : f
               ),
             }),
             'Zoom image',
             `zoom:${ctx.editingFrameId}`
           );
+          ctx.pushToast(`Photo zoom ${Math.round(nextZoom * 100)}%`);
         } else {
-          ctx.setCanvasZoom((z) => Math.min(4, +(z * 1.15).toFixed(2)));
-        }
-        return;
-      }
-
-      if (key === '-') {
-        e.preventDefault();
-        if (ctx.editingFrameId && ctx.selectedFrame?.image) {
-          ctx.commitDoc(
-            (prev) => ({
-              ...prev,
-              frames: prev.frames.map((f) =>
-                f.id === ctx.editingFrameId && f.image
-                  ? {
-                      ...f,
-                      image: {
-                        ...f.image,
-                        zoom: Math.max(f.image.coverLock ? 1 : 0.2, f.image.zoom / 1.1),
-                      },
-                    }
-                  : f
-              ),
-            }),
-            'Zoom image',
-            `zoom:${ctx.editingFrameId}`
+          ctx.setCanvasZoom((z) =>
+            dir > 0 ? Math.min(4, +(z * 1.15).toFixed(2)) : Math.max(0.25, +(z / 1.15).toFixed(2))
           );
-        } else {
-          ctx.setCanvasZoom((z) => Math.max(0.25, +(z / 1.15).toFixed(2)));
         }
         return;
       }

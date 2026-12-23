@@ -28,7 +28,7 @@ const GROUPS = [
       ['h / j / k / l  or  Arrows', 'Pan inner photo'],
       ['r  /  Shift + r', 'Rotate +90° / −90°'],
       ['c', 'Reset / Auto-Fit photo'],
-      ['+ / -', 'Zoom in / out'],
+      ['n / m  (or - / +)', 'Zoom out / in (photo in edit mode, canvas otherwise)'],
       ['Del / Backspace', 'Remove photo from frame'],
       ['Esc', 'Exit crop mode'],
     ],

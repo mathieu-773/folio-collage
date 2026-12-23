@@ -978,17 +978,183 @@ fn make_pdf(jpeg: &[u8], width_px: u32, height_px: u32, page_w_mm: f64, page_h_m
     out
 }
 
+/// Embed print density so other software knows the physical size.
+/// JPEG: JFIF APP0 density (units=1, dots/inch). PNG: pHYs chunk
+/// (pixels/metre, unit=1). TIFF: XResolution/YResolution/ResolutionUnit.
+fn jpeg_set_dpi(mut bytes: Vec<u8>, dpi: f64) -> Vec<u8> {
+    let d = dpi.round().clamp(1.0, 65535.0) as u16;
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return bytes;
+    }
+    // Existing JFIF APP0 right after SOI? Patch density fields in place.
+    if bytes.len() >= 18
+        && bytes[2] == 0xFF
+        && bytes[3] == 0xE0
+        && &bytes[6..11] == b"JFIF\0"
+    {
+        bytes[13] = 1; // units: dots per inch
+        bytes[14..16].copy_from_slice(&d.to_be_bytes());
+        bytes[16..18].copy_from_slice(&d.to_be_bytes());
+        return bytes;
+    }
+    // Insert a JFIF APP0 segment after SOI.
+    let mut seg = vec![0xFF, 0xE0, 0x00, 0x10];
+    seg.extend_from_slice(b"JFIF\0");
+    seg.extend_from_slice(&[1, 1, 1]); // version 1.1, units=dpi
+    seg.extend_from_slice(&d.to_be_bytes());
+    seg.extend_from_slice(&d.to_be_bytes());
+    seg.extend_from_slice(&[0, 0]); // no thumbnail
+    bytes.splice(2..2, seg);
+    bytes
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+fn png_set_dpi(bytes: Vec<u8>, dpi: f64) -> Vec<u8> {
+    if bytes.len() < 8 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+        return bytes;
+    }
+    let ppm = (dpi / 0.0254).round().clamp(1.0, u32::MAX as f64) as u32;
+    let mut chunk_data = Vec::new();
+    chunk_data.extend_from_slice(b"pHYs");
+    chunk_data.extend_from_slice(&ppm.to_be_bytes());
+    chunk_data.extend_from_slice(&ppm.to_be_bytes());
+    chunk_data.push(1); // unit: metre
+    let mut chunk = Vec::new();
+    chunk.extend_from_slice(&9u32.to_be_bytes());
+    chunk.extend_from_slice(&chunk_data);
+    chunk.extend_from_slice(&crc32(&chunk_data).to_be_bytes());
+    // Walk chunks: replace existing pHYs, else insert right after IHDR.
+    let mut out = bytes[0..8].to_vec();
+    let mut pos = 8usize;
+    let mut inserted = false;
+    while pos + 8 <= bytes.len() {
+        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        let name = &bytes[pos + 4..pos + 8];
+        let total = 12 + len;
+        if pos + total > bytes.len() {
+            break;
+        }
+        if name == b"pHYs" {
+            if !inserted {
+                out.extend_from_slice(&chunk);
+                inserted = true;
+            }
+        } else {
+            out.extend_from_slice(&bytes[pos..pos + total]);
+            if name == b"IHDR" && !inserted {
+                out.extend_from_slice(&chunk);
+                inserted = true;
+            }
+        }
+        pos += total;
+        if name == b"IEND" {
+            break;
+        }
+    }
+    out.extend_from_slice(&bytes[pos..]);
+    out
+}
+
+fn tiff_set_dpi(bytes: Vec<u8>, dpi: f64) -> Vec<u8> {
+    // Append XResolution/YResolution/ResolutionUnit by writing a new IFD0
+    // at EOF (old entry value offsets stay valid, original bytes untouched)
+    // and pointing the header at it.
+    if bytes.len() < 8 {
+        return bytes;
+    }
+    let le = match &bytes[0..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return bytes,
+    };
+    let u16at = |b: &[u8], o: usize| -> u16 {
+        let v = [b[o], b[o + 1]];
+        if le { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) }
+    };
+    let u32at = |b: &[u8], o: usize| -> u32 {
+        let v = [b[o], b[o + 1], b[o + 2], b[o + 3]];
+        if le { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }
+    };
+    if u16at(&bytes, 2) != 42 {
+        return bytes;
+    }
+    let ifd_off = u32at(&bytes, 4) as usize;
+    if ifd_off + 2 > bytes.len() {
+        return bytes;
+    }
+    let count = u16at(&bytes, ifd_off) as usize;
+    if ifd_off + 2 + count * 12 + 4 > bytes.len() {
+        return bytes;
+    }
+    let mut entries: Vec<[u8; 12]> = (0..count)
+        .map(|i| {
+            let s = ifd_off + 2 + i * 12;
+            bytes[s..s + 12].try_into().unwrap()
+        })
+        .filter(|e: &[u8; 12]| !matches!(u16at(e, 0), 282 | 283 | 296))
+        .collect();
+    let w16 = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+    let w32 = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+    let d = dpi.round().clamp(1.0, u32::MAX as f64) as u32;
+    let mut out = bytes;
+    if out.len() % 2 == 1 {
+        out.push(0);
+    }
+    // Rationals first (dpi/1 for X and Y), then the new IFD.
+    let xres_off = out.len() as u32;
+    out.extend_from_slice(&w32(d));
+    out.extend_from_slice(&w32(1));
+    let yres_off = out.len() as u32;
+    out.extend_from_slice(&w32(d));
+    out.extend_from_slice(&w32(1));
+    let new_ifd_off = out.len() as u32;
+    for (tag, typ, cnt, val) in [
+        (282u16, 5u16, 1u32, xres_off), // XResolution RATIONAL
+        (283, 5, 1, yres_off),          // YResolution RATIONAL
+        (296, 3, 1, 2),                 // ResolutionUnit SHORT = inch
+    ] {
+        let mut e = [0u8; 12];
+        e[0..2].copy_from_slice(&w16(tag));
+        e[2..4].copy_from_slice(&w16(typ));
+        e[4..8].copy_from_slice(&w32(cnt));
+        if typ == 3 {
+            e[8..10].copy_from_slice(&w16(val as u16));
+        } else {
+            e[8..12].copy_from_slice(&w32(val));
+        }
+        entries.push(e);
+    }
+    entries.sort_by_key(|e| u16at(e, 0));
+    out.extend_from_slice(&w16(entries.len() as u16));
+    for e in &entries {
+        out.extend_from_slice(e);
+    }
+    out.extend_from_slice(&w32(0)); // no next IFD
+    out[4..8].copy_from_slice(&w32(new_ifd_off));
+    out
+}
+
 fn encode_export(
     img: &RgbaImage,
     format: &str,
     quality: u8,
-    _dpi: f64,
+    dpi: f64,
     page_w_mm: f64,
     page_h_mm: f64,
 ) -> Result<Vec<u8>, String> {
     let mut buf: Vec<u8> = Vec::new();
     match format {
-        "jpeg" | "jpg" => encode_jpeg(img, quality),
+        "jpeg" | "jpg" => Ok(jpeg_set_dpi(encode_jpeg(img, quality)?, dpi)),
         "png" => {
             let mut enc = image::codecs::png::PngEncoder::new(&mut buf);
             if let Some(icc) = srgb_icc() {
@@ -1001,7 +1167,7 @@ fn encode_export(
                 image::ExtendedColorType::Rgba8,
             )
             .map_err(|e| e.to_string())?;
-            Ok(buf)
+            Ok(png_set_dpi(buf, dpi))
         }
         "webp" => {
             // image crate WebP encoder is lossless-only; quality ignored.
@@ -1030,10 +1196,10 @@ fn encode_export(
             )
             .map_err(|e| e.to_string())?;
             drop(cursor);
-            Ok(buf)
+            Ok(tiff_set_dpi(buf, dpi))
         }
         "pdf" => {
-            let jpeg = encode_jpeg(img, quality.max(92))?;
+            let jpeg = jpeg_set_dpi(encode_jpeg(img, quality.max(92))?, dpi);
             Ok(make_pdf(&jpeg, img.width(), img.height(), page_w_mm, page_h_mm))
         }
         other => Err(format!("Unsupported export format: {other}")),
@@ -1496,3 +1662,68 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("error while running Folio");
 }
+
+#[cfg(test)]
+mod dpi_tests {
+    use super::*;
+
+    fn test_img() -> RgbaImage {
+        RgbaImage::from_pixel(16, 12, Rgba([200, 30, 30, 255]))
+    }
+
+    #[test]
+    fn jpeg_has_jfif_density_300() {
+        let b = encode_export(&test_img(), "jpeg", 90, 300.0, 297.0, 210.0).unwrap();
+        assert_eq!(&b[0..2], &[0xFF, 0xD8]);
+        let pos = b.windows(5).position(|w| w == b"JFIF\0").expect("JFIF APP0");
+        assert_eq!(b[pos + 7], 1, "units = dots per inch");
+        assert_eq!(u16::from_be_bytes([b[pos + 8], b[pos + 9]]), 300);
+        assert_eq!(u16::from_be_bytes([b[pos + 10], b[pos + 11]]), 300);
+        // Still decodes.
+        assert!(image::load_from_memory(&b).is_ok());
+    }
+
+    #[test]
+    fn png_has_phys_chunk_300dpi() {
+        let b = encode_export(&test_img(), "png", 90, 300.0, 297.0, 210.0).unwrap();
+        let pos = b.windows(4).position(|w| w == b"pHYs").expect("pHYs chunk");
+        let ppm = u32::from_be_bytes(b[pos + 4..pos + 8].try_into().unwrap());
+        assert_eq!(ppm, 11811); // 300 / 0.0254
+        assert_eq!(b[pos + 12], 1, "unit = metre");
+        let crc = u32::from_be_bytes(b[pos + 13..pos + 17].try_into().unwrap());
+        assert_eq!(crc, crc32(&b[pos..pos + 13]));
+        assert!(image::load_from_memory(&b).is_ok());
+    }
+
+    #[test]
+    fn tiff_has_resolution_tags_300() {
+        let b = encode_export(&test_img(), "tiff", 90, 300.0, 297.0, 210.0).unwrap();
+        let le = &b[0..2] == b"II";
+        let u16at = |o: usize| {
+            let v = [b[o], b[o + 1]];
+            if le { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) }
+        };
+        let u32at = |o: usize| {
+            let v: [u8; 4] = b[o..o + 4].try_into().unwrap();
+            if le { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) }
+        };
+        let ifd = u32at(4) as usize;
+        let count = u16at(ifd) as usize;
+        let mut found = std::collections::HashMap::new();
+        for i in 0..count {
+            let e = ifd + 2 + i * 12;
+            found.insert(u16at(e), e);
+        }
+        for tag in [282u16, 283] {
+            let e = found[&tag];
+            assert_eq!(u16at(e + 2), 5, "RATIONAL");
+            let off = u32at(e + 8) as usize;
+            assert_eq!(u32at(off), 300);
+            assert_eq!(u32at(off + 4), 1);
+        }
+        let e = found[&296];
+        assert_eq!(u16at(e + 8), 2, "ResolutionUnit = inch");
+        assert!(image::load_from_memory(&b).is_ok());
+    }
+}
+

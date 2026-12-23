@@ -436,4 +436,23 @@ describe('Full-Res Exporter & Project Persistence', () => {
     expect(normalLeft.r).toBeGreaterThan(200);
     expect(mirrorLeft.b).toBeGreaterThan(200);
   });
+
+  it('embeds export DPI metadata in JPEG, PNG and TIFF (Sharp parity with Rust)', async () => {
+    const doc: CollageDocument = {
+      version: 1, title: 'DPI',
+      canvas: { id: 't', name: 't', widthMm: 25.4, heightMm: 25.4, dpi: 300, backgroundColor: '#ffffff', gutterMm: 0, outerMarginMm: 0, linkMargins: true },
+      frames: [], layoutSeed: 1,
+    };
+    for (const format of ['jpeg', 'png', 'tiff'] as const) {
+      const out = await renderCollageExport(doc, {}, { format, quality: 90, dpi: 300, chromaSubsampling: '4:4:4' });
+      const meta = await sharp(out.buffer).metadata();
+      expect(meta.density, `${format} density`).toBe(300);
+    }
+    // PNG must carry a real pHYs chunk: 300 dpi = 11811 px/m.
+    const png = await renderCollageExport(doc, {}, { format: 'png', quality: 90, dpi: 300, chromaSubsampling: '4:4:4' });
+    const idx = png.buffer.indexOf('pHYs');
+    expect(idx).toBeGreaterThan(0);
+    expect(png.buffer.readUInt32BE(idx + 4)).toBe(11811);
+    expect(png.buffer[idx + 12]).toBe(1);
+  });
 });

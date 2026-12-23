@@ -1095,6 +1095,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "kamadak-exif",
+ "libc",
  "libheif-rs",
  "moxcms 0.9.3",
  "serde",

@@ -241,21 +241,63 @@ fn parse_filename_date(filename: &str) -> Option<String> {
     None
 }
 
-fn parse_exif_datetime(s: &str) -> Option<String> {
+fn parse_exif_offset(s: &str) -> Option<i64> {
+    // "+02:00" / "-05:30"
+    let s = s.trim().trim_end_matches('\0');
+    let b = s.as_bytes();
+    if b.len() < 6 || (b[0] != b'+' && b[0] != b'-') || b[3] != b':' {
+        return None;
+    }
+    let h: i64 = s.get(1..3)?.parse().ok()?;
+    let m: i64 = s.get(4..6)?.parse().ok()?;
+    if h > 14 || m > 59 {
+        return None;
+    }
+    let secs = h * 3600 + m * 60;
+    Some(if b[0] == b'-' { -secs } else { secs })
+}
+
+/// Naive EXIF wall-clock -> unix seconds in the machine's local timezone
+/// (mktime honours DST for that date). EXIF times are local capture times,
+/// not UTC; treating them as UTC shifted photos across month boundaries.
+fn local_unix(y: i64, mo: u32, d: u32, h: u32, mi: u32, sec: u32) -> Option<i64> {
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        tm.tm_year = (y - 1900) as libc::c_int;
+        tm.tm_mon = (mo - 1) as libc::c_int;
+        tm.tm_mday = d as libc::c_int;
+        tm.tm_hour = h as libc::c_int;
+        tm.tm_min = mi as libc::c_int;
+        tm.tm_sec = sec as libc::c_int;
+        tm.tm_isdst = -1;
+        let t = libc::mktime(&mut tm);
+        if t < 0 { None } else { Some(t as i64) }
+    }
+}
+
+fn parse_exif_datetime(s: &str, offset_secs: Option<i64>) -> Option<String> {
     // "YYYY:MM:DD HH:MM:SS"
     let b = s.trim().as_bytes();
     if b.len() < 19 {
         return None;
     }
     let num = |a: usize, n: usize| s.get(a..a + n)?.parse::<u32>().ok();
-    iso_utc(
+    let (y, mo, d, h, mi, sec) = (
         num(0, 4)? as i64,
         num(5, 2)?,
         num(8, 2)?,
         num(11, 2)?,
         num(14, 2)?,
         num(17, 2)?,
-    )
+    );
+    if !valid_date(y, mo, d) || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    let unix = match offset_secs {
+        Some(off) => days_from_civil(y, mo, d) * 86_400 + h as i64 * 3600 + mi as i64 * 60 + sec as i64 - off,
+        None => local_unix(y, mo, d, h, mi, sec)?,
+    };
+    Some(iso_from_unix(unix))
 }
 
 struct ExifInfo {
@@ -276,13 +318,28 @@ fn read_exif(path: &Path) -> ExifInfo {
             info.orientation = v;
         }
     }
+    let offset_secs = [
+        exif::Tag::OffsetTimeOriginal,
+        exif::Tag::OffsetTimeDigitized,
+        exif::Tag::OffsetTime,
+    ]
+    .iter()
+    .find_map(|tag| {
+        exif.get_field(*tag, exif::In::PRIMARY).and_then(|f| match &f.value {
+            exif::Value::Ascii(parts) => parts
+                .first()
+                .and_then(|p| std::str::from_utf8(p).ok())
+                .and_then(parse_exif_offset),
+            _ => None,
+        })
+    });
     for tag in [exif::Tag::DateTimeOriginal, exif::Tag::DateTimeDigitized, exif::Tag::DateTime] {
         for ifd in [exif::In::PRIMARY, exif::In::THUMBNAIL] {
             if let Some(field) = exif.get_field(tag, ifd) {
                 if let exif::Value::Ascii(ref parts) = field.value {
                     if let Some(first) = parts.first() {
                         if let Ok(s) = std::str::from_utf8(first) {
-                            if let Some(iso) = parse_exif_datetime(s.trim_end_matches('\0')) {
+                            if let Some(iso) = parse_exif_datetime(s.trim_end_matches('\0'), offset_secs) {
                                 info.capture_date = Some(iso);
                                 return info;
                             }
@@ -687,6 +744,7 @@ fn find_sample_photos() -> Option<PathBuf> {
             candidates.push(dir.join("sample-photos"));
             candidates.push(dir.join("../sample-photos"));
             candidates.push(dir.join("../resources/sample-photos"));
+            candidates.push(dir.join("../share/folio/sample-photos"));
             candidates.push(dir.join("../../sample-photos"));
             candidates.push(dir.join("../../../sample-photos"));
         }

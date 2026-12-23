@@ -15,6 +15,7 @@ moxcms = "0.9"
 kamadak-exif = "0.6"
 zip = { version = "2", features = ["deflate"] }
 tauri-plugin-dialog = "2"
+libc = "0.2"
 # Linux-first (Mathieu's decision): libheif-rs against system libheif.
 # Building needs libheif dev headers (Ubuntu: `sudo apt install libheif-dev`).
 # `--no-default-features` falls back to shelling out to heif-convert.

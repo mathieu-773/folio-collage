@@ -34,19 +34,21 @@ export const StatusBar: React.FC = () => {
   const modeLabel = activePageLocked
     ? 'Page Locked'
     : editingFrameId
-    ? 'Image Crop Mode'
-    : swapSourceFrameId
-      ? 'Swap Pick Mode'
-      : selectedFrame
-        ? 'Frame Mode'
-        : 'Ready';
+      ? 'Image Crop Mode'
+      : swapSourceFrameId
+        ? 'Swap Pick Mode'
+        : selectedFrame
+          ? 'Frame Mode'
+          : null;
 
   return (
       <footer className="statusbar">
         <div className="statusbar-group">
-          <span className={editingFrameId || swapSourceFrameId ? 'status-badge-active' : undefined}>
-            {modeLabel}
-          </span>
+          {modeLabel && (
+            <span className={editingFrameId || swapSourceFrameId ? 'status-badge-active' : undefined}>
+              {modeLabel}
+            </span>
+          )}
           <span className="mono">
             {formatLength(doc.canvas.widthMm, settings.units, doc.canvas.dpi)} ×{' '}
             {formatLength(doc.canvas.heightMm, settings.units, doc.canvas.dpi)}

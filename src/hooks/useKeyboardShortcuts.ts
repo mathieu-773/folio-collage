@@ -94,12 +94,12 @@ export function useKeyboardShortcuts() {
         }
         if (lower === 's') {
           e.preventDefault();
-          ctx.setActiveModal('project-save');
+          void ctx.saveNow();
           return;
         }
         if (lower === 'o') {
           e.preventDefault();
-          ctx.setActiveModal('project-open');
+          ctx.openPicker();
           return;
         }
         if (lower === 'e') {

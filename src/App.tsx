@@ -10,7 +10,6 @@ import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
 import { ExportModal } from './components/modals/ExportModal';
 import { FolderBrowserModal } from './components/modals/FolderBrowserModal';
-import { ProjectModal } from './components/modals/ProjectModal';
 import { RelinkModal } from './components/modals/RelinkModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
@@ -31,7 +30,24 @@ const StudioShell: React.FC = () => {
     pushToast,
     placePhotoInFrame,
     addFrameWithPhoto,
+    pickerOpen,
   } = useCollage();
+
+  // Keep latest callbacks & picker state in refs so Tauri drag/drop listener never uses stale closures.
+  const dragCtxRef = useRef({
+    pickerOpen,
+    setLibrary,
+    pushToast,
+    placePhotoInFrame,
+    addFrameWithPhoto,
+  });
+  dragCtxRef.current = {
+    pickerOpen,
+    setLibrary,
+    pushToast,
+    placePhotoInFrame,
+    addFrameWithPhoto,
+  };
 
   // Native OS file/folder drop (Tauri): paths, not File objects.
   // Hover feedback + drop-onto-frame targeting via the event position.
@@ -71,6 +87,11 @@ const StudioShell: React.FC = () => {
     void (async () => {
       const { getCurrentWebview } = await import('@tauri-apps/api/webview');
       unlisten = await getCurrentWebview().onDragDropEvent(async (event) => {
+        const ctx = dragCtxRef.current;
+        if (ctx.pickerOpen) {
+          setOsDrag(null);
+          return;
+        }
         const payload = event.payload;
         if (payload.type === 'enter' || payload.type === 'over') {
           setOsDrag(zoneAt(payload.position));
@@ -94,25 +115,24 @@ const StudioShell: React.FC = () => {
             } catch { /* not an image or folder */ }
           }
         }
-        if (photos.length > 0) {
-          setLibrary(photos, undefined, true);
+        if (photos.length > 0 && !dragCtxRef.current.pickerOpen) {
+          dragCtxRef.current.setLibrary(photos, undefined, true);
           if (zone.kind === 'frame' && zone.frameId) {
-            placePhotoInFrame(zone.frameId, photos[0].id);
-            pushToast(photos.length > 1 ? `Placed 1 photo, imported ${photos.length}` : 'Photo placed in frame', 'success');
+            dragCtxRef.current.placePhotoInFrame(zone.frameId, photos[0].id);
+            dragCtxRef.current.pushToast(photos.length > 1 ? `Placed 1 photo, imported ${photos.length}` : 'Photo placed in frame', 'success');
           } else if (zone.kind === 'canvas' && zone.rect) {
             const dpr = window.devicePixelRatio || 1;
             const nx = (payload.position.x / dpr - zone.rect.left) / Math.max(1, zone.rect.width);
             const ny = (payload.position.y / dpr - zone.rect.top) / Math.max(1, zone.rect.height);
-            addFrameWithPhoto(photos[0].id, Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny)));
-            pushToast(`Imported ${photos.length} photo(s)`, 'success');
+            dragCtxRef.current.addFrameWithPhoto(photos[0].id, Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny)));
+            dragCtxRef.current.pushToast(`Imported ${photos.length} photo(s)`, 'success');
           } else {
-            pushToast(`Imported ${photos.length} photo(s)`, 'success');
+            dragCtxRef.current.pushToast(`Imported ${photos.length} photo(s)`, 'success');
           }
         }
       });
     })();
     return () => unlisten?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const [resizingTray, setResizingTray] = useState(false);
@@ -221,7 +241,6 @@ const StudioShell: React.FC = () => {
       <SettingsModal />
       <ShortcutsModal />
       <RelinkModal />
-      <ProjectModal />
     </div>
   );
 };

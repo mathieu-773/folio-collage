@@ -33,10 +33,9 @@ export const TopBar: React.FC = () => {
     shuffleHarmonious,
     smartCompose,
     addEmptyFrame,
+    openPicker,
     setActiveModal,
   } = useCollage();
-
-  const openProjectPicker = () => window.dispatchEvent(new CustomEvent('folio:open-picker'));
 
   return (
     <header className="topbar" role="banner">
@@ -46,7 +45,7 @@ export const TopBar: React.FC = () => {
           className="brand-mark"
           title="Projects (Ctrl+P)"
           aria-label="Folio — open projects"
-          onClick={openProjectPicker}
+          onClick={openPicker}
         >
           <img
             className="brand-icon"
@@ -65,7 +64,7 @@ export const TopBar: React.FC = () => {
           value={doc.title}
           aria-label="Project title"
           placeholder="Project title"
-          title="Project title — autosaved with the project. Export filenames use page names."
+          title="Project title"
           onChange={(e) =>
             commitDoc((prev) => ({ ...prev, title: e.target.value }), 'Rename collage', 'title')
           }
@@ -78,7 +77,7 @@ export const TopBar: React.FC = () => {
           className="btn btn-ghost btn-icon"
           title="Projects (Ctrl+P)"
           aria-label="Projects"
-          onClick={openProjectPicker}
+          onClick={openPicker}
         >
           <FolderOpen size={15} />
         </button>

@@ -17,7 +17,7 @@ import type { ResizeHandle } from '@shared/snapping';
 import type { Frame } from '@shared/types';
 import { getImageUrl, uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
-import { POINTER_DRAG_OVER_EVENT, POINTER_DROP_EVENT, startPointerDrag, type PointerDropDetail } from '../state/pointerDrag';
+import { POINTER_DRAG_OVER_EVENT, POINTER_DROP_EVENT, consumeDragClickSuppression, startPointerDrag, type PointerDropDetail } from '../state/pointerDrag';
 
 interface FrameViewProps {
   frame: Frame;
@@ -207,8 +207,17 @@ export const FrameView: React.FC<FrameViewProps> = ({
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
-        if (isSwapCandidate || e.altKey) {
+        if (isSwapCandidate) {
           e.stopPropagation();
+          return;
+        }
+        if (e.altKey) {
+          // Alt+drag = swap with the frame you drop on (dashed arrow);
+          // Alt+click without dragging still cycles buried frames.
+          e.stopPropagation();
+          if (frame.image && !frame.locked) {
+            startPointerDrag({ kind: 'swap', id: frame.id, label: 'Swap photo' }, e.nativeEvent);
+          }
           return;
         }
         if (isEditing && frame.image && photo && !photo.missing) {
@@ -219,6 +228,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
       }}
       onClick={(e) => {
         e.stopPropagation();
+        if (consumeDragClickSuppression()) return;
         onFrameClick(e, frame);
       }}
       onDoubleClick={(e) => {

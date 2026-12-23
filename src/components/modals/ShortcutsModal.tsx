@@ -30,6 +30,7 @@ const GROUPS = [
       ['c', 'Reset / Auto-Fit photo'],
       ['n / m  (or - / +)', 'Zoom out / in (photo in edit mode, canvas otherwise)'],
       ['B', 'Mirror photo in frame'],
+      ['Alt+drag frame', 'Swap photos with target frame'],
       ['Del / Backspace', 'Remove photo from frame'],
       ['Esc', 'Exit crop mode'],
     ],

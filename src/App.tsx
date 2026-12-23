@@ -5,6 +5,7 @@ import { ContextMenu } from './components/ContextMenu';
 import { InspectorPanel } from './components/InspectorPanel';
 import { MediaTray } from './components/MediaTray';
 import { PageStrip } from './components/PageStrip';
+import { ProjectPicker } from './components/ProjectPicker';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
 import { ExportModal } from './components/modals/ExportModal';
@@ -26,9 +27,6 @@ const StudioShell: React.FC = () => {
     updateUi,
     missingPhotos,
     setActiveModal,
-    recovery,
-    restoreRecovery,
-    discardRecovery,
     setLibrary,
     pushToast,
     placePhotoInFrame,
@@ -168,26 +166,6 @@ const StudioShell: React.FC = () => {
         </div>
       )}
 
-      {!fullscreen && recovery && (
-        <div className="missing-banner">
-          <div className="missing-banner-left">
-            <AlertTriangle size={15} color="var(--warn)" />
-            <span>
-              Autosave from {new Date(recovery.savedAt).toLocaleString()} found
-              ({recovery.pages.length} page{recovery.pages.length === 1 ? '' : 's'}).
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-sm btn-primary" onClick={() => void restoreRecovery()}>
-              Restore autosave
-            </button>
-            <button className="btn btn-sm" onClick={discardRecovery}>
-              Discard
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="workbench">
         {!fullscreen && <MediaTray />}
         {!fullscreen && !ui.leftCollapsed && (
@@ -236,6 +214,7 @@ const StudioShell: React.FC = () => {
           <span>{osDrag.label}</span>
         </div>
       )}
+      <ProjectPicker />
       <ContextMenu />
       <FolderBrowserModal />
       <ExportModal />

@@ -24,6 +24,15 @@ export function useKeyboardShortcuts() {
       const mod = e.metaKey || e.ctrlKey;
       const editingInput = isEditableTarget(e.target);
 
+      // Ctrl/Cmd+P toggles the project picker (instead of printing)
+      if (mod && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        ctx.togglePicker();
+        return;
+      }
+      // While the picker is open it owns the keyboard (hjkl, /, Enter, Esc)
+      if (ctx.pickerOpen) return;
+
       // '?' opens keyboard shortcut cheat sheet (strictly e.key === '?' works on CH Shift+', US Shift+/, etc.)
       if (!editingInput && !mod && e.key === '?') {
         e.preventDefault();

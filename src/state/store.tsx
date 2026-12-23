@@ -36,7 +36,21 @@ import type {
   PhotoItem,
   SnapGuide,
 } from '@shared/types';
-import { autosaveClearApi, autosaveReadApi, autosaveWriteApi, isTauri, loadSamplePhotosApi, openProjectApi } from '../api/client';
+import {
+  autosaveClearApi,
+  autosaveReadApi,
+  deleteProjectRecordApi,
+  ensurePhotoCacheApi,
+  exportProjectBundleApi,
+  importProjectApi,
+  isTauri,
+  listProjectRecordsApi,
+  loadSamplePhotosApi,
+  writeProjectRecordApi,
+  type StoredProjectRecord,
+} from '../api/client';
+
+export type { StoredProjectRecord };
 import {
   beginTransaction as histBegin,
   commitTransaction as histCommit,
@@ -72,6 +86,72 @@ function readAutosave(): AutosaveState | null {
   } catch {
     return null;
   }
+}
+
+export interface ProjectListEntry {
+  record: StoredProjectRecord;
+  bytes: number;
+}
+
+interface EditorSnapshot {
+  pages: CollagePage[];
+  activePageId: string;
+  photos: PhotoItem[];
+  sourceFolders: Array<{ path: string; recursive: boolean }>;
+  title: string;
+  historyPast: number;
+}
+
+let projectSeq = 1;
+function createProjectId(): string {
+  return `project-${Date.now().toString(36)}-${projectSeq++}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function estimateRecordBytes(record: StoredProjectRecord): number {
+  try {
+    return JSON.stringify(record).length;
+  } catch {
+    return 0;
+  }
+}
+
+function sortProjectEntries(entries: ProjectListEntry[]): ProjectListEntry[] {
+  return [...entries].sort(
+    (a, b) => Date.parse(b.record.modifiedAt || '') - Date.parse(a.record.modifiedAt || '')
+  );
+}
+
+function editorSignature(snap: Omit<EditorSnapshot, 'historyPast'>): string {
+  return JSON.stringify({
+    t: snap.title,
+    p: snap.pages,
+    a: snap.activePageId,
+    ph: snap.photos,
+    sf: snap.sourceFolders,
+  });
+}
+
+function withProjectTitle(pages: CollagePage[], title: string): CollagePage[] {
+  return pages.map((pg) =>
+    pg.document.title === title ? pg : { ...pg, document: { ...pg.document, title } }
+  );
+}
+
+/** Legacy single-autosave (pre project picker): localStorage, Tauri file wins. */
+async function readLegacyAutosave(): Promise<AutosaveState | null> {
+  let legacy = readAutosave();
+  if (isTauri) {
+    try {
+      const raw = await autosaveReadApi();
+      if (raw) {
+        const parsed = JSON.parse(raw) as AutosaveState;
+        if (parsed.pages?.length) legacy = parsed;
+      }
+    } catch {
+      // fall back to localStorage copy
+    }
+  }
+  return legacy;
 }
 
 let pageSeq = 1;
@@ -196,10 +276,23 @@ interface CollageContextValue {
   togglePageLock: (pageId: string) => void;
   activePageLocked: boolean;
   replaceProject: (pages: CollagePage[], activePageId?: string) => void;
-  recovery: AutosaveState | null;
-  restoreRecovery: () => Promise<void>;
-  discardRecovery: () => void;
   clearAutosave: () => void;
+
+  // Stored projects & project picker
+  projects: ProjectListEntry[];
+  projectsLoading: boolean;
+  currentProjectId: string | null;
+  pickerOpen: boolean;
+  openPicker: () => void;
+  closePicker: () => void;
+  togglePicker: () => void;
+  createProject: () => Promise<string | null>;
+  openProject: (id: string) => Promise<boolean>;
+  duplicateProject: (id: string) => Promise<string | null>;
+  deleteProject: (id: string) => Promise<boolean>;
+  renameProject: (id: string, title: string) => Promise<boolean>;
+  exportProjectBundle: (id?: string) => Promise<boolean>;
+  importProject: () => Promise<string | null>;
 
   // Media library
   photos: PhotoItem[];
@@ -296,23 +389,56 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     { id: 'page-1', name: 'Page 1', document: history.present },
   ]);
   const [activePageId, setActivePageId] = useState('page-1');
-  const [recovery, setRecovery] = useState<AutosaveState | null>(() => readAutosave());
-  useEffect(() => {
-    if (!isTauri) return;
-    void autosaveReadApi()
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as AutosaveState;
-        if (parsed.pages?.length) {
-          recoveryPending.current = true;
-          setRecovery(parsed);
-        }
-      })
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const pageHistories = useRef(new Map<string, HistoryState<CollageDocument>>());
-  const recoveryPending = useRef(recovery !== null);
+
+  // Stored projects & picker. The editor behind the start-screen picker is a
+  // placeholder until a project is opened/created (suppressAutosaveRef).
+  const [projects, setProjects] = useState<ProjectListEntry[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [currentProjectId, setCurrentProjectIdState] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpenRaw] = useState(false);
+  const projectsRef = useRef<ProjectListEntry[]>([]);
+  const currentProjectIdRef = useRef<string | null>(null);
+  const pickerOpenRef = useRef(false);
+  const bootDoneRef = useRef(false);
+  const bootPromiseRef = useRef<Promise<void> | null>(null);
+  const suppressAutosaveRef = useRef(true);
+  const legacyAutosavePendingRef = useRef(false);
+  const projectSessionRef = useRef(0);
+  const lastPersistedRef = useRef<{ projectId: string; signature: string } | null>(null);
+  const flushInFlightRef = useRef<Promise<void> | null>(null);
+  const latestEditorRef = useRef<EditorSnapshot | null>(null);
+
+  const setCurrentProjectId = useCallback((id: string | null) => {
+    currentProjectIdRef.current = id;
+    setCurrentProjectIdState(id);
+  }, []);
+  const setPickerOpen = useCallback((open: boolean) => {
+    pickerOpenRef.current = open;
+    setPickerOpenRaw(open);
+  }, []);
+  const setProjectEntries = useCallback((entries: ProjectListEntry[]) => {
+    const next = sortProjectEntries(entries);
+    projectsRef.current = next;
+    setProjects(next);
+  }, []);
+  const upsertProjectEntry = useCallback(
+    (record: StoredProjectRecord, bytes?: number) => {
+      const entry: ProjectListEntry = { record, bytes: bytes ?? estimateRecordBytes(record) };
+      setProjectEntries([
+        ...projectsRef.current.filter((e) => e.record.id !== record.id),
+        entry,
+      ]);
+    },
+    [setProjectEntries]
+  );
+  const clearAutosave = useCallback(() => {
+    legacyAutosavePendingRef.current = false;
+    try {
+      localStorage.removeItem(AUTOSAVE_KEY);
+    } catch { /* ignore */ }
+    void autosaveClearApi().catch(() => {});
+  }, []);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [sourceFolders, setSourceFolders] = useState<Array<{ path: string; recursive: boolean }>>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
@@ -391,6 +517,15 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pages, activePageId, doc]
   );
 
+  latestEditorRef.current = {
+    pages: pagesWithActive,
+    activePageId,
+    photos,
+    sourceFolders,
+    title: doc.title,
+    historyPast: history.past.length,
+  };
+
   const usageCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const pg of pagesWithActive) {
@@ -466,17 +601,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [settings.defaultCoverLock]
   );
 
-  // Load curated sample library once on initial mount so the studio opens rich & ready
-  useEffect(() => {
-    if (recoveryPending.current) return;
-    let cancelled = false;
-    void loadInitialSampleLibrary(() => cancelled);
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // History primitives. A locked active page rejects all document edits.
   const activePageLocked = pages.find((pg) => pg.id === activePageId)?.locked ?? false;
   const lockedToastAt = useRef(0);
@@ -549,12 +673,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : [{ id: createPageId(), name: 'Page 1', document: createInitialDocument() }];
       const active = list.find((pg) => pg.id === nextActiveId) ?? list[0];
       pageHistories.current.clear();
+      // Replacing the whole project detaches it from the stored record it
+      // came from; openProject/createProject re-attach right after calling.
+      setCurrentProjectId(null);
+      lastPersistedRef.current = null;
+      suppressAutosaveRef.current = false;
       setPages(list);
       setActivePageId(active.id);
       setHistory(createHistoryState(active.document));
       resetSelection();
     },
-    [resetSelection]
+    [resetSelection, setCurrentProjectId]
   );
 
   const replaceDocument = useCallback(
@@ -669,85 +798,557 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pagesWithActive]
   );
 
-  // Autosave (debounced) once the user has actually changed something.
-  useEffect(() => {
-    if (recoveryPending.current) return;
-    if (history.past.length === 0 && pagesWithActive.length <= 1) return;
-    const t = window.setTimeout(() => {
+  // --- Stored projects -------------------------------------------------
+  // Per-project autosave: debounced write of the open project record.
+  // A fresh (unstored) editor only becomes a record once the user has
+  // actually changed something, so a fresh profile stays project-free
+  // (editor + sample photos) until the first real edit.
+  const flushAutosave = useCallback(async (): Promise<void> => {
+    // Serialize writes: a flush-before-switch must not race the debounced
+    // autosave into creating a duplicate record for a fresh editor.
+    while (flushInFlightRef.current) {
       try {
-        const state: AutosaveState = {
-          savedAt: new Date().toISOString(),
-          pages: pagesWithActive,
-          activePageId,
-          photos,
-          sourceFolders,
-          currentProjectPath,
-        };
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(state));
-        // Desktop: also persist to a real file in the app data dir.
-        void autosaveWriteApi(JSON.stringify(state)).catch(() => {});
+        await flushInFlightRef.current;
       } catch {
-        // quota — autosave is best-effort
+        // previous write failed; fall through and retry with latest state
       }
+    }
+    if (!bootDoneRef.current || suppressAutosaveRef.current) return;
+    const snap = latestEditorRef.current;
+    if (!snap) return;
+    const currentId = currentProjectIdRef.current;
+    if (!currentId && snap.historyPast === 0 && snap.pages.length <= 1) return;
+    const title = snap.title.trim() ? snap.title : 'Untitled project';
+    const signature = editorSignature({ ...snap, title });
+    if (
+      lastPersistedRef.current?.signature === signature &&
+      (currentId === null || lastPersistedRef.current.projectId === currentId)
+    ) {
+      return;
+    }
+    const existing = currentId
+      ? projectsRef.current.find((e) => e.record.id === currentId)?.record
+      : undefined;
+    const now = new Date().toISOString();
+    const record: StoredProjectRecord = {
+      id: existing?.id ?? createProjectId(),
+      title,
+      createdAt: existing?.createdAt ?? now,
+      modifiedAt: now,
+      state: {
+        pages: snap.pages,
+        activePageId: snap.activePageId,
+        photos: snap.photos,
+        sourceFolders: snap.sourceFolders,
+      },
+    };
+    const session = projectSessionRef.current;
+    const prevPersisted = lastPersistedRef.current;
+    // Claim the signature before awaiting so a concurrent flush-before-switch
+    // does not double-write; restored on failure so the next edit retries.
+    lastPersistedRef.current = { projectId: record.id, signature };
+    const writePromise = writeProjectRecordApi(record);
+    flushInFlightRef.current = writePromise;
+    try {
+      await writePromise;
+    } catch (err) {
+      if (lastPersistedRef.current?.signature === signature) {
+        lastPersistedRef.current = prevPersisted;
+      }
+      throw err;
+    } finally {
+      if (flushInFlightRef.current === writePromise) flushInFlightRef.current = null;
+    }
+    upsertProjectEntry(record);
+    if (legacyAutosavePendingRef.current) clearAutosave();
+    if (!existing && currentProjectIdRef.current === null && projectSessionRef.current === session) {
+      setCurrentProjectId(record.id);
+    }
+  }, [clearAutosave, setCurrentProjectId, upsertProjectEntry]);
+
+  useEffect(() => {
+    if (!bootDoneRef.current || suppressAutosaveRef.current) return;
+    const t = window.setTimeout(() => {
+      void flushAutosave().catch(() => {
+        // best-effort; signature was rolled back, next change retries
+      });
     }, 800);
     return () => window.clearTimeout(t);
-  }, [pagesWithActive, activePageId, photos, sourceFolders, currentProjectPath, history.past.length]);
+  }, [pagesWithActive, activePageId, photos, sourceFolders, currentProjectId, flushAutosave]);
 
-  const clearAutosave = useCallback(() => {
+  const refreshProjects = useCallback(async () => {
     try {
-      localStorage.removeItem(AUTOSAVE_KEY);
-    } catch { /* ignore */ }
-    void autosaveClearApi().catch(() => {});
+      setProjectEntries(await listProjectRecordsApi());
+    } catch {
+      // keep the locally known list
+    }
+  }, [setProjectEntries]);
+
+  const openPicker = useCallback(() => {
+    setPickerOpen(true);
+    void (async () => {
+      try {
+        await flushAutosave();
+      } catch { /* list still shows last persisted state */ }
+      await refreshProjects();
+    })();
+  }, [flushAutosave, refreshProjects, setPickerOpen]);
+
+  const closePicker = useCallback(() => {
+    // Start screen (projects exist, none open) cannot be dismissed into the
+    // placeholder editor; with nothing stored there is nothing to pick.
+    if (currentProjectIdRef.current || projectsRef.current.length === 0) {
+      setPickerOpen(false);
+    }
+  }, [setPickerOpen]);
+
+  const togglePicker = useCallback(() => {
+    if (pickerOpenRef.current) closePicker();
+    else openPicker();
+  }, [closePicker, openPicker]);
+
+  // TopBar logo (and anything else) can open the picker via this event.
+  useEffect(() => {
+    const onOpenPicker = () => openPicker();
+    window.addEventListener('folio:open-picker', onOpenPicker);
+    return () => window.removeEventListener('folio:open-picker', onOpenPicker);
+  }, [openPicker]);
+
+  const openProject = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (id === currentProjectIdRef.current) {
+        setPickerOpen(false);
+        return true;
+      }
+      let entry = projectsRef.current.find((e) => e.record.id === id);
+      if (!entry) {
+        await refreshProjects();
+        entry = projectsRef.current.find((e) => e.record.id === id);
+      }
+      if (!entry) {
+        pushToast('Project not found', 'error');
+        return false;
+      }
+      try {
+        await flushAutosave();
+      } catch {
+        pushToast('Could not save the current project — not switching', 'error');
+        return false;
+      }
+      const record = projectsRef.current.find((e) => e.record.id === id)?.record ?? entry.record;
+      let ensuredPhotos = record.state.photos ?? [];
+      try {
+        ensuredPhotos = await ensurePhotoCacheApi(ensuredPhotos);
+      } catch {
+        // keep stored photo metadata; missing thumbs degrade gracefully
+      }
+      const title = record.title.trim() ? record.title : 'Untitled project';
+      const storedPages = record.state.pages?.length
+        ? record.state.pages
+        : [{ id: createPageId(), name: 'Page 1', document: { ...createInitialDocument(), title } }];
+      const nextPages = withProjectTitle(storedPages, title);
+      const nextActiveId = nextPages.some((pg) => pg.id === record.state.activePageId)
+        ? record.state.activePageId
+        : nextPages[0].id;
+      const nextFolders = record.state.sourceFolders ?? [];
+      projectSessionRef.current++;
+      replaceProject(nextPages, nextActiveId);
+      setPhotos(ensuredPhotos);
+      setSourceFolders(nextFolders);
+      setCurrentProjectPath(null);
+      setCurrentProjectId(id);
+      lastPersistedRef.current = {
+        projectId: id,
+        signature: editorSignature({
+          pages: nextPages,
+          activePageId: nextActiveId,
+          photos: ensuredPhotos,
+          sourceFolders: nextFolders,
+          title,
+        }),
+      };
+      setPickerOpen(false);
+      return true;
+    },
+    [flushAutosave, pushToast, refreshProjects, replaceProject, setCurrentProjectId, setPickerOpen]
+  );
+
+  const createProject = useCallback(async (): Promise<string | null> => {
+    try {
+      await flushAutosave();
+    } catch {
+      pushToast('Could not save the current project — not switching', 'error');
+      return null;
+    }
+    const snap = latestEditorRef.current;
+    const title = 'Untitled project';
+    const page: CollagePage = {
+      id: createPageId(),
+      name: 'Page 1',
+      document: { ...createInitialDocument(), title },
+    };
+    // Keep the current photo library so a new project can reuse it; from the
+    // start screen the library is empty and the user imports a folder.
+    const nextPhotos = snap?.photos ?? [];
+    const nextFolders = snap?.sourceFolders ?? [];
+    const now = new Date().toISOString();
+    const record: StoredProjectRecord = {
+      id: createProjectId(),
+      title,
+      createdAt: now,
+      modifiedAt: now,
+      state: { pages: [page], activePageId: page.id, photos: nextPhotos, sourceFolders: nextFolders },
+    };
+    try {
+      await writeProjectRecordApi(record);
+    } catch {
+      pushToast('Could not create project', 'error');
+      return null;
+    }
+    projectSessionRef.current++;
+    replaceProject([page], page.id);
+    setCurrentProjectPath(null);
+    setCurrentProjectId(record.id);
+    lastPersistedRef.current = {
+      projectId: record.id,
+      signature: editorSignature({
+        pages: [page],
+        activePageId: page.id,
+        photos: nextPhotos,
+        sourceFolders: nextFolders,
+        title,
+      }),
+    };
+    upsertProjectEntry(record);
+    setPickerOpen(false);
+    return record.id;
+  }, [flushAutosave, pushToast, replaceProject, setCurrentProjectId, setPickerOpen, upsertProjectEntry]);
+
+  const duplicateProject = useCallback(
+    async (id: string): Promise<string | null> => {
+      if (id === currentProjectIdRef.current) {
+        try {
+          await flushAutosave();
+        } catch {
+          pushToast('Could not save the current project before duplicating', 'error');
+          return null;
+        }
+      }
+      const entry = projectsRef.current.find((e) => e.record.id === id);
+      if (!entry) {
+        pushToast('Project not found', 'error');
+        return null;
+      }
+      const copy = JSON.parse(JSON.stringify(entry.record)) as StoredProjectRecord;
+      const now = new Date().toISOString();
+      copy.id = createProjectId();
+      copy.title = `${entry.record.title.trim() || 'Untitled project'} copy`;
+      copy.createdAt = now;
+      copy.modifiedAt = now;
+      copy.state.pages = withProjectTitle(copy.state.pages ?? [], copy.title);
+      try {
+        await writeProjectRecordApi(copy);
+      } catch {
+        pushToast('Could not duplicate project', 'error');
+        return null;
+      }
+      upsertProjectEntry(copy);
+      pushToast('Project duplicated', 'success');
+      return copy.id;
+    },
+    [flushAutosave, pushToast, upsertProjectEntry]
+  );
+
+  const deleteProject = useCallback(
+    async (id: string): Promise<boolean> => {
+      const entry = projectsRef.current.find((e) => e.record.id === id);
+      if (!entry) return false;
+      if (id === currentProjectIdRef.current) {
+        try {
+          await flushAutosave();
+        } catch { /* deleting anyway */ }
+      }
+      try {
+        await deleteProjectRecordApi(id);
+      } catch {
+        pushToast('Could not delete project', 'error');
+        return false;
+      }
+      const remaining = projectsRef.current.filter((e) => e.record.id !== id);
+      setProjectEntries(remaining);
+      if (id === currentProjectIdRef.current) {
+        projectSessionRef.current++;
+        setCurrentProjectId(null);
+        lastPersistedRef.current = null;
+        if (remaining.length > 0) {
+          // Editor still shows the deleted project behind the picker; block
+          // autosave from resurrecting it until another project is opened.
+          suppressAutosaveRef.current = true;
+          setPickerOpen(true);
+        } else {
+          replaceProject([
+            { id: createPageId(), name: 'Page 1', document: createInitialDocument() },
+          ]);
+          setPhotos([]);
+          setSourceFolders([]);
+          setCurrentProjectPath(null);
+          setPickerOpen(false);
+          void loadInitialSampleLibrary();
+        }
+      }
+      pushToast(`Deleted "${entry.record.title || 'Untitled project'}"`, 'success');
+      return true;
+    },
+    [
+      flushAutosave,
+      loadInitialSampleLibrary,
+      pushToast,
+      replaceProject,
+      setCurrentProjectId,
+      setPickerOpen,
+      setProjectEntries,
+    ]
+  );
+
+  const renameProject = useCallback(
+    async (id: string, rawTitle: string): Promise<boolean> => {
+      const title = rawTitle.trim();
+      if (!title) return false;
+      const entry = projectsRef.current.find((e) => e.record.id === id);
+      if (!entry) return false;
+      const now = new Date().toISOString();
+      let record: StoredProjectRecord;
+      if (id === currentProjectIdRef.current && latestEditorRef.current) {
+        try {
+          await flushAutosave();
+        } catch { /* rename write below may still succeed */ }
+        // Rename from the live editor snapshot so pending edits are kept.
+        const snap = latestEditorRef.current;
+        const nextPages = withProjectTitle(snap.pages, title);
+        record = {
+          ...entry.record,
+          title,
+          modifiedAt: now,
+          state: {
+            pages: nextPages,
+            activePageId: snap.activePageId,
+            photos: snap.photos,
+            sourceFolders: snap.sourceFolders,
+          },
+        };
+        try {
+          await writeProjectRecordApi(record);
+        } catch {
+          pushToast('Could not rename project', 'error');
+          return false;
+        }
+        setPages(nextPages);
+        setHistory((prev) => ({ ...prev, present: { ...prev.present, title } }));
+        lastPersistedRef.current = {
+          projectId: id,
+          signature: editorSignature({ ...snap, pages: nextPages, title }),
+        };
+      } else {
+        record = {
+          ...entry.record,
+          title,
+          modifiedAt: now,
+          state: {
+            ...entry.record.state,
+            pages: withProjectTitle(entry.record.state.pages ?? [], title),
+          },
+        };
+        try {
+          await writeProjectRecordApi(record);
+        } catch {
+          pushToast('Could not rename project', 'error');
+          return false;
+        }
+      }
+      upsertProjectEntry(record);
+      return true;
+    },
+    [flushAutosave, pushToast, upsertProjectEntry]
+  );
+
+  const exportProjectBundle = useCallback(
+    async (id?: string): Promise<boolean> => {
+      let record: StoredProjectRecord | undefined;
+      if (id && id !== currentProjectIdRef.current) {
+        record = projectsRef.current.find((e) => e.record.id === id)?.record;
+        if (!record) {
+          pushToast('Project not found', 'error');
+          return false;
+        }
+      } else {
+        try {
+          await flushAutosave();
+        } catch {
+          pushToast('Could not save the current project before exporting', 'error');
+          return false;
+        }
+        const currentId = currentProjectIdRef.current;
+        record = currentId
+          ? projectsRef.current.find((e) => e.record.id === currentId)?.record
+          : undefined;
+        if (!record) {
+          const snap = latestEditorRef.current;
+          if (!snap) return false;
+          const now = new Date().toISOString();
+          record = {
+            id: createProjectId(),
+            title: snap.title.trim() ? snap.title : 'Untitled project',
+            createdAt: now,
+            modifiedAt: now,
+            state: {
+              pages: snap.pages,
+              activePageId: snap.activePageId,
+              photos: snap.photos,
+              sourceFolders: snap.sourceFolders,
+            },
+          };
+        }
+      }
+      try {
+        const res = await exportProjectBundleApi(record);
+        if (res.blob) {
+          const url = URL.createObjectURL(res.blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = res.filename || `${record.title || 'folio-project'}.folio.zip`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }
+        pushToast(
+          res.savedPath ? `Bundle saved to ${res.savedPath}` : 'Project bundle exported',
+          'success'
+        );
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Export failed';
+        if (!/cancel/i.test(message)) pushToast(message, 'error');
+        return false;
+      }
+    },
+    [flushAutosave, pushToast]
+  );
+
+  const importProject = useCallback(async (): Promise<string | null> => {
+    let record: StoredProjectRecord | null;
+    try {
+      record = await importProjectApi();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Import failed', 'error');
+      return null;
+    }
+    if (!record) return null; // user cancelled
+    if (projectsRef.current.some((e) => e.record.id === record!.id)) {
+      record = { ...record, id: createProjectId() };
+    }
+    try {
+      await writeProjectRecordApi(record);
+    } catch {
+      pushToast('Could not store the imported project', 'error');
+      return null;
+    }
+    upsertProjectEntry(record);
+    pushToast(`Imported "${record.title || 'Untitled project'}"`, 'success');
+    await openProject(record.id);
+    return record.id;
+  }, [openProject, pushToast, upsertProjectEntry]);
+
+  // Boot: list stored projects; migrate a legacy autosave into a record when
+  // no projects exist yet; picker is the start screen iff projects exist,
+  // otherwise the editor opens with the sample library as before.
+  useEffect(() => {
+    if (bootPromiseRef.current) return;
+    bootPromiseRef.current = (async () => {
+      const legacy = await readLegacyAutosave();
+      let entries: ProjectListEntry[] | null = null;
+      try {
+        entries = await listProjectRecordsApi();
+      } catch {
+        entries = null; // project storage unavailable
+      }
+
+      if (entries && entries.length > 0) {
+        setProjectEntries(entries);
+        if (legacy) clearAutosave();
+        suppressAutosaveRef.current = true;
+        bootDoneRef.current = true;
+        setProjectsLoading(false);
+        setPickerOpen(true);
+        return;
+      }
+
+      if (entries && legacy) {
+        const activeDoc =
+          legacy.pages.find((pg) => pg.id === legacy.activePageId)?.document ??
+          legacy.pages[0]?.document;
+        const title = activeDoc?.title.trim() ? activeDoc.title : 'Recovered project';
+        const stamp =
+          legacy.savedAt && !Number.isNaN(Date.parse(legacy.savedAt))
+            ? legacy.savedAt
+            : new Date().toISOString();
+        const record: StoredProjectRecord = {
+          id: createProjectId(),
+          title,
+          createdAt: stamp,
+          modifiedAt: stamp,
+          state: {
+            pages: withProjectTitle(legacy.pages, title),
+            activePageId: legacy.activePageId,
+            photos: legacy.photos ?? [],
+            sourceFolders: legacy.sourceFolders ?? [],
+          },
+        };
+        try {
+          await writeProjectRecordApi(record);
+          clearAutosave();
+          setProjectEntries([{ record, bytes: estimateRecordBytes(record) }]);
+          suppressAutosaveRef.current = true;
+          bootDoneRef.current = true;
+          setProjectsLoading(false);
+          setPickerOpen(true);
+          pushToast('Recovered your previous autosave as a project', 'success');
+          return;
+        } catch {
+          // fall through to restoring the autosave straight into the editor
+        }
+      }
+
+      if (legacy) {
+        // Storage unavailable / migration failed: restore the autosave into
+        // the editor (old recovery path) and keep it until a project write
+        // succeeds, at which point flushAutosave clears it.
+        legacyAutosavePendingRef.current = true;
+        let ensuredPhotos = legacy.photos ?? [];
+        try {
+          ensuredPhotos = await ensurePhotoCacheApi(ensuredPhotos);
+        } catch {
+          // keep stored photo metadata
+        }
+        replaceProject(legacy.pages, legacy.activePageId);
+        setPhotos(ensuredPhotos);
+        setSourceFolders(legacy.sourceFolders ?? []);
+        setCurrentProjectPath(legacy.currentProjectPath ?? null);
+        bootDoneRef.current = true;
+        setProjectsLoading(false);
+        pushToast('Recovered autosave (project storage unavailable)', 'warn');
+        return;
+      }
+
+      // Fresh profile: editor + sample photos, no picker.
+      suppressAutosaveRef.current = false;
+      bootDoneRef.current = true;
+      setProjectsLoading(false);
+      void loadInitialSampleLibrary();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const discardRecovery = useCallback(() => {
-    clearAutosave();
-    recoveryPending.current = false;
-    setRecovery(null);
-    void loadInitialSampleLibrary();
-  }, [clearAutosave, loadInitialSampleLibrary]);
-
-  const restoreRecovery = useCallback(async () => {
-    if (!recovery) return;
-    recoveryPending.current = false;
-    try {
-      const res = await openProjectApi({
-        project: {
-          version: 1,
-          title: recovery.pages[0]?.document.title ?? 'Recovered',
-          savedAt: recovery.savedAt,
-          sourceFolders: recovery.sourceFolders,
-          document: recovery.pages.find((pg) => pg.id === recovery.activePageId)?.document
-            ?? recovery.pages[0].document,
-          pages: recovery.pages,
-          activePageId: recovery.activePageId,
-          photoRefs: recovery.photos.map((ph) => ({
-            id: ph.id, filename: ph.filename, relativePath: ph.relativePath,
-            absolutePath: ph.absolutePath, subfolder: ph.subfolder, width: ph.width,
-            height: ph.height, captureDate: ph.captureDate, dateSource: ph.dateSource,
-            rating: ph.rating, format: ph.format, colorSpace: ph.colorSpace,
-            hasEmbeddedProfile: ph.hasEmbeddedProfile, fileSize: ph.fileSize, hash: ph.hash,
-          })),
-        },
-      });
-      setPhotos(res.photos);
-      setSourceFolders(res.sourceFolders);
-      replaceProject(recovery.pages, recovery.activePageId);
-      setCurrentProjectPath(recovery.currentProjectPath);
-      pushToast(
-        res.missingCount > 0
-          ? `Recovered autosave (${res.missingCount} missing photo(s))`
-          : 'Recovered autosave',
-        res.missingCount > 0 ? 'warn' : 'success'
-      );
-    } catch {
-      setPhotos(recovery.photos);
-      setSourceFolders(recovery.sourceFolders);
-      replaceProject(recovery.pages, recovery.activePageId);
-      pushToast('Recovered autosave (photo links unverified)', 'warn');
-    }
-    setRecovery(null);
-  }, [recovery, replaceProject, pushToast]);
 
   const setLibrary = useCallback(
     (nextPhotos: PhotoItem[], folders?: Array<{ path: string; recursive: boolean }>, append = false) => {
@@ -1468,10 +2069,21 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     togglePageLock,
     activePageLocked,
     replaceProject,
-    recovery,
-    restoreRecovery,
-    discardRecovery,
     clearAutosave,
+    projects,
+    projectsLoading,
+    currentProjectId,
+    pickerOpen,
+    openPicker,
+    closePicker,
+    togglePicker,
+    createProject,
+    openProject,
+    duplicateProject,
+    deleteProject,
+    renameProject,
+    exportProjectBundle,
+    importProject,
 
     photos,
     photosById,

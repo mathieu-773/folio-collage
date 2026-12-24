@@ -9,13 +9,17 @@ import { useCollage } from '../state/store';
 import { FrameView } from './FrameView';
 import { POINTER_DROP_EVENT, type PointerDropDetail } from '../state/pointerDrag';
 
+type Rect = { x: number; y: number; w: number; h: number };
+
 type InteractionState =
   | {
       kind: 'move';
       frameId: string;
+      movingIds: string[];
+      orig: Rect;
+      origRects: Record<string, Rect>;
       startX: number;
       startY: number;
-      orig: { x: number; y: number; w: number; h: number };
     }
   | {
       kind: 'resize';
@@ -23,7 +27,16 @@ type InteractionState =
       handle: ResizeHandle;
       startX: number;
       startY: number;
-      orig: { x: number; y: number; w: number; h: number };
+      orig: Rect;
+    }
+  | {
+      kind: 'marquee';
+      startX: number;
+      startY: number;
+      currX: number;
+      currY: number;
+      additive: boolean;
+      baseIds: string[];
     }
   | {
       kind: 'pan-image';
@@ -46,7 +59,10 @@ export const CanvasWorkspace: React.FC = () => {
     doc,
     photosById,
     selectedFrameId,
+    selectedFrameIds,
     setSelectedFrameId,
+    setSelectedFrameIds,
+    toggleFrameSelection,
     editingFrameId,
     exitImageEdit,
     swapSourceFrameId,
@@ -63,6 +79,7 @@ export const CanvasWorkspace: React.FC = () => {
     beginTx,
     draftDoc,
     commitTx,
+    cancelTx,
     commitDoc,
     addFrameWithPhoto,
     setLibrary,
@@ -76,6 +93,7 @@ export const CanvasWorkspace: React.FC = () => {
   const [wsSize, setWsSize] = useState({ w: 800, h: 600 });
   const [spaceDown, setSpaceDown] = useState(false);
   const [activeDrag, setActiveDrag] = useState<InteractionState | null>(null);
+  const movedRef = useRef(false);
 
   useLayoutEffect(() => {
     const el = workspaceRef.current;
@@ -146,34 +164,71 @@ export const CanvasWorkspace: React.FC = () => {
         return;
       }
 
+      if (activeDrag.kind === 'marquee') {
+        setActiveDrag({ ...activeDrag, currX: e.clientX, currY: e.clientY });
+        if (Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) >= 4 && paperRef.current) {
+          const rect = paperRef.current.getBoundingClientRect();
+          const left = Math.min(activeDrag.startX, e.clientX);
+          const right = Math.max(activeDrag.startX, e.clientX);
+          const top = Math.min(activeDrag.startY, e.clientY);
+          const bottom = Math.max(activeDrag.startY, e.clientY);
+          const hits = doc.frames
+            .filter((f) => {
+              const fl = rect.left + f.x * rect.width;
+              const fr = rect.left + (f.x + f.w) * rect.width;
+              const ft = rect.top + f.y * rect.height;
+              const fb = rect.top + (f.y + f.h) * rect.height;
+              return fr >= left && fl <= right && fb >= top && ft <= bottom;
+            })
+            .map((f) => f.id);
+          setSelectedFrameIds(
+            activeDrag.additive ? [...activeDrag.baseIds, ...hits] : hits
+          );
+        }
+        return;
+      }
+
       if (activeDrag.kind === 'move') {
+        if (Math.hypot(dx, dy) >= 3) movedRef.current = true;
         const raw = {
           x: activeDrag.orig.x + dx / paperW,
           y: activeDrag.orig.y + dy / paperH,
           w: activeDrag.orig.w,
           h: activeDrag.orig.h,
         };
-        const others = doc.frames.filter((f) => f.id !== activeDrag.frameId);
+        const movingSet = new Set(activeDrag.movingIds);
+        const others = doc.frames.filter((f) => !movingSet.has(f.id));
         const snapped = snapMoveFrame(raw, {
           canvas: doc.canvas,
           otherFrames: others,
           canvasWidthPx: paperW,
           canvasHeightPx: paperH,
           thresholdPx: settings.snapThresholdPx,
-          bypassSnap,
+          bypassSnap: bypassSnap || activeDrag.movingIds.length > 1,
         });
         setSnapGuides(snapped.guides);
         // Free drag off-canvas (export clips), but always keep a grabbable
         // strip on the page so a frame can never be lost outside.
         const minVisX = Math.min(raw.w, 48 / Math.max(1, paperW));
         const minVisY = Math.min(raw.h, 48 / Math.max(1, paperH));
-        const nextX = clamp(snapped.rect.x, -raw.w + minVisX, 1 - minVisX);
-        const nextY = clamp(snapped.rect.y, -raw.h + minVisY, 1 - minVisY);
+        const clampedPrimaryX = clamp(snapped.rect.x, -raw.w + minVisX, 1 - minVisX);
+        const clampedPrimaryY = clamp(snapped.rect.y, -raw.h + minVisY, 1 - minVisY);
+        const deltaX = clampedPrimaryX - activeDrag.orig.x;
+        const deltaY = clampedPrimaryY - activeDrag.orig.y;
         draftDoc((prev) => ({
           ...prev,
-          frames: prev.frames.map((f) =>
-            f.id === activeDrag.frameId ? { ...f, x: nextX, y: nextY } : f
-          ),
+          frames: prev.frames.map((f) => {
+            if (!movingSet.has(f.id)) return f;
+            const orig = activeDrag.origRects[f.id];
+            if (!orig) return f;
+            const mvX = Math.min(orig.w, 48 / Math.max(1, paperW));
+            const mvY = Math.min(orig.h, 48 / Math.max(1, paperH));
+            return {
+              ...f,
+              x: clamp(orig.x + deltaX, -orig.w + mvX, 1 - mvX),
+              y: clamp(orig.y + deltaY, -orig.h + mvY, 1 - mvY),
+            };
+          }),
         }));
         return;
       }
@@ -273,10 +328,22 @@ export const CanvasWorkspace: React.FC = () => {
       }
     };
 
-    const onUp = () => {
-      if (activeDrag.kind !== 'pan-desk') {
+    const onUp = (e: PointerEvent) => {
+      if (activeDrag.kind === 'marquee') {
+        const dragged = Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) >= 4;
+        if (!dragged && !activeDrag.additive) {
+          setSelectedFrameId(null);
+        }
+      } else if (activeDrag.kind === 'move') {
+        if (movedRef.current) {
+          commitTx();
+        } else {
+          cancelTx();
+        }
+      } else if (activeDrag.kind !== 'pan-desk') {
         commitTx();
       }
+      movedRef.current = false;
       setSnapGuides([]);
       setActiveDrag(null);
     };
@@ -287,19 +354,33 @@ export const CanvasWorkspace: React.FC = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [activeDrag, canvasRatio, commitTx, doc, draftDoc, paperH, paperW, photosById, setCanvasPan, setSnapGuides, settings.snapEnabled, settings.snapThresholdPx]);
+  }, [activeDrag, cancelTx, canvasRatio, commitTx, doc, draftDoc, paperH, paperW, photosById, setCanvasPan, setSelectedFrameId, setSelectedFrameIds, setSnapGuides, settings.snapEnabled, settings.snapThresholdPx]);
 
   const handleStartMove = (e: React.PointerEvent, frame: Frame) => {
     if (spaceDown) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // let click handler toggle multi-selection
     if (frame.locked) { setSelectedFrameId(frame.id); return; }
-    setSelectedFrameId(frame.id);
-    beginTx('Move frame');
+
+    const inMultiGroup = selectedFrameIds.length > 1 && selectedFrameIds.includes(frame.id);
+    const movingFrames = inMultiGroup
+      ? doc.frames.filter((f) => selectedFrameIds.includes(f.id) && !f.locked)
+      : [frame];
+    if (!inMultiGroup) setSelectedFrameId(frame.id);
+
+    const origRects: Record<string, Rect> = {};
+    for (const mf of movingFrames) {
+      origRects[mf.id] = { x: mf.x, y: mf.y, w: mf.w, h: mf.h };
+    }
+    movedRef.current = false;
+    beginTx(movingFrames.length > 1 ? `Move ${movingFrames.length} frames` : 'Move frame');
     setActiveDrag({
       kind: 'move',
       frameId: frame.id,
+      movingIds: movingFrames.map((f) => f.id),
+      orig: { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
+      origRects,
       startX: e.clientX,
       startY: e.clientY,
-      orig: { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
     });
   };
 
@@ -357,6 +438,11 @@ export const CanvasWorkspace: React.FC = () => {
   const handleFrameClick = (e: React.MouseEvent, frame: Frame) => {
     if (swapSourceFrameId && swapSourceFrameId !== frame.id) {
       swapFrames(swapSourceFrameId, frame.id);
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      toggleFrameSelection(frame.id);
       return;
     }
 
@@ -418,7 +504,17 @@ export const CanvasWorkspace: React.FC = () => {
     if (e.button === 0) {
       if (editingFrameId) exitImageEdit();
       else if (swapSourceFrameId) cancelSwapMode();
-      else setSelectedFrameId(null);
+      else {
+        setActiveDrag({
+          kind: 'marquee',
+          startX: e.clientX,
+          startY: e.clientY,
+          currX: e.clientX,
+          currY: e.clientY,
+          additive: e.shiftKey || e.ctrlKey || e.metaKey,
+          baseIds: selectedFrameIds,
+        });
+      }
     }
   };
 
@@ -598,6 +694,12 @@ export const CanvasWorkspace: React.FC = () => {
               frame={frame}
               canvasWidthPx={paperW}
               canvasHeightPx={paperH}
+              isSelected={selectedFrameIds.includes(frame.id)}
+              isMultiSelected={selectedFrameIds.length > 1}
+              isActivelyDragging={
+                (activeDrag?.kind === 'move' && activeDrag.movingIds.includes(frame.id)) ||
+                (activeDrag?.kind === 'resize' && activeDrag.frameId === frame.id)
+              }
               onStartMove={handleStartMove}
               onStartResize={handleStartResize}
               onStartPan={handleStartPan}
@@ -662,6 +764,20 @@ export const CanvasWorkspace: React.FC = () => {
           )}
         </div>
       </div>
+
+      {activeDrag?.kind === 'marquee' &&
+        Math.hypot(activeDrag.currX - activeDrag.startX, activeDrag.currY - activeDrag.startY) >= 4 && (
+          <div
+            className="marquee-box"
+            aria-hidden="true"
+            style={{
+              left: `${Math.min(activeDrag.startX, activeDrag.currX)}px`,
+              top: `${Math.min(activeDrag.startY, activeDrag.currY)}px`,
+              width: `${Math.abs(activeDrag.currX - activeDrag.startX)}px`,
+              height: `${Math.abs(activeDrag.currY - activeDrag.startY)}px`,
+            }}
+          />
+        )}
 
       {/* Bottom-Right Zoom Pill */}
       <div className="canvas-zoom-controls" onPointerDown={(e) => e.stopPropagation()}>

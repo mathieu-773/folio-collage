@@ -81,7 +81,7 @@
   outline: none;
 }
 
-.collage-frame.empty {
+.collage-frame.empty .frame-clip {
   background: rgba(128, 136, 150, 0.14);
   border: 1.5px dashed rgba(128, 136, 150, 0.48);
   display: flex;
@@ -95,7 +95,7 @@
   transition: background var(--t-fast), border-color var(--t-fast);
 }
 
-.collage-frame.empty:hover {
+.collage-frame.empty:hover .frame-clip {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -126,11 +126,48 @@
   cursor: grabbing;
 }
 
+.frame-page-clip {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.frame-overhang-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  opacity: 0.28;
+  filter: grayscale(0.6) brightness(0.75);
+  pointer-events: none;
+}
+
+.frame-overhang-ghost.empty {
+  background: rgba(128, 136, 150, 0.16);
+}
+
+.frame-overhang-outline {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 1px dashed rgba(59, 130, 246, 0.45);
+  pointer-events: none;
+}
+
 .frame-clip {
   position: absolute;
   inset: 0;
   overflow: hidden;
   z-index: 2;
+}
+
+.marquee-box {
+  position: fixed;
+  z-index: 95;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  background: rgba(59, 130, 246, 0.14);
+  border-radius: 2px;
 }
 
 .frame-image-layer {

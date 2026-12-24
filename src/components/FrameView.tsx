@@ -24,6 +24,9 @@ interface FrameViewProps {
   frame: Frame;
   canvasWidthPx: number;
   canvasHeightPx: number;
+  isSelected: boolean;
+  isMultiSelected: boolean;
+  isActivelyDragging: boolean;
   onStartMove: (e: React.PointerEvent, frame: Frame) => void;
   onStartResize: (e: React.PointerEvent, frame: Frame, handle: ResizeHandle) => void;
   onStartPan: (e: React.PointerEvent, frame: Frame) => void;
@@ -37,6 +40,9 @@ export const FrameView: React.FC<FrameViewProps> = ({
   frame,
   canvasWidthPx,
   canvasHeightPx,
+  isSelected,
+  isMultiSelected,
+  isActivelyDragging,
   onStartMove,
   onStartResize,
   onStartPan,
@@ -46,7 +52,6 @@ export const FrameView: React.FC<FrameViewProps> = ({
   const {
     doc,
     photosById,
-    selectedFrameId,
     editingFrameId,
     swapSourceFrameId,
     settings,
@@ -69,7 +74,6 @@ export const FrameView: React.FC<FrameViewProps> = ({
 
   const [dragTarget, setDragTarget] = useState(false);
 
-  const isSelected = selectedFrameId === frame.id;
   const isEditing = editingFrameId === frame.id;
   const isSwapSource = swapSourceFrameId === frame.id;
   const isSwapCandidate = Boolean(swapSourceFrameId && swapSourceFrameId !== frame.id);
@@ -77,6 +81,14 @@ export const FrameView: React.FC<FrameViewProps> = ({
   const photo = frame.image ? photosById[frame.image.photoId] : undefined;
   const framePxW = frame.w * canvasWidthPx;
   const framePxH = frame.h * canvasHeightPx;
+  const clipLeft = Math.max(0, -frame.x * canvasWidthPx);
+  const clipTop = Math.max(0, -frame.y * canvasHeightPx);
+  const clipRight = Math.max(0, (frame.x + frame.w - 1) * canvasWidthPx);
+  const clipBottom = Math.max(0, (frame.y + frame.h - 1) * canvasHeightPx);
+  const hasOverhang = clipLeft > 0.5 || clipTop > 0.5 || clipRight > 0.5 || clipBottom > 0.5;
+  const pageClipPath = hasOverhang
+    ? `inset(${clipTop.toFixed(2)}px ${clipRight.toFixed(2)}px ${clipBottom.toFixed(2)}px ${clipLeft.toFixed(2)}px)`
+    : undefined;
   const borderRadiusPx =
     frame.cornerRadiusMm > 0
       ? Math.min(framePxW / 2, framePxH / 2, (frame.cornerRadiusMm / doc.canvas.widthMm) * canvasWidthPx)
@@ -271,95 +283,125 @@ export const FrameView: React.FC<FrameViewProps> = ({
         />
       )}
 
-      {/* Main clipped frame content */}
-      <div
-        className="frame-clip"
-        style={squircleClip ? { clipPath: squircleClip } : undefined}
-      >
-        {!frame.image ? (
-          <div className="frame-empty-placeholder">
-            <ImagePlus size={18} strokeWidth={1.6} />
-            <span>Drop photo</span>
-          </div>
-        ) : photo?.missing ? (
-          <div className="frame-missing-placeholder">
-            <Link2Off size={20} />
-            <div style={{ fontWeight: 600 }}>Missing Photo</div>
-            <div style={{ fontSize: 10, opacity: 0.85 }}>{photo.filename}</div>
-            <button
-              className="btn btn-sm"
-              style={{ marginTop: 2 }}
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveModal('relink');
-              }}
-            >
-              Relink…
-            </button>
-          </div>
-        ) : transform && photo ? (
-          <img
-            src={getImageUrl(photo.id, imageTier)}
-            alt={photo.filename}
-            className="frame-image-layer"
-            style={imgCssStyle}
-            draggable={false}
-          />
-        ) : null}
-
-        {isEditing && settings.showRuleOfThirds && <div className="thirds-grid" />}
-
-        {/* Subtle lock badge on locked frames (hidden in Fullscreen preview) */}
-        {!fullscreen && frame.locked && !isEditing && (
-          <div className="frame-lock-badge" data-lock-badge="true" title="Frame locked (press P to unlock)">
-            <Lock size={12} />
-          </div>
-        )}
-
-        {/* Effective DPI warning badge (toggleable in Settings, hidden in Fullscreen preview) */}
-        {!fullscreen &&
-          settings.showDpiWarnings &&
-          transform &&
-          dpiStatus !== 'ok' &&
-          !isEditing && (
-            <div
-              className={`frame-dpi-badge ${dpiStatus}`}
-              data-dpi-badge={dpiStatus}
-              title={`Effective print resolution is ${Math.round(transform.effectiveDpi)} DPI at ${Math.round(
-                transform.frameWidthMm
-              )}×${Math.round(transform.frameHeightMm)} mm`}
-            >
-              <AlertTriangle size={11} />
-              {Math.round(transform.effectiveDpi)} DPI
-            </div>
-          )}
-      </div>
-
-      {/* Crisp Frame Mode / Image Edit Mode selection ring */}
-      {!fullscreen && (isSelected || isEditing) && (
-        squirclePath ? (
-          <svg
-            className={`frame-selection-svg ${isEditing ? 'editing' : ''}`}
-            viewBox={`0 0 ${framePxW} ${framePxH}`}
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <path
-              d={squirclePath}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
+      {/* Dimmed off-canvas bleed preview while actively dragging/resizing */}
+      {hasOverhang && !fullscreen && isActivelyDragging && (
+        <div
+          className={`frame-overhang-ghost ${!frame.image ? 'empty' : ''}`}
+          style={squircleClip ? { clipPath: squircleClip } : undefined}
+          aria-hidden="true"
+        >
+          {transform && photo && !photo.missing && (
+            <img
+              src={getImageUrl(photo.id, imageTier)}
+              alt=""
+              className="frame-image-layer"
+              style={imgCssStyle}
+              draggable={false}
             />
-          </svg>
-        ) : (
-          <div className={`frame-selection-ring ${isEditing ? 'editing' : ''}`} />
-        )
+          )}
+        </div>
       )}
 
-      {/* Resize handles (Frame Mode only, hidden when locked) */}
+      {/* Subtle dashed indicator of clipped off-canvas bounds when selected & released */}
+      {hasOverhang && !fullscreen && isSelected && !isActivelyDragging && (
+        <div className="frame-overhang-outline" aria-hidden="true" />
+      )}
+
+      {/* Page-boundary clipped frame content (clean WYSIWYG cut-off once released) */}
+      <div
+        className="frame-page-clip"
+        style={pageClipPath ? { clipPath: pageClipPath } : undefined}
+      >
+        <div
+          className="frame-clip"
+          style={squircleClip ? { clipPath: squircleClip } : undefined}
+        >
+          {!frame.image ? (
+            <div className="frame-empty-placeholder">
+              <ImagePlus size={18} strokeWidth={1.6} />
+              <span>Drop photo</span>
+            </div>
+          ) : photo?.missing ? (
+            <div className="frame-missing-placeholder">
+              <Link2Off size={20} />
+              <div style={{ fontWeight: 600 }}>Missing Photo</div>
+              <div style={{ fontSize: 10, opacity: 0.85 }}>{photo.filename}</div>
+              <button
+                className="btn btn-sm"
+                style={{ marginTop: 2 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveModal('relink');
+                }}
+              >
+                Relink…
+              </button>
+            </div>
+          ) : transform && photo ? (
+            <img
+              src={getImageUrl(photo.id, imageTier)}
+              alt={photo.filename}
+              className="frame-image-layer"
+              style={imgCssStyle}
+              draggable={false}
+            />
+          ) : null}
+
+          {isEditing && settings.showRuleOfThirds && <div className="thirds-grid" />}
+
+          {/* Subtle lock badge on locked frames (hidden in Fullscreen preview) */}
+          {!fullscreen && frame.locked && !isEditing && (
+            <div className="frame-lock-badge" data-lock-badge="true" title="Frame locked (press P to unlock)">
+              <Lock size={12} />
+            </div>
+          )}
+
+          {/* Effective DPI warning badge (toggleable in Settings, hidden in Fullscreen preview) */}
+          {!fullscreen &&
+            settings.showDpiWarnings &&
+            transform &&
+            dpiStatus !== 'ok' &&
+            !isEditing && (
+              <div
+                className={`frame-dpi-badge ${dpiStatus}`}
+                data-dpi-badge={dpiStatus}
+                title={`Effective print resolution is ${Math.round(transform.effectiveDpi)} DPI at ${Math.round(
+                  transform.frameWidthMm
+                )}×${Math.round(transform.frameHeightMm)} mm`}
+              >
+                <AlertTriangle size={11} />
+                {Math.round(transform.effectiveDpi)} DPI
+              </div>
+            )}
+        </div>
+
+        {/* Crisp Frame Mode / Image Edit Mode selection ring */}
+        {!fullscreen && (isSelected || isEditing) && (
+          squirclePath ? (
+            <svg
+              className={`frame-selection-svg ${isEditing ? 'editing' : ''}`}
+              viewBox={`0 0 ${framePxW} ${framePxH}`}
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path
+                d={squirclePath}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          ) : (
+            <div className={`frame-selection-ring ${isEditing ? 'editing' : ''}`} />
+          )
+        )}
+      </div>
+
+      {/* Resize handles (single Frame Mode only, hidden when locked or multi-selected) */}
       {!fullscreen &&
         isSelected &&
+        !isMultiSelected &&
         !isEditing &&
         !frame.locked &&
         !isSwapCandidate &&
@@ -375,8 +417,8 @@ export const FrameView: React.FC<FrameViewProps> = ({
           />
         ))}
 
-      {/* Quick floating toolbar above selected frame */}
-      {!fullscreen && isSelected && !isSwapCandidate && (
+      {/* Quick floating toolbar above single selected frame */}
+      {!fullscreen && isSelected && !isMultiSelected && !isSwapCandidate && (
         <div
           className={`frame-quick-bar ${quickBarInside ? 'inside-top' : ''}`}
           onPointerDown={(e) => e.stopPropagation()}

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  clamp,
   clampFrameImage,
   createDefaultFrameImage,
   flipFrameOrientation,
@@ -309,7 +310,12 @@ interface CollageContextValue {
 
   // Selection & editing modes
   selectedFrameId: string | null;
+  selectedFrameIds: string[];
+  selectedFrames: Frame[];
   setSelectedFrameId: (id: string | null) => void;
+  setSelectedFrameIds: (ids: string[]) => void;
+  toggleFrameSelection: (id: string) => void;
+  selectAllFrames: () => void;
   selectedFrame: Frame | null;
   editingFrameId: string | null;
   enterImageEdit: (frameId: string) => void;
@@ -360,6 +366,14 @@ interface CollageContextValue {
   copyFrame: (frameId: string) => void;
   pasteFrame: () => void;
   cutFrame: (frameId: string) => void;
+  updateSelectedFrames: (updater: (f: Frame) => Frame, label: string, coalesceKey?: string) => void;
+  deleteSelectedFrames: () => void;
+  clearSelectedFramesImages: () => void;
+  toggleSelectedFramesLock: () => void;
+  setSelectedFramesAspect: (preset: AspectPresetId) => void;
+  duplicateSelectedFrames: () => void;
+  copySelectedFrames: () => void;
+  pasteFrames: () => void;
   reorderFrame: (frameId: string, op: 'front' | 'back' | 'forward' | 'backward') => void;
   setFrameAspect: (frameId: string, preset: AspectPresetId) => void;
   flipFrame: (frameId: string) => void;
@@ -367,6 +381,7 @@ interface CollageContextValue {
   rotateFrameImage90: (frameId: string, delta: 90 | -90) => void;
   resetFrameImage: (frameId: string) => void;
   nudgeSelected: (dx: number, dy: number, fine?: boolean) => void;
+  resizeSelectedBy: (dwMm: number, dhMm: number) => void;
   clearAllFrames: () => void;
 
   // Modals, Context Menus, Toasts
@@ -445,7 +460,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [sourceFolders, setSourceFolders] = useState<Array<{ path: string; recursive: boolean }>>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
 
-  const [selectedFrameId, setSelectedFrameIdRaw] = useState<string | null>(null);
+  const [selectedFrameIds, setSelectedFrameIdsRaw] = useState<string[]>([]);
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null);
   const [swapSourceFrameId, setSwapSourceFrameId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'canvas' | 'frame'>('canvas');
@@ -545,22 +560,74 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [photos]
   );
 
+  // Prune stale frame IDs after undo/redo or deletions.
+  useEffect(() => {
+    setSelectedFrameIdsRaw((prev) => {
+      if (prev.length === 0) return prev;
+      const alive = new Set(doc.frames.map((f) => f.id));
+      const next = prev.filter((id) => alive.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [doc.frames]);
+
+  const selectedFrames = useMemo(
+    () => doc.frames.filter((f) => selectedFrameIds.includes(f.id)),
+    [doc.frames, selectedFrameIds]
+  );
+
+  const selectedFrameId = useMemo(
+    () => (selectedFrameIds.length > 0 ? selectedFrameIds[selectedFrameIds.length - 1] : null),
+    [selectedFrameIds]
+  );
+
   const selectedFrame = useMemo(
-    () => doc.frames.find((f) => f.id === selectedFrameId) ?? null,
+    () => (selectedFrameId ? doc.frames.find((f) => f.id === selectedFrameId) ?? null : null),
     [doc.frames, selectedFrameId]
   );
 
-  // Sync inspector tab naturally on selection
-  const setSelectedFrameId = useCallback((id: string | null) => {
-    setSelectedFrameIdRaw(id);
-    if (id === null) {
+  const setSelectedFrameIds = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids));
+    setSelectedFrameIdsRaw(unique);
+    if (unique.length === 0) {
       setEditingFrameId(null);
       setInspectorTab('canvas');
     } else {
       setInspectorTab('frame');
-      setEditingFrameId((prev) => (prev === id ? prev : null));
+      if (unique.length > 1) {
+        setEditingFrameId(null);
+      } else {
+        setEditingFrameId((prev) => (prev === unique[0] ? prev : null));
+      }
     }
   }, []);
+
+  // Sync inspector tab naturally on selection
+  const setSelectedFrameId = useCallback(
+    (id: string | null) => {
+      setSelectedFrameIds(id ? [id] : []);
+    },
+    [setSelectedFrameIds]
+  );
+
+  const toggleFrameSelection = useCallback((id: string) => {
+    setSelectedFrameIdsRaw((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      if (next.length === 0) {
+        setEditingFrameId(null);
+        setInspectorTab('canvas');
+      } else {
+        setInspectorTab('frame');
+        setEditingFrameId(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const selectAllFrames = useCallback(() => {
+    const ids = doc.frames.map((f) => f.id);
+    if (ids.length === 0) return;
+    setSelectedFrameIds(ids);
+  }, [doc.frames, setSelectedFrameIds]);
 
   const loadInitialSampleLibrary = useCallback(
     async (isCancelled?: () => boolean) => {
@@ -661,7 +728,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [pushToast, guardPageLocked]);
 
   const resetSelection = useCallback(() => {
-    setSelectedFrameIdRaw(null);
+    setSelectedFrameIdsRaw([]);
     setEditingFrameId(null);
     setSwapSourceFrameId(null);
     setCanvasZoom(1);
@@ -1462,7 +1529,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const enterImageEdit = useCallback((frameId: string) => {
     const f = doc.frames.find((x) => x.id === frameId);
     if (!f || !f.image) return;
-    setSelectedFrameIdRaw(frameId);
+    setSelectedFrameIdsRaw([frameId]);
     setEditingFrameId(frameId);
     setInspectorTab('frame');
     setSwapSourceFrameId(null);
@@ -1479,9 +1546,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
     setEditingFrameId(null);
-    setSelectedFrameIdRaw(frameId);
+    setSelectedFrameIdsRaw([frameId]);
     setSwapSourceFrameId(frameId);
-    pushToast('Click another frame to swap photos (Esc to cancel)');
+    pushToast('Click another frame or press 1–9 to swap photos (Esc to cancel)');
   }, [doc.frames, pushToast]);
 
   const cancelSwapMode = useCallback(() => {
@@ -1861,7 +1928,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...prev,
         frames: prev.frames.filter((f) => f.id !== frameId),
       }), 'Delete frame');
-      setSelectedFrameIdRaw((prev) => (prev === frameId ? null : prev));
+      setSelectedFrameIdsRaw((prev) => prev.filter((id) => id !== frameId));
       setEditingFrameId((prev) => (prev === frameId ? null : prev));
     },
     [commitDoc, doc.frames, pushToast]
@@ -1907,44 +1974,208 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [commitDoc, setSelectedFrameId]
   );
 
-  const frameClipboard = useRef<Frame | null>(null);
+  const frameClipboard = useRef<Frame[]>([]);
+  const copySelectedFrames = useCallback(() => {
+    const targets = doc.frames.filter((f) => selectedFrameIds.includes(f.id));
+    if (targets.length === 0) return;
+    frameClipboard.current = JSON.parse(JSON.stringify(targets)) as Frame[];
+    pushToast(
+      targets.length === 1
+        ? 'Frame copied (Ctrl+V to paste)'
+        : `${targets.length} frames copied (Ctrl+V to paste)`
+    );
+  }, [doc.frames, selectedFrameIds, pushToast]);
+
   const copyFrame = useCallback(
     (frameId: string) => {
       const src = doc.frames.find((f) => f.id === frameId);
       if (!src) return;
-      frameClipboard.current = JSON.parse(JSON.stringify(src)) as Frame;
+      frameClipboard.current = [JSON.parse(JSON.stringify(src)) as Frame];
       pushToast('Frame copied (Ctrl+V to paste)');
     },
     [doc.frames, pushToast]
   );
-  const pasteFrame = useCallback(() => {
-    const src = frameClipboard.current;
-    if (!src) return;
-    const newId = createFrameId();
+
+  const pasteFrames = useCallback(() => {
+    const items = frameClipboard.current;
+    if (items.length === 0) return;
+    const newIds: string[] = [];
     commitDoc((prev) => {
-      const maxZ = prev.frames.reduce((mx, f) => Math.max(mx, f.zIndex), 0);
-      const dup: Frame = {
-        ...JSON.parse(JSON.stringify(src)) as Frame,
-        id: newId,
-        locked: false,
-        x: src.x + 0.03,
-        y: src.y + 0.03,
-        zIndex: maxZ + 1,
-      };
-      return { ...prev, frames: [...prev.frames, dup] };
-    }, 'Paste frame');
-    setSelectedFrameId(newId);
-  }, [commitDoc, setSelectedFrameId]);
+      let maxZ = prev.frames.reduce((mx, f) => Math.max(mx, f.zIndex), 0);
+      const dups: Frame[] = items.map((src) => {
+        const id = createFrameId();
+        newIds.push(id);
+        maxZ += 1;
+        return {
+          ...(JSON.parse(JSON.stringify(src)) as Frame),
+          id,
+          locked: false,
+          x: src.x + 0.03,
+          y: src.y + 0.03,
+          zIndex: maxZ,
+        };
+      });
+      return { ...prev, frames: [...prev.frames, ...dups] };
+    }, items.length === 1 ? 'Paste frame' : `Paste ${items.length} frames`);
+    setSelectedFrameIds(newIds);
+  }, [commitDoc, setSelectedFrameIds]);
+
+  const pasteFrame = pasteFrames;
+
   const cutFrame = useCallback(
     (frameId: string) => {
+      if (selectedFrameIds.length > 1 && selectedFrameIds.includes(frameId)) {
+        copySelectedFrames();
+        const ids = new Set(selectedFrameIds);
+        commitDoc(
+          (prev) => ({
+            ...prev,
+            frames: prev.frames.filter((f) => !ids.has(f.id) || f.locked),
+          }),
+          `Cut ${selectedFrameIds.length} frames`
+        );
+        return;
+      }
       copyFrame(frameId);
       commitDoc(
         (prev) => ({ ...prev, frames: prev.frames.filter((f) => f.id !== frameId || f.locked) }),
         'Cut frame'
       );
     },
-    [copyFrame, commitDoc]
+    [copyFrame, copySelectedFrames, commitDoc, selectedFrameIds]
   );
+
+  const updateSelectedFrames = useCallback(
+    (updater: (f: Frame) => Frame, label: string, coalesceKey?: string) => {
+      if (selectedFrameIds.length === 0) return;
+      const ids = new Set(selectedFrameIds);
+      commitDoc((prev) => ({
+        ...prev,
+        frames: prev.frames.map((f) => {
+          if (!ids.has(f.id) || f.locked) return f;
+          const next = updater(f);
+          const p = next.image ? photosById[next.image.photoId] : undefined;
+          return p && next.image ? clampFrameImage(next, prev.canvas, p.width, p.height) : next;
+        }),
+      }), label, coalesceKey);
+    },
+    [commitDoc, photosById, selectedFrameIds]
+  );
+
+  const deleteSelectedFrames = useCallback(() => {
+    if (selectedFrameIds.length === 0) return;
+    const ids = new Set(selectedFrameIds);
+    const unlockedCount = doc.frames.filter((f) => ids.has(f.id) && !f.locked).length;
+    if (unlockedCount === 0) {
+      pushToast('Selected frame(s) are locked — press P to unlock', 'warn');
+      return;
+    }
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        frames: prev.frames.filter((f) => !ids.has(f.id) || f.locked),
+      }),
+      unlockedCount === 1 ? 'Delete frame' : `Delete ${unlockedCount} frames`
+    );
+    setEditingFrameId((prev) => (prev && ids.has(prev) ? null : prev));
+    const remainingLocked = doc.frames.filter((f) => ids.has(f.id) && f.locked).map((f) => f.id);
+    setSelectedFrameIdsRaw(remainingLocked);
+  }, [commitDoc, doc.frames, pushToast, selectedFrameIds]);
+
+  const clearSelectedFramesImages = useCallback(() => {
+    if (selectedFrameIds.length === 0) return;
+    const ids = new Set(selectedFrameIds);
+    const affected = doc.frames.filter((f) => ids.has(f.id) && !f.locked && f.image).length;
+    if (affected === 0) return;
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        frames: prev.frames.map((f) => (ids.has(f.id) && !f.locked ? { ...f, image: null } : f)),
+      }),
+      affected === 1 ? 'Clear frame photo' : `Clear ${affected} frame photos`
+    );
+    setEditingFrameId((prev) => (prev && ids.has(prev) ? null : prev));
+  }, [commitDoc, doc.frames, selectedFrameIds]);
+
+  const toggleSelectedFramesLock = useCallback(() => {
+    if (selectedFrameIds.length === 0) return;
+    const ids = new Set(selectedFrameIds);
+    const targets = doc.frames.filter((f) => ids.has(f.id));
+    if (targets.length === 0) return;
+    const nextLocked = targets.some((f) => !f.locked);
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        frames: prev.frames.map((f) => (ids.has(f.id) ? { ...f, locked: nextLocked } : f)),
+      }),
+      nextLocked
+        ? targets.length === 1 ? 'Lock frame' : `Lock ${targets.length} frames`
+        : targets.length === 1 ? 'Unlock frame' : `Unlock ${targets.length} frames`
+    );
+    pushToast(
+      nextLocked
+        ? targets.length === 1 ? 'Frame locked (P to unlock)' : `${targets.length} frames locked`
+        : targets.length === 1 ? 'Frame unlocked' : `${targets.length} frames unlocked`
+    );
+  }, [commitDoc, doc.frames, pushToast, selectedFrameIds]);
+
+  const setSelectedFramesAspect = useCallback(
+    (preset: AspectPresetId) => {
+      if (selectedFrameIds.length === 0) return;
+      const ids = new Set(selectedFrameIds);
+      const unlocked = doc.frames.filter((f) => ids.has(f.id) && !f.locked);
+      if (unlocked.length === 0) {
+        pushToast('Selected frame(s) are locked — press P to unlock', 'warn');
+        return;
+      }
+      commitDoc((prev) => ({
+        ...prev,
+        frames: prev.frames.map((f) => {
+          if (!ids.has(f.id) || f.locked) return f;
+          if (preset === 'free') return { ...f, aspectLock: 'free' };
+          const photo = f.image ? photosById[f.image.photoId] : undefined;
+          const pRatio = photo
+            ? f.image?.rotation90 === 90 || f.image?.rotation90 === 270
+              ? photo.height / Math.max(1, photo.width)
+              : photo.width / Math.max(1, photo.height)
+            : undefined;
+          const ratio = getAspectRatioValue(preset, pRatio);
+          if (!ratio) return { ...f, aspectLock: preset };
+          const resized = resizeFrameToAspect(f, ratio, prev.canvas);
+          const next = { ...resized, aspectLock: preset };
+          return photo && next.image ? clampFrameImage(next, prev.canvas, photo.width, photo.height) : next;
+        }),
+      }), `Frame ratio ${preset}`);
+    },
+    [commitDoc, doc.frames, photosById, pushToast, selectedFrameIds]
+  );
+
+  const duplicateSelectedFrames = useCallback(() => {
+    if (selectedFrameIds.length === 0) return;
+    const ids = new Set(selectedFrameIds);
+    const newIds: string[] = [];
+    commitDoc((prev) => {
+      const targets = prev.frames.filter((f) => ids.has(f.id));
+      if (targets.length === 0) return prev;
+      let maxZ = prev.frames.reduce((m, f) => Math.max(m, f.zIndex), 0);
+      const dups: Frame[] = targets.map((src) => {
+        const id = createFrameId();
+        newIds.push(id);
+        maxZ += 1;
+        return {
+          ...src,
+          id,
+          locked: false,
+          x: src.x + 0.03,
+          y: src.y + 0.03,
+          zIndex: maxZ,
+          image: src.image ? { ...src.image } : null,
+        };
+      });
+      return { ...prev, frames: [...prev.frames, ...dups] };
+    }, selectedFrameIds.length === 1 ? 'Duplicate frame' : `Duplicate ${selectedFrameIds.length} frames`);
+    setSelectedFrameIds(newIds);
+  }, [commitDoc, selectedFrameIds, setSelectedFrameIds]);
 
   const reorderFrame = useCallback(
     (frameId: string, op: 'front' | 'back' | 'forward' | 'backward') => {
@@ -2081,14 +2312,12 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const nudgeSelected = useCallback(
     (dx: number, dy: number, fine = false) => {
-      const targetId = editingFrameId ?? selectedFrameId;
-      if (!targetId) return;
       if (editingFrameId) {
         const step = fine ? 0.005 : 0.025;
         commitDoc((prev) => ({
           ...prev,
           frames: prev.frames.map((f) => {
-            if (f.id !== targetId || !f.image) return f;
+            if (f.id !== editingFrameId || !f.image) return f;
             const next: Frame = {
               ...f,
               image: {
@@ -2100,25 +2329,62 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             const p = photosById[next.image!.photoId];
             return p ? clampFrameImage(next, prev.canvas, p.width, p.height) : next;
           }),
-        }), 'Nudge image', `pan:${targetId}`);
+        }), 'Nudge image', `pan:${editingFrameId}`);
       } else {
+        if (selectedFrameIds.length === 0) return;
+        const ids = new Set(selectedFrameIds);
         const stepMm = fine ? 0.5 : 2;
         commitDoc((prev) => ({
           ...prev,
           frames: prev.frames.map((f) => {
-            if (f.id !== targetId || f.locked) return f;
+            if (!ids.has(f.id) || f.locked) return f;
             const stepX = stepMm / Math.max(1, prev.canvas.widthMm);
             const stepY = stepMm / Math.max(1, prev.canvas.heightMm);
+            // Allow bleeding off the page edge (export clips), keeping a grabbable strip on canvas.
+            const minVisX = Math.min(f.w, Math.max(0.05, 10 / Math.max(1, prev.canvas.widthMm)));
+            const minVisY = Math.min(f.h, Math.max(0.05, 10 / Math.max(1, prev.canvas.heightMm)));
             return {
               ...f,
-              x: Math.max(0, Math.min(1 - f.w, f.x + dx * stepX)),
-              y: Math.max(0, Math.min(1 - f.h, f.y + dy * stepY)),
+              x: clamp(f.x + dx * stepX, -f.w + minVisX, 1 - minVisX),
+              y: clamp(f.y + dy * stepY, -f.h + minVisY, 1 - minVisY),
             };
           }),
-        }), 'Nudge frame', `move:${targetId}`);
+        }), selectedFrameIds.length === 1 ? 'Nudge frame' : 'Nudge frames', `move:${selectedFrameIds.join(',')}`);
       }
     },
-    [commitDoc, editingFrameId, photosById, selectedFrameId]
+    [commitDoc, editingFrameId, photosById, selectedFrameIds]
+  );
+
+  const resizeSelectedBy = useCallback(
+    (dwMm: number, dhMm: number) => {
+      if (!selectedFrameId || selectedFrameIds.length !== 1) return;
+      commitDoc((prev) => {
+        const canvasRatio = prev.canvas.widthMm / Math.max(0.001, prev.canvas.heightMm);
+        return {
+          ...prev,
+          frames: prev.frames.map((f) => {
+            if (f.id !== selectedFrameId || f.locked) return f;
+            let nw = Math.max(0.04, f.w + dwMm / Math.max(1, prev.canvas.widthMm));
+            let nh = Math.max(0.04, f.h + dhMm / Math.max(1, prev.canvas.heightMm));
+            const photo = f.image ? photosById[f.image.photoId] : undefined;
+            const pRatio = photo
+              ? f.image?.rotation90 === 90 || f.image?.rotation90 === 270
+                ? photo.height / Math.max(1, photo.width)
+                : photo.width / Math.max(1, photo.height)
+              : undefined;
+            const lockRatio = f.aspectLock !== 'free' ? getAspectRatioValue(f.aspectLock, pRatio) : null;
+            if (lockRatio) {
+              const targetNormRatio = lockRatio / canvasRatio;
+              if (Math.abs(dwMm) >= Math.abs(dhMm)) nh = Math.max(0.04, nw / targetNormRatio);
+              else nw = Math.max(0.04, nh * targetNormRatio);
+            }
+            const next: Frame = { ...f, w: nw, h: nh };
+            return photo && next.image ? clampFrameImage(next, prev.canvas, photo.width, photo.height) : next;
+          }),
+        };
+      }, 'Resize frame', `resize:${selectedFrameId}`);
+    },
+    [commitDoc, photosById, selectedFrameId, selectedFrameIds.length]
   );
 
   const clearAllFrames = useCallback(() => {
@@ -2181,7 +2447,12 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLoadingLibrary,
 
     selectedFrameId,
+    selectedFrameIds,
+    selectedFrames,
     setSelectedFrameId,
+    setSelectedFrameIds,
+    toggleFrameSelection,
+    selectAllFrames,
     selectedFrame,
     editingFrameId,
     enterImageEdit,
@@ -2228,6 +2499,14 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     copyFrame,
     pasteFrame,
     cutFrame,
+    updateSelectedFrames,
+    deleteSelectedFrames,
+    clearSelectedFramesImages,
+    toggleSelectedFramesLock,
+    setSelectedFramesAspect,
+    duplicateSelectedFrames,
+    copySelectedFrames,
+    pasteFrames,
     reorderFrame,
     setFrameAspect,
     flipFrame,
@@ -2235,6 +2514,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     rotateFrameImage90,
     resetFrameImage,
     nudgeSelected,
+    resizeSelectedBy,
     clearAllFrames,
 
     activeModal,

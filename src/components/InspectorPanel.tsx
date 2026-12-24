@@ -64,7 +64,10 @@ export const InspectorPanel: React.FC = () => {
     photosById,
     selectedFrame,
     selectedFrameId,
+    selectedFrameIds,
+    selectedFrames,
     setSelectedFrameId,
+    toggleFrameSelection,
     editingFrameId,
     inspectorTab,
     setInspectorTab,
@@ -80,6 +83,11 @@ export const InspectorPanel: React.FC = () => {
     smartCompose,
     commitDoc,
     setFrameAspect,
+    updateSelectedFrames,
+    deleteSelectedFrames,
+    clearSelectedFramesImages,
+    toggleSelectedFramesLock,
+    setSelectedFramesAspect,
     toggleMirrorPhoto,
     toggleFrameLock,
     reorderFrame,
@@ -183,7 +191,7 @@ export const InspectorPanel: React.FC = () => {
             className={`seg-btn ${inspectorTab === 'frame' ? 'active' : ''}`}
             onClick={() => setInspectorTab('frame')}
           >
-            Frame{selectedFrame ? '' : ' (None)'}
+            Frame{selectedFrames.length > 1 ? `s (${selectedFrames.length})` : selectedFrame ? '' : ' (None)'}
           </button>
         </div>
       </div>
@@ -705,8 +713,14 @@ export const InspectorPanel: React.FC = () => {
                     return (
                       <div
                         key={f.id}
-                        className={`layer-item ${selectedFrameId === f.id ? 'active' : ''}`}
-                        onClick={() => setSelectedFrameId(f.id)}
+                        className={`layer-item ${selectedFrameIds.includes(f.id) ? 'active' : ''}`}
+                        onClick={(e) => {
+                          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                            toggleFrameSelection(f.id);
+                          } else {
+                            setSelectedFrameId(f.id);
+                          }
+                        }}
                       >
                         {p && !p.missing ? (
                           <img className="layer-thumb" src={getImageUrl(p.id, 'thumb')} alt="" />
@@ -757,6 +771,119 @@ export const InspectorPanel: React.FC = () => {
               )}
             </Disclosure>
           </>
+        ) : selectedFrames.length > 1 ? (
+          (() => {
+            const firstRadius = selectedFrames[0].cornerRadiusMm;
+            const sameRadius = selectedFrames.every(
+              (f) => Math.abs(f.cornerRadiusMm - firstRadius) < 0.01
+            );
+            const anyRadius = selectedFrames.some((f) => f.cornerRadiusMm > 0);
+            const anyImage = selectedFrames.some((f) => Boolean(f.image));
+            const anyUnlocked = selectedFrames.some((f) => !f.locked);
+            const unlockedCount = selectedFrames.filter((f) => !f.locked).length;
+            const allAspect = selectedFrames[0].aspectLock;
+            const sameAspect = selectedFrames.every((f) => f.aspectLock === allAspect);
+            return (
+              <>
+                <div className="inspector-section">
+                  <div className="section-title">
+                    <span>{selectedFrames.length} Frames Selected</span>
+                    <button
+                      id="inspector-btn-lock-multi"
+                      className={`btn btn-sm ${!anyUnlocked ? 'active' : 'btn-ghost'}`}
+                      style={{ height: 22, padding: '0 6px' }}
+                      onClick={toggleSelectedFramesLock}
+                      title="Toggle lock on all selected frames (P)"
+                    >
+                      {anyUnlocked ? <Lock size={12} /> : <Unlock size={12} />}
+                      {anyUnlocked ? 'Lock All' : 'Unlock All'}
+                    </button>
+                  </div>
+
+                  <div className="field">
+                    <div className="field-label">
+                      <span>Corner Radius</span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span className="mono">
+                          {sameRadius ? `${firstRadius.toFixed(1)} mm` : 'Mixed'}
+                        </span>
+                        {anyRadius && anyUnlocked && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ height: 18, padding: '0 4px', fontSize: 10 }}
+                            onClick={() =>
+                              updateSelectedFrames(
+                                (f) => ({ ...f, cornerRadiusMm: 0 }),
+                                'Reset corner radius'
+                              )
+                            }
+                          >
+                            0 mm
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      id="multi-corner-radius-slider"
+                      className="range"
+                      type="range"
+                      min={0}
+                      max={25}
+                      step={0.5}
+                      disabled={!anyUnlocked}
+                      value={sameRadius ? firstRadius : 0}
+                      onChange={(e) =>
+                        updateSelectedFrames(
+                          (f) => ({ ...f, cornerRadiusMm: Number(e.target.value) }),
+                          'Adjust corner radius',
+                          'radius:multi'
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div className="field">
+                    <span className="field-label">Aspect Ratio</span>
+                    <div className="preset-chip-grid">
+                      {FRAME_ASPECT_PRESETS.map((p) => {
+                        const isFree = p.id === 'free';
+                        const isPhoto = p.id === 'photo';
+                        return (
+                          <button
+                            key={p.id}
+                            disabled={!anyUnlocked || (isPhoto && !anyImage)}
+                            className={`ratio-btn ${sameAspect && allAspect === p.id ? 'active' : ''}`}
+                            onClick={() => setSelectedFramesAspect(p.id)}
+                          >
+                            {isFree ? 'Unlock' : p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="inspector-section">
+                  <button
+                    className="btn btn-sm btn-full"
+                    disabled={!anyImage || !anyUnlocked}
+                    onClick={clearSelectedFramesImages}
+                  >
+                    Remove Photos
+                  </button>
+                  <button
+                    className="btn btn-sm btn-danger btn-full"
+                    disabled={!anyUnlocked}
+                    onClick={deleteSelectedFrames}
+                  >
+                    <Trash2 size={13} />
+                    Delete {unlockedCount} Frame{unlockedCount === 1 ? '' : 's'}
+                  </button>
+                </div>
+              </>
+            );
+          })()
         ) : !selectedFrame ? (
           <div className="inspector-section" style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '32px 16px' }}>
             <div>Select a frame on the canvas to adjust aspect ratio, layers, rotation, and crop.</div>

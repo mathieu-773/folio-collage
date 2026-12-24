@@ -5,8 +5,9 @@
 // drops stay on the native path (Tauri drag-drop event / browser Files).
 
 export interface PointerDragPayload {
-  kind: 'photo' | 'swap';
-  id: string; // photoId or source frameId
+  kind: 'photo' | 'photos' | 'swap';
+  id: string; // photoId (or first photoId for 'photos') or source frameId
+  ids?: string[]; // populated for 'photos' multi-drag
   label: string;
 }
 

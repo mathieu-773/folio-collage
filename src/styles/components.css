@@ -513,9 +513,48 @@ input[type='number']::-webkit-outer-spin-button {
   font-variant-numeric: tabular-nums;
 }
 
-.photo-format-pill {
+.photo-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
+.photo-select-badge {
   position: absolute;
   top: 5px;
+  left: 5px;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.tray-selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-border);
+  font-size: 11px;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.tray-selection-bar-count {
+  font-weight: 600;
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.photo-format-pill {
+  position: absolute;
+  bottom: 5px;
   left: 5px;
   padding: 2px 4px;
   line-height: 1;

@@ -9,7 +9,9 @@ import {
   ImageOff,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Star,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -17,7 +19,7 @@ import { fuzzyMatch } from '@shared/fuzzy';
 import type { GroupByMode, OrientationType, PhotoItem, SortByMode } from '@shared/types';
 import { getImageUrl, loadSamplePhotosApi, uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
-import { startPointerDrag } from '../state/pointerDrag';
+import { consumeDragClickSuppression, startPointerDrag } from '../state/pointerDrag';
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -67,12 +69,20 @@ export const MediaTray: React.FC = () => {
     placePhotoInFrame,
     addFrameWithPhoto,
     searchInputRef,
+    selectedPhotoIds,
+    setSelectedPhotoIds,
+    focusedPhotoId,
+    setFocusedPhotoId,
+    setVisibleTrayPhotoIds,
+    requestDeletePhotos,
+    composeFromPhotos,
   } = useCollage();
 
   const [dragOver, setDragOver] = useState(false);
   const [trayFocus, setTrayFocus] = useState(false);
   const [trayIndex, setTrayIndex] = useState(0);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const anchorPhotoIdRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const availableYears = useMemo(() => {
@@ -214,6 +224,50 @@ export const MediaTray: React.FC = () => {
       photos: map.get(key)!,
     }));
   }, [filteredPhotos, filters.groupBy]);
+
+  const visiblePhotos = useMemo(() => {
+    const out: PhotoItem[] = [];
+    for (const grp of groups) {
+      if (!collapsedGroups[grp.key]) {
+        for (const p of grp.photos) out.push(p);
+      }
+    }
+    return out;
+  }, [groups, collapsedGroups]);
+
+  useEffect(() => {
+    setVisibleTrayPhotoIds(visiblePhotos.map((p) => p.id));
+  }, [visiblePhotos, setVisibleTrayPhotoIds]);
+
+  const selectedPhotoSet = useMemo(() => new Set(selectedPhotoIds), [selectedPhotoIds]);
+
+  const handlePhotoClick = (e: React.MouseEvent, photo: PhotoItem) => {
+    if (consumeDragClickSuppression()) return;
+    setFocusedPhotoId(photo.id);
+    const orderedIds = visiblePhotos.map((p) => p.id);
+    if (e.shiftKey && anchorPhotoIdRef.current) {
+      const a = orderedIds.indexOf(anchorPhotoIdRef.current);
+      const b = orderedIds.indexOf(photo.id);
+      if (a !== -1 && b !== -1) {
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        const range = orderedIds.slice(lo, hi + 1);
+        setSelectedPhotoIds((prev) =>
+          e.ctrlKey || e.metaKey ? Array.from(new Set([...prev, ...range])) : range
+        );
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      anchorPhotoIdRef.current = photo.id;
+      setSelectedPhotoIds((prev) =>
+        prev.includes(photo.id) ? prev.filter((id) => id !== photo.id) : [...prev, photo.id]
+      );
+      return;
+    }
+    anchorPhotoIdRef.current = photo.id;
+    setSelectedPhotoIds([photo.id]);
+  };
 
   const handleImportFiles = async (files: FileList | File[]) => {
     if (!files || files.length === 0) return;
@@ -585,6 +639,49 @@ export const MediaTray: React.FC = () => {
         </div>
       )}
 
+      {selectedPhotoIds.length > 0 && (
+        <div id="tray-selection-bar" className="tray-selection-bar">
+          <span className="tray-selection-bar-count">
+            {selectedPhotoIds.length} selected
+          </span>
+          <button
+            id="btn-tray-auto-arrange"
+            className="btn btn-sm btn-primary"
+            style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+            title="Auto-arrange selected photos into a draft layout"
+            onClick={() => {
+              const valid = selectedPhotoIds.filter((id) =>
+                photos.some((p) => p.id === id && !p.missing)
+              );
+              if (valid.length > 0) composeFromPhotos(valid);
+            }}
+          >
+            <Sparkles size={11} />
+            Auto-Arrange
+          </button>
+          <button
+            id="btn-tray-remove-selected"
+            className="btn btn-sm btn-danger"
+            style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+            title="Remove selected photos from library (Del)"
+            onClick={() => requestDeletePhotos(selectedPhotoIds)}
+          >
+            <Trash2 size={11} />
+            Remove
+          </button>
+          <button
+            id="btn-tray-clear-selection"
+            className="btn btn-ghost btn-sm btn-icon"
+            style={{ width: 20, height: 20 }}
+            title="Clear photo selection"
+            onClick={() => setSelectedPhotoIds([])}
+            aria-label="Clear photo selection"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      )}
+
       <div className="panel-scroll">
         {loadingLibrary && photos.length === 0 ? (
           <div className="tray-drop-hint">
@@ -631,17 +728,40 @@ export const MediaTray: React.FC = () => {
                   <div className="tray-grid">
                     {grp.photos.map((photo) => {
                       const usedCount = usageCounts[photo.id] || 0;
+                      const isSelected = selectedPhotoSet.has(photo.id);
+                      const isFocused =
+                        focusedPhotoId === photo.id ||
+                        (trayFocus && filteredPhotos[trayIndex]?.id === photo.id);
                       const isSpecialFormat =
                         photo.format === 'heic' || photo.format === 'heif' || photo.format === 'png' || photo.format === 'webp';
                       return (
                         <div
                           key={photo.id}
-                          className={`photo-card ${trayFocus && filteredPhotos[trayIndex]?.id === photo.id ? 'tray-focused' : ''}`}
+                          className={`photo-card ${isSelected ? 'selected' : ''} ${isFocused ? 'tray-focused' : ''}`}
                           data-photo-id={photo.id}
                           data-filename={photo.filename}
                           data-used={usedCount > 0 ? 'true' : 'false'}
+                          data-selected={isSelected ? 'true' : 'false'}
+                          onClick={(e) => handlePhotoClick(e, photo)}
                           onPointerDown={(e) => {
                             if (e.button === 0 && !photo.missing) {
+                              if (isSelected && selectedPhotoIds.length > 1) {
+                                const validIds = selectedPhotoIds.filter((id) =>
+                                  photos.some((p) => p.id === id && !p.missing)
+                                );
+                                if (validIds.length > 1) {
+                                  startPointerDrag(
+                                    {
+                                      kind: 'photos',
+                                      id: validIds[0],
+                                      ids: validIds,
+                                      label: `${validIds.length} photos`,
+                                    },
+                                    e.nativeEvent
+                                  );
+                                  return;
+                                }
+                              }
                               startPointerDrag({ kind: 'photo', id: photo.id, label: photo.filename }, e.nativeEvent);
                             }
                           }}
@@ -655,6 +775,11 @@ export const MediaTray: React.FC = () => {
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
+                            if (!selectedPhotoSet.has(photo.id)) {
+                              anchorPhotoIdRef.current = photo.id;
+                              setSelectedPhotoIds([photo.id]);
+                              setFocusedPhotoId(photo.id);
+                            }
                             setContextMenu({
                               kind: 'photo',
                               x: e.clientX,
@@ -671,6 +796,11 @@ export const MediaTray: React.FC = () => {
                           }${photo.hasEmbeddedProfile ? ' • Color-managed sRGB' : ''}`}
                         >
                           <div className="photo-thumb-wrap">
+                            {isSelected && (
+                              <span className="photo-select-badge" aria-label="Selected">
+                                <Check size={11} strokeWidth={3} />
+                              </span>
+                            )}
                             {photo.missing ? (
                               <div className="photo-missing-box">
                                 <ImageOff size={18} />

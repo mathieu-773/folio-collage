@@ -8,6 +8,7 @@ import { PageStrip } from './components/PageStrip';
 import { ProjectPicker } from './components/ProjectPicker';
 import { StatusBar } from './components/StatusBar';
 import { TopBar } from './components/TopBar';
+import { ConfirmDeletePhotosModal } from './components/modals/ConfirmDeletePhotosModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { FolderBrowserModal } from './components/modals/FolderBrowserModal';
 import { RelinkModal } from './components/modals/RelinkModal';
@@ -241,6 +242,7 @@ const StudioShell: React.FC = () => {
       <SettingsModal />
       <ShortcutsModal />
       <RelinkModal />
+      <ConfirmDeletePhotosModal />
     </div>
   );
 };

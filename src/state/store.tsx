@@ -307,6 +307,17 @@ interface CollageContextValue {
   missingPhotos: PhotoItem[];
   loadingLibrary: boolean;
   setLoadingLibrary: (v: boolean) => void;
+  selectedPhotoIds: string[];
+  setSelectedPhotoIds: React.Dispatch<React.SetStateAction<string[]>>;
+  focusedPhotoId: string | null;
+  setFocusedPhotoId: React.Dispatch<React.SetStateAction<string | null>>;
+  visibleTrayPhotoIds: string[];
+  setVisibleTrayPhotoIds: React.Dispatch<React.SetStateAction<string[]>>;
+  pendingDeletePhotoIds: string[] | null;
+  requestDeletePhotos: (ids: string[]) => void;
+  cancelDeletePhotos: () => void;
+  removePhotosFromLibrary: (photoIds: string[]) => void;
+  composeFromPhotos: (photoIds: string[], normX?: number, normY?: number) => void;
 
   // Selection & editing modes
   selectedFrameId: string | null;
@@ -459,6 +470,10 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [sourceFolders, setSourceFolders] = useState<Array<{ path: string; recursive: boolean }>>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
+  const [focusedPhotoId, setFocusedPhotoId] = useState<string | null>(null);
+  const [visibleTrayPhotoIds, setVisibleTrayPhotoIds] = useState<string[]>([]);
+  const [pendingDeletePhotoIds, setPendingDeletePhotoIds] = useState<string[] | null>(null);
 
   const [selectedFrameIds, setSelectedFrameIdsRaw] = useState<string[]>([]);
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null);
@@ -569,6 +584,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return next.length === prev.length ? prev : next;
     });
   }, [doc.frames]);
+
+  useEffect(() => {
+    const alive = new Set(photos.map((p) => p.id));
+    setSelectedPhotoIds((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.filter((id) => alive.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    setFocusedPhotoId((prev) => (prev && !alive.has(prev) ? null : prev));
+  }, [photos]);
 
   const selectedFrames = useMemo(
     () => doc.frames.filter((f) => selectedFrameIds.includes(f.id)),
@@ -1526,6 +1551,75 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   }, []);
 
+  const requestDeletePhotos = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids)).filter((id) => Boolean(photosById[id]));
+    if (unique.length === 0) return;
+    setPendingDeletePhotoIds(unique);
+  }, [photosById]);
+
+  const cancelDeletePhotos = useCallback(() => {
+    setPendingDeletePhotoIds(null);
+  }, []);
+
+  const removePhotosFromLibrary = useCallback(
+    (photoIds: string[]) => {
+      const targetSet = new Set(photoIds);
+      if (targetSet.size === 0) return;
+
+      // Clear references on every inactive page (and invalidate its cached history).
+      setPages((prevPages) =>
+        prevPages.map((pg) => {
+          if (pg.id === activePageId) return pg;
+          let changed = false;
+          const nextFrames = pg.document.frames.map((f) => {
+            if (f.image?.photoId && targetSet.has(f.image.photoId)) {
+              changed = true;
+              return { ...f, image: null };
+            }
+            return f;
+          });
+          if (!changed) return pg;
+          pageHistories.current.delete(pg.id);
+          return { ...pg, document: { ...pg.document, frames: nextFrames } };
+        })
+      );
+
+      // Clear references on active page (push undo step if any frame was affected).
+      const activeAffected = doc.frames.some(
+        (f) => f.image?.photoId && targetSet.has(f.image.photoId)
+      );
+      if (activeAffected) {
+        setHistory((prev) => {
+          const nextFrames = prev.present.frames.map((f) =>
+            f.image?.photoId && targetSet.has(f.image.photoId) ? { ...f, image: null } : f
+          );
+          return pushHistory(
+            prev,
+            { ...prev.present, frames: nextFrames },
+            targetSet.size === 1 ? 'Remove photo from library' : `Remove ${targetSet.size} photos from library`
+          );
+        });
+      }
+
+      if (editingFrameId) {
+        const ef = doc.frames.find((f) => f.id === editingFrameId);
+        if (ef?.image?.photoId && targetSet.has(ef.image.photoId)) {
+          setEditingFrameId(null);
+        }
+      }
+
+      setPhotos((prev) => prev.filter((p) => !targetSet.has(p.id)));
+      setSelectedPhotoIds((prev) => prev.filter((id) => !targetSet.has(id)));
+      setFocusedPhotoId((prev) => (prev && targetSet.has(prev) ? null : prev));
+      setPendingDeletePhotoIds(null);
+      pushToast(
+        `Removed ${targetSet.size} photo${targetSet.size === 1 ? '' : 's'} from library`,
+        'info'
+      );
+    },
+    [activePageId, doc.frames, editingFrameId, pushToast]
+  );
+
   const enterImageEdit = useCallback((frameId: string) => {
     const f = doc.frames.find((x) => x.id === frameId);
     if (!f || !f.image) return;
@@ -1874,6 +1968,54 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSelectedFrameId(id);
     },
     [commitDoc, photosById, setSelectedFrameId, settings.defaultCoverLock]
+  );
+
+  const composeFromPhotos = useCallback(
+    (photoIds: string[], normX = 0.5, normY = 0.5) => {
+      if (guardPageLocked()) return;
+      const validPhotos = photoIds
+        .map((id) => photosById[id])
+        .filter((p): p is PhotoItem => Boolean(p && !p.missing));
+      if (validPhotos.length === 0) return;
+      if (validPhotos.length === 1) {
+        addFrameWithPhoto(validPhotos[0].id, normX, normY);
+        return;
+      }
+      commitDoc((prev) => {
+        const nextSeed = prev.layoutSeed + 37;
+        const firstRadius = prev.frames[0]?.cornerRadiusMm ?? 0;
+        const sharedRadius =
+          prev.frames.length > 0 && prev.frames.every((f) => f.cornerRadiusMm === firstRadius)
+            ? firstRadius
+            : 0;
+        const res = generateSmartPhotoLayout(
+          photosToSmartSpecs(validPhotos),
+          prev.canvas,
+          nextSeed
+        );
+        const frames: Frame[] = res.slots.map((s, idx) => {
+          const pid = s.assignedPhotoId;
+          const p = pid ? photosById[pid] : undefined;
+          const raw: Frame = {
+            id: createFrameId(),
+            x: s.x,
+            y: s.y,
+            w: s.w,
+            h: s.h,
+            zIndex: idx + 1,
+            cornerRadiusMm: sharedRadius,
+            aspectLock: 'free',
+            image: pid ? createDefaultFrameImage(pid, settings.defaultCoverLock) : null,
+          };
+          return p && raw.image ? clampFrameImage(raw, prev.canvas, p.width, p.height) : raw;
+        });
+        return { ...prev, frames, layoutSeed: nextSeed, activeTemplateId: null };
+      }, `Auto-arrange ${validPhotos.length} photos`);
+      setEditingFrameId(null);
+      setSelectedFrameIdsRaw([]);
+      pushToast(`Auto-arranged ${validPhotos.length} photos into draft layout`, 'success');
+    },
+    [addFrameWithPhoto, commitDoc, guardPageLocked, photosById, pushToast, settings.defaultCoverLock]
   );
 
   const placePhotoInFrame = useCallback(
@@ -2445,6 +2587,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     missingPhotos,
     loadingLibrary,
     setLoadingLibrary,
+    selectedPhotoIds,
+    setSelectedPhotoIds,
+    focusedPhotoId,
+    setFocusedPhotoId,
+    visibleTrayPhotoIds,
+    setVisibleTrayPhotoIds,
+    pendingDeletePhotoIds,
+    requestDeletePhotos,
+    cancelDeletePhotos,
+    removePhotosFromLibrary,
+    composeFromPhotos,
 
     selectedFrameId,
     selectedFrameIds,

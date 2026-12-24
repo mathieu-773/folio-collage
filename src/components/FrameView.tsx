@@ -66,6 +66,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
     toggleFrameLock,
     deleteFrame,
     placePhotoInFrame,
+    composeFromPhotos,
     setLibrary,
     pushToast,
     setContextMenu,
@@ -180,6 +181,17 @@ export const FrameView: React.FC<FrameViewProps> = ({
       const d = (e as CustomEvent<PointerDropDetail>).detail;
       setDragTarget(false);
       if (d.targetFrameId !== frame.id) return;
+      if (d.kind === 'photos') {
+        const ids = d.ids && d.ids.length > 0 ? d.ids : [d.id];
+        if (ids.length > 1) {
+          composeFromPhotos(ids);
+        } else if (frame.locked) {
+          pushToast('Frame is locked — press P to unlock', 'warn');
+        } else {
+          placePhotoInFrame(frame.id, ids[0]);
+        }
+        return;
+      }
       if (frame.locked) {
         pushToast('Frame is locked — press P to unlock', 'warn');
         return;
@@ -193,8 +205,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
       window.removeEventListener(POINTER_DRAG_OVER_EVENT, onOver);
       window.removeEventListener(POINTER_DROP_EVENT, onDrop);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frame.id, frame.locked]);
+  }, [frame.id, frame.locked, composeFromPhotos, placePhotoInFrame, swapFrames, pushToast]);
 
   return (
     <div

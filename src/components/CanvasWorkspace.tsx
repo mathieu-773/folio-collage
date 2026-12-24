@@ -82,6 +82,7 @@ export const CanvasWorkspace: React.FC = () => {
     cancelTx,
     commitDoc,
     addFrameWithPhoto,
+    composeFromPhotos,
     setLibrary,
     setContextMenu,
     toasts,
@@ -477,17 +478,21 @@ export const CanvasWorkspace: React.FC = () => {
   useEffect(() => {
     const onDrop = (e: Event) => {
       const d = (e as CustomEvent<PointerDropDetail>).detail;
-      if (d.kind !== 'photo' || d.targetFrameId || !paperRef.current) return;
+      if ((d.kind !== 'photo' && d.kind !== 'photos') || d.targetFrameId || !paperRef.current) return;
       const rect = paperRef.current.getBoundingClientRect();
       if (d.x < rect.left || d.x > rect.right || d.y < rect.top || d.y > rect.bottom) return;
       const nx = clamp((d.x - rect.left) / Math.max(1, rect.width), 0.1, 0.9);
       const ny = clamp((d.y - rect.top) / Math.max(1, rect.height), 0.1, 0.9);
-      addFrameWithPhoto(d.id, nx, ny);
+      if (d.kind === 'photos') {
+        composeFromPhotos(d.ids && d.ids.length > 0 ? d.ids : [d.id], nx, ny);
+      } else {
+        addFrameWithPhoto(d.id, nx, ny);
+      }
     };
     window.addEventListener(POINTER_DROP_EVENT, onDrop);
     return () => window.removeEventListener(POINTER_DROP_EVENT, onDrop);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [addFrameWithPhoto, composeFromPhotos]);
 
   const handleDeskPointerDown = (e: React.PointerEvent) => {
     if (e.button === 1 || (e.button === 0 && spaceDown)) {

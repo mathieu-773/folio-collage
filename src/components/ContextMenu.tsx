@@ -49,6 +49,9 @@ export const ContextMenu: React.FC = () => {
     setActiveModal,
     placePhotoInFrame,
     addFrameWithPhoto,
+    selectedPhotoIds,
+    composeFromPhotos,
+    requestDeletePhotos,
     pushToast,
   } = useCollage();
 
@@ -412,6 +415,10 @@ export const ContextMenu: React.FC = () => {
   // Media tray photo context menu
   const photo = photosById[contextMenu.photoId];
   if (!photo) return null;
+  const inMultiSelection =
+    selectedPhotoIds.length > 1 && selectedPhotoIds.includes(photo.id);
+  const targetIds = inMultiSelection ? selectedPhotoIds : [photo.id];
+  const validTargetIds = targetIds.filter((id) => photosById[id] && !photosById[id].missing);
 
   return (
     <div
@@ -421,30 +428,47 @@ export const ContextMenu: React.FC = () => {
       style={{ left, top }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <button
-        className="ctx-item"
-        disabled={Boolean(photo.missing)}
-        onClick={() => {
-          addFrameWithPhoto(photo.id);
-          close();
-        }}
-      >
-        <span className="ctx-left">
-          <Plus size={14} /> Place in New Frame
-        </span>
-      </button>
-      <button
-        className="ctx-item"
-        disabled={!selectedFrameId || Boolean(photo.missing)}
-        onClick={() => {
-          if (selectedFrameId) placePhotoInFrame(selectedFrameId, photo.id);
-          close();
-        }}
-      >
-        <span className="ctx-left">
-          <ArrowLeftRight size={14} /> Replace Selected Frame
-        </span>
-      </button>
+      {inMultiSelection ? (
+        <button
+          className="ctx-item"
+          disabled={validTargetIds.length === 0}
+          onClick={() => {
+            composeFromPhotos(validTargetIds);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            <Sparkles size={14} /> Auto-Arrange {validTargetIds.length} Selected Photos
+          </span>
+        </button>
+      ) : (
+        <>
+          <button
+            className="ctx-item"
+            disabled={Boolean(photo.missing)}
+            onClick={() => {
+              addFrameWithPhoto(photo.id);
+              close();
+            }}
+          >
+            <span className="ctx-left">
+              <Plus size={14} /> Place in New Frame
+            </span>
+          </button>
+          <button
+            className="ctx-item"
+            disabled={!selectedFrameId || Boolean(photo.missing)}
+            onClick={() => {
+              if (selectedFrameId) placePhotoInFrame(selectedFrameId, photo.id);
+              close();
+            }}
+          >
+            <span className="ctx-left">
+              <ArrowLeftRight size={14} /> Replace Selected Frame
+            </span>
+          </button>
+        </>
+      )}
       <div className="ctx-sep" />
       <button
         className="ctx-item"
@@ -457,6 +481,22 @@ export const ContextMenu: React.FC = () => {
         <span className="ctx-left">
           <Copy size={14} /> Copy File Path
         </span>
+      </button>
+      <div className="ctx-sep" />
+      <button
+        className="ctx-item danger"
+        onClick={() => {
+          requestDeletePhotos(targetIds);
+          close();
+        }}
+      >
+        <span className="ctx-left">
+          <Trash2 size={14} />{' '}
+          {inMultiSelection
+            ? `Remove ${targetIds.length} Selected from Library…`
+            : 'Remove from Library…'}
+        </span>
+        <span className="ctx-shortcut">Del</span>
       </button>
       <div className="ctx-sep" />
       <div style={{ padding: '4px 9px', fontSize: 10.5, color: 'var(--text-muted)' }}>

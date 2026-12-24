@@ -13,6 +13,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
+import { buildSquircleCssClipPath, buildSquircleSvgPath } from '@shared/squircle';
 import type { ResizeHandle } from '@shared/snapping';
 import type { Frame } from '@shared/types';
 import { getImageUrl, uploadPhotosApi } from '../api/client';
@@ -80,6 +81,10 @@ export const FrameView: React.FC<FrameViewProps> = ({
     frame.cornerRadiusMm > 0
       ? Math.min(framePxW / 2, framePxH / 2, (frame.cornerRadiusMm / doc.canvas.widthMm) * canvasWidthPx)
       : 0;
+  const squircleClip =
+    borderRadiusPx > 0.01 ? buildSquircleCssClipPath(framePxW, framePxH, borderRadiusPx) : undefined;
+  const squirclePath =
+    borderRadiusPx > 0.01 ? buildSquircleSvgPath(framePxW, framePxH, borderRadiusPx) : undefined;
 
   const transform =
     frame.image && photo && !photo.missing
@@ -203,7 +208,6 @@ export const FrameView: React.FC<FrameViewProps> = ({
         width: `${frame.w * 100}%`,
         height: `${frame.h * 100}%`,
         zIndex: frame.zIndex,
-        borderRadius: borderRadiusPx > 0 ? `${borderRadiusPx}px` : undefined,
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
@@ -270,7 +274,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
       {/* Main clipped frame content */}
       <div
         className="frame-clip"
-        style={{ borderRadius: borderRadiusPx > 0 ? `${borderRadiusPx}px` : undefined }}
+        style={squircleClip ? { clipPath: squircleClip } : undefined}
       >
         {!frame.image ? (
           <div className="frame-empty-placeholder">
@@ -333,10 +337,24 @@ export const FrameView: React.FC<FrameViewProps> = ({
 
       {/* Crisp Frame Mode / Image Edit Mode selection ring */}
       {!fullscreen && (isSelected || isEditing) && (
-        <div
-          className={`frame-selection-ring ${isEditing ? 'editing' : ''}`}
-          style={{ borderRadius: borderRadiusPx > 0 ? `${borderRadiusPx}px` : undefined }}
-        />
+        squirclePath ? (
+          <svg
+            className={`frame-selection-svg ${isEditing ? 'editing' : ''}`}
+            viewBox={`0 0 ${framePxW} ${framePxH}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path
+              d={squirclePath}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        ) : (
+          <div className={`frame-selection-ring ${isEditing ? 'editing' : ''}`} />
+        )
       )}
 
       {/* Resize handles (Frame Mode only, hidden when locked) */}

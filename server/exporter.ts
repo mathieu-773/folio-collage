@@ -4,6 +4,7 @@ import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { computeImageTransform } from '../shared/geometry';
 import { canvasToPixels } from '../shared/presets';
+import { buildSquircleSvgPath } from '../shared/squircle';
 import type { CollageDocument, ExportOptions, Frame, PhotoItem } from '../shared/types';
 import { loadCanonicalSharp } from './imagePipeline';
 
@@ -122,12 +123,13 @@ async function renderFrameBuffer(
     }
   }
 
-  // Step 4: Apply anti-aliased SVG rounded-corner mask if cornerRadiusMm > 0
+  // Step 4: Apply anti-aliased continuous squircle corner mask if cornerRadiusMm > 0
   if (frame.cornerRadiusMm > 0.01) {
-    const rPx = Math.min(fw / 2, fh / 2, (frame.cornerRadiusMm / 25.4) * dpi);
+    const rPx = (frame.cornerRadiusMm / 25.4) * dpi;
+    const pathD = buildSquircleSvgPath(fw, fh, rPx);
     const maskSvg = Buffer.from(
       `<svg width="${fw}" height="${fh}" xmlns="http://www.w3.org/2000/svg">` +
-        `<rect x="0" y="0" width="${fw}" height="${fh}" rx="${rPx.toFixed(2)}" ry="${rPx.toFixed(2)}" fill="#ffffff"/>` +
+        `<path d="${pathD}" fill="#ffffff"/>` +
         `</svg>`
     );
     frameBuf = await sharp(frameBuf)
@@ -136,7 +138,24 @@ async function renderFrameBuffer(
       .toBuffer();
   }
 
-  return { buffer: frameBuf, left, top };
+  // Step 5: Clip overhanging frames cleanly to [0, canvasWpx] x [0, canvasHpx]
+  const visLeft = Math.max(0, left);
+  const visTop = Math.max(0, top);
+  const visRight = Math.min(canvasWpx, left + fw);
+  const visBottom = Math.min(canvasHpx, top + fh);
+  if (visRight <= visLeft || visBottom <= visTop) {
+    return null;
+  }
+  const visW = visRight - visLeft;
+  const visH = visBottom - visTop;
+  if (visW < fw || visH < fh) {
+    frameBuf = await sharp(frameBuf)
+      .extract({ left: visLeft - left, top: visTop - top, width: visW, height: visH })
+      .png({ compressionLevel: 1 })
+      .toBuffer();
+  }
+
+  return { buffer: frameBuf, left: visLeft, top: visTop };
 }
 
 export async function renderCollageExport(

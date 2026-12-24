@@ -5,3 +5,4 @@ export * from './snapping';
 export * from './templates';
 export * from './layouts';
 export * from './fuzzy';
+export * from './squircle';

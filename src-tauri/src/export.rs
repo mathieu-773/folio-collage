@@ -140,22 +140,56 @@ fn render_frame(frame: &PlanFrame) -> Result<RgbaImage, String> {
             }
         }
     }
-    if frame.corner_radius_px > 0.01 {
-        let r = frame.corner_radius_px.min(fw as f64 / 2.0).min(fh as f64 / 2.0);
-        for y in 0..frame.height {
-            for x in 0..frame.width {
-                let dx = (r - x as f64 - 0.5).max(x as f64 + 0.5 - (fw as f64 - r)).max(0.0);
-                let dy = (r - y as f64 - 0.5).max(y as f64 + 0.5 - (fh as f64 - r)).max(0.0);
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist > r {
-                    let alpha = ((r + 0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
-                    let px = out.get_pixel_mut(x, y);
-                    px.0[3] = ((px.0[3] as u32 * alpha as u32) / 255) as u8;
+    apply_squircle_mask(&mut out, frame.corner_radius_px);
+    Ok(out)
+}
+
+/// Apply an Apple-style G2/G3 continuous corner (superellipse n = 4, reach 1.6 * r)
+/// alpha mask with analytical gradient anti-aliasing matching `shared/squircle.ts`.
+fn apply_squircle_mask(out: &mut RgbaImage, corner_radius_px: f64) {
+    if corner_radius_px <= 0.01 {
+        return;
+    }
+    let fw = out.width();
+    let fh = out.height();
+    let a = (corner_radius_px * 1.6)
+        .min(fw as f64 / 2.0)
+        .min(fh as f64 / 2.0);
+    if a <= 0.5 {
+        return;
+    }
+    let a4 = a.powi(4);
+    let band = -4.0 * a.powi(3);
+    for y in 0..fh {
+        let py = y as f64 + 0.5;
+        let v = (a - py).max(py - (fh as f64 - a)).max(0.0);
+        if v <= 0.0 {
+            continue;
+        }
+        let v2 = v * v;
+        let v4 = v2 * v2;
+        let v6 = v4 * v2;
+        for x in 0..fw {
+            let px = x as f64 + 0.5;
+            let u = (a - px).max(px - (fw as f64 - a)).max(0.0);
+            if u <= 0.0 {
+                continue;
+            }
+            let u2 = u * u;
+            let u4 = u2 * u2;
+            let f = u4 + v4 - a4;
+            if f > band {
+                let grad = 4.0 * (u4 * u2 + v6).sqrt();
+                let dist = if grad > 1e-9 { f / grad } else { 0.0 };
+                if dist > -0.5 {
+                    let cov = (0.5 - dist).clamp(0.0, 1.0);
+                    let alpha = (cov * 255.0).round() as u8;
+                    let p = out.get_pixel_mut(x, y);
+                    p.0[3] = ((p.0[3] as u32 * alpha as u32) / 255) as u8;
                 }
             }
         }
     }
-    Ok(out)
 }
 
 pub fn render_plan_buffer(plan: &RenderPlan) -> Result<RgbaImage, String> {
@@ -792,4 +826,87 @@ mod webp_tests {
         assert_eq!((decoded.width(), decoded.height()), (256, 256));
     }
 }
+
+#[cfg(test)]
+mod squircle_tests {
+    use super::*;
+
+    #[test]
+    fn squircle_corners_smooth_and_fuller_than_circle() {
+        let mut img = RgbaImage::from_pixel(100, 100, Rgba([255, 0, 0, 255]));
+        apply_squircle_mask(&mut img, 20.0);
+
+        // Corner apex is clipped out, straight edge at tangent reach (32px) is fully opaque
+        assert_eq!(img.get_pixel(0, 0).0[3], 0);
+        assert_eq!(img.get_pixel(32, 0).0[3], 255);
+        assert_eq!(img.get_pixel(0, 32).0[3], 255);
+        assert_eq!(img.get_pixel(50, 50).0[3], 255);
+
+        // For n=4, a=32: pixel (5,5) center (5.5,5.5) -> u=v=26.5 -> (26.5/32)^4*2 = 0.941 < 1 (inside!)
+        // whereas plain circle r=20 center (20,20) has dist=20.51 > 20 (outside!)
+        // and pixel (4,4) center (4.5,4.5) -> u=v=27.5 -> (27.5/32)^4*2 = 1.091 > 1 (outside!)
+        assert!(img.get_pixel(5, 5).0[3] > 180, "expected (5,5) inside squircle, got alpha={}", img.get_pixel(5, 5).0[3]);
+        assert!(img.get_pixel(4, 4).0[3] < 80, "expected (4,4) outside squircle, got alpha={}", img.get_pixel(4, 4).0[3]);
+        assert_eq!(img.get_pixel(99, 0).0[3], 0);
+        assert_eq!(img.get_pixel(0, 99).0[3], 0);
+        assert_eq!(img.get_pixel(99, 99).0[3], 0);
+    }
+
+    #[test]
+    fn render_plan_clips_off_canvas_frame() {
+        let dir = std::env::temp_dir().join(format!("folio-clip-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src_path = dir.join("solid.png");
+        RgbaImage::from_pixel(40, 40, Rgba([10, 120, 240, 255]))
+            .save(&src_path)
+            .unwrap();
+
+        let plan = RenderPlan {
+            width_px: 80,
+            height_px: 60,
+            background: [255, 255, 255, 255],
+            frames: vec![
+                PlanFrame {
+                    source_path: src_path.to_string_lossy().to_string(),
+                    left: -20,
+                    top: -10,
+                    width: 60,
+                    height: 40,
+                    scaled_width: 60,
+                    scaled_height: 60,
+                    angle_deg: 0.0,
+                    pan_x: 0.0,
+                    pan_y: 0.0,
+                    corner_radius_px: 0.0,
+                    mirror: false,
+                },
+                PlanFrame {
+                    source_path: src_path.to_string_lossy().to_string(),
+                    left: 60,
+                    top: 40,
+                    width: 50,
+                    height: 40,
+                    scaled_width: 50,
+                    scaled_height: 50,
+                    angle_deg: 0.0,
+                    pan_x: 0.0,
+                    pan_y: 0.0,
+                    corner_radius_px: 0.0,
+                    mirror: false,
+                },
+            ],
+        };
+        let canvas = render_plan_buffer(&plan).expect("render clipped frames");
+        assert_eq!(canvas.dimensions(), (80, 60));
+        // Visible part of frame 1: [0..40, 0..30]
+        assert_eq!(canvas.get_pixel(0, 0).0, [10, 120, 240, 255]);
+        assert_eq!(canvas.get_pixel(39, 29).0, [10, 120, 240, 255]);
+        assert_eq!(canvas.get_pixel(45, 29).0, [255, 255, 255, 255]);
+        // Visible part of frame 2: [60..80, 40..60]
+        assert_eq!(canvas.get_pixel(79, 59).0, [10, 120, 240, 255]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 

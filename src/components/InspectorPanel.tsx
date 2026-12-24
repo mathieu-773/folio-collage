@@ -99,6 +99,9 @@ export const InspectorPanel: React.FC = () => {
     clearFrameImage,
     deleteFrame,
     clearAllFrames,
+    activeZone,
+    setActiveZone,
+    inspectorPanelRef,
   } = useCollage();
 
   const [genCount, setGenCount] = useState<number>(Math.max(2, Math.min(9, doc.frames.length || 4)));
@@ -169,8 +172,10 @@ export const InspectorPanel: React.FC = () => {
 
   return (
     <aside
+      ref={inspectorPanelRef}
       id="inspector-panel"
-      className={`inspector-panel ${ui.rightCollapsed ? 'collapsed' : ''}`}
+      className={`inspector-panel ${ui.rightCollapsed ? 'collapsed' : ''} ${activeZone === 'inspector' ? 'zone-active' : ''}`}
+      onPointerDown={() => setActiveZone('inspector')}
       aria-label="Inspector"
     >
       <div className="inspector-tabs">

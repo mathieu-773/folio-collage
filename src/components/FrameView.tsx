@@ -27,6 +27,8 @@ interface FrameViewProps {
   isSelected: boolean;
   isMultiSelected: boolean;
   isActivelyDragging: boolean;
+  hintKey?: string | null;
+  isPlacementMode?: boolean;
   onStartMove: (e: React.PointerEvent, frame: Frame) => void;
   onStartResize: (e: React.PointerEvent, frame: Frame, handle: ResizeHandle) => void;
   onStartPan: (e: React.PointerEvent, frame: Frame) => void;
@@ -43,6 +45,8 @@ export const FrameView: React.FC<FrameViewProps> = ({
   isSelected,
   isMultiSelected,
   isActivelyDragging,
+  hintKey,
+  isPlacementMode,
   onStartMove,
   onStartResize,
   onStartPan,
@@ -234,7 +238,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
-        if (isSwapCandidate) {
+        if (isPlacementMode || isSwapCandidate) {
           e.stopPropagation();
           return;
         }
@@ -384,6 +388,21 @@ export const FrameView: React.FC<FrameViewProps> = ({
                 {Math.round(transform.effectiveDpi)} DPI
               </div>
             )}
+
+          {!fullscreen && hintKey && (
+            <div
+              className={`frame-hint-overlay ${frame.locked ? 'locked' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="frame-hint-badge" data-hint-key={hintKey}>
+                {hintKey}
+              </span>
+              <span className="frame-hint-center">
+                {frame.locked ? <Lock size={22} /> : null}
+                {hintKey}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Crisp Frame Mode / Image Edit Mode selection ring */}

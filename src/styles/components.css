@@ -1294,7 +1294,11 @@ button { line-height: 1; }
 }
 .custom-size-field .input { width: 100%; }
 
-.media-panel.tray-keyboard-focus { box-shadow: inset 0 0 0 2px var(--accent-border); }
+.media-panel.tray-keyboard-focus { box-shadow: inset 0 0 0 1.5px var(--accent-border); }
+.media-panel.zone-active,
+.inspector-panel.zone-active {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
 .photo-card.tray-focused { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* ==========================================================================

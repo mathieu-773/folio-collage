@@ -250,6 +250,28 @@ function createInitialDocument(): CollageDocument {
   };
 }
 
+export type WorkspaceZone = 'tray' | 'canvas' | 'inspector';
+
+export function getOrderedFrames(frames: Frame[]): Frame[] {
+  return [...frames].sort((a, b) =>
+    Math.abs(a.y - b.y) > 0.06 ? a.y - b.y : a.x - b.x || a.zIndex - b.zIndex
+  );
+}
+
+export function frameHintKey(index: number): string | null {
+  if (index >= 0 && index <= 8) return String(index + 1);
+  if (index >= 9 && index <= 34) return String.fromCharCode('a'.charCodeAt(0) + (index - 9));
+  return null;
+}
+
+export function parseHintKey(key: string): number | null {
+  if (key.length !== 1) return null;
+  if (key >= '1' && key <= '9') return key.charCodeAt(0) - '1'.charCodeAt(0);
+  const lower = key.toLowerCase();
+  if (lower >= 'a' && lower <= 'z') return 9 + (lower.charCodeAt(0) - 'a'.charCodeAt(0));
+  return null;
+}
+
 interface CollageContextValue {
   // Document & history
   doc: CollageDocument;
@@ -335,6 +357,15 @@ interface CollageContextValue {
   startSwapMode: (frameId: string) => void;
   cancelSwapMode: () => void;
   swapFrames: (idA: string, idB: string) => void;
+  activeZone: WorkspaceZone;
+  setActiveZone: (zone: WorkspaceZone, opts?: { focusControl?: boolean }) => void;
+  inspectorPanelRef: React.RefObject<HTMLElement | null>;
+  trayAnchorPhotoIdRef: React.MutableRefObject<string | null>;
+  placementPhotoIds: string[] | null;
+  startPlacementMode: (photoIds: string[]) => void;
+  cancelPlacementMode: () => void;
+  placeIntoFrameIndex: (index: number) => void;
+  placeAsNewFrame: () => void;
   inspectorTab: 'canvas' | 'frame';
   setInspectorTab: (tab: 'canvas' | 'frame') => void;
 
@@ -478,6 +509,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [selectedFrameIds, setSelectedFrameIdsRaw] = useState<string[]>([]);
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null);
   const [swapSourceFrameId, setSwapSourceFrameId] = useState<string | null>(null);
+  const [activeZone, setActiveZoneRaw] = useState<WorkspaceZone>('canvas');
+  const [placementPhotoIds, setPlacementPhotoIds] = useState<string[] | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'canvas' | 'frame'>('canvas');
 
   const [canvasZoom, setCanvasZoom] = useState(1);
@@ -500,6 +533,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const inspectorPanelRef = useRef<HTMLElement | null>(null);
+  const trayAnchorPhotoIdRef = useRef<string | null>(null);
   const toastSeq = useRef(1);
   const doc = history.present;
 
@@ -756,6 +791,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSelectedFrameIdsRaw([]);
     setEditingFrameId(null);
     setSwapSourceFrameId(null);
+    setPlacementPhotoIds(null);
     setCanvasZoom(1);
     setCanvasPan({ x: 0, y: 0 });
   }, []);
@@ -2042,6 +2078,191 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [commitDoc, doc.frames, photosById, pushToast, setSelectedFrameId, settings.defaultCoverLock]
   );
 
+  const setActiveZone = useCallback(
+    (zone: WorkspaceZone, opts?: { focusControl?: boolean }) => {
+      setActiveZoneRaw(zone);
+      if (zone === 'tray') {
+        setUi((prev) => (prev.leftCollapsed ? { ...prev, leftCollapsed: false } : prev));
+        if (
+          opts?.focusControl &&
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement !== document.body
+        ) {
+          document.activeElement.blur();
+        }
+        setFocusedPhotoId((prev) => {
+          if (prev && visibleTrayPhotoIds.includes(prev)) return prev;
+          return visibleTrayPhotoIds[0] ?? null;
+        });
+        return;
+      }
+      if (zone === 'canvas') {
+        if (
+          opts?.focusControl &&
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement !== document.body &&
+          !document.activeElement.closest('#canvas-workspace')
+        ) {
+          document.activeElement.blur();
+        }
+        return;
+      }
+      if (zone === 'inspector') {
+        setUi((prev) => (prev.rightCollapsed ? { ...prev, rightCollapsed: false } : prev));
+        if (opts?.focusControl) {
+          window.requestAnimationFrame(() => {
+            const root = inspectorPanelRef.current;
+            if (!root) return;
+            const first = root.querySelector<HTMLElement>(
+              'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            );
+            first?.focus();
+          });
+        }
+      }
+    },
+    [visibleTrayPhotoIds]
+  );
+
+  const startPlacementMode = useCallback(
+    (photoIds: string[]) => {
+      const valid = photoIds.filter((id) => {
+        const p = photosById[id];
+        return Boolean(p && !p.missing);
+      });
+      if (valid.length === 0) {
+        pushToast('Selected photo is missing on disk', 'warn');
+        return;
+      }
+      if (doc.frames.length === 0) {
+        if (valid.length === 1) addFrameWithPhoto(valid[0]);
+        else composeFromPhotos(valid);
+        return;
+      }
+      setEditingFrameId(null);
+      setSwapSourceFrameId(null);
+      setPlacementPhotoIds(valid);
+    },
+    [addFrameWithPhoto, composeFromPhotos, doc.frames.length, photosById, pushToast]
+  );
+
+  const cancelPlacementMode = useCallback(() => {
+    setPlacementPhotoIds(null);
+  }, []);
+
+  const placeIntoFrameIndex = useCallback(
+    (index: number) => {
+      if (!placementPhotoIds || placementPhotoIds.length === 0) return;
+      if (guardPageLocked()) return;
+      const ordered = getOrderedFrames(doc.frames);
+      const target = ordered[index];
+      if (!target) return;
+      if (target.locked) {
+        pushToast(`Frame ${frameHintKey(index) ?? index + 1} is locked — press P to unlock`, 'warn');
+        return;
+      }
+      if (placementPhotoIds.length === 1) {
+        const photoId = placementPhotoIds[0];
+        placePhotoInFrame(target.id, photoId);
+        setPlacementPhotoIds(null);
+        setActiveZoneRaw('tray');
+        const curIdx = visibleTrayPhotoIds.indexOf(photoId);
+        if (curIdx !== -1 && curIdx + 1 < visibleTrayPhotoIds.length) {
+          const nextId = visibleTrayPhotoIds[curIdx + 1];
+          setFocusedPhotoId(nextId);
+          trayAnchorPhotoIdRef.current = nextId;
+        }
+        return;
+      }
+
+      const toPlace = placementPhotoIds.filter((id) => photosById[id] && !photosById[id].missing);
+      if (toPlace.length === 0) {
+        setPlacementPhotoIds(null);
+        return;
+      }
+      commitDoc((prev) => {
+        const ord = getOrderedFrames(prev.frames);
+        const slotOrder: Frame[] = [];
+        for (let i = index; i < ord.length; i++) {
+          if (!ord[i].locked) slotOrder.push(ord[i]);
+        }
+        for (let i = 0; i < index; i++) {
+          if (!ord[i].locked) slotOrder.push(ord[i]);
+        }
+        const assignMap = new Map<string, string>();
+        const overflow: string[] = [];
+        toPlace.forEach((pid, i) => {
+          if (i < slotOrder.length) assignMap.set(slotOrder[i].id, pid);
+          else overflow.push(pid);
+        });
+        let nextFrames = prev.frames.map((f) => {
+          const pid = assignMap.get(f.id);
+          if (!pid) return f;
+          const p = photosById[pid];
+          const next: Frame = {
+            ...f,
+            image: createDefaultFrameImage(pid, settings.defaultCoverLock),
+          };
+          return p ? clampFrameImage(next, prev.canvas, p.width, p.height) : next;
+        });
+        let maxZ = nextFrames.reduce((m, f) => Math.max(m, f.zIndex), 0);
+        const canvasRatio = prev.canvas.widthMm / Math.max(1, prev.canvas.heightMm);
+        overflow.forEach((pid, k) => {
+          const p = photosById[pid];
+          if (!p) return;
+          const photoRatio = p.width / Math.max(1, p.height);
+          let w = 0.28;
+          let h = (w * canvasRatio) / photoRatio;
+          if (h > 0.45) {
+            h = 0.45;
+            w = (h * photoRatio) / canvasRatio;
+          }
+          const offset = (k % 5) * 0.04;
+          const x = clamp(0.1 + offset, 0, Math.max(0, 1 - w));
+          const y = clamp(0.1 + offset, 0, Math.max(0, 1 - h));
+          const raw: Frame = {
+            id: createFrameId(),
+            x,
+            y,
+            w,
+            h,
+            zIndex: ++maxZ,
+            cornerRadiusMm: 0,
+            aspectLock: 'free',
+            image: createDefaultFrameImage(pid, settings.defaultCoverLock),
+          };
+          nextFrames.push(clampFrameImage(raw, prev.canvas, p.width, p.height));
+        });
+        return { ...prev, frames: nextFrames };
+      }, `Place ${toPlace.length} photos`);
+      setPlacementPhotoIds(null);
+      setSelectedPhotoIds([]);
+      setActiveZoneRaw('canvas');
+      pushToast(`Placed ${toPlace.length} photos`, 'success');
+    },
+    [
+      commitDoc,
+      doc.frames,
+      guardPageLocked,
+      photosById,
+      placePhotoInFrame,
+      placementPhotoIds,
+      pushToast,
+      settings.defaultCoverLock,
+      visibleTrayPhotoIds,
+    ]
+  );
+
+  const placeAsNewFrame = useCallback(() => {
+    if (!placementPhotoIds || placementPhotoIds.length === 0) return;
+    if (placementPhotoIds.length === 1) {
+      addFrameWithPhoto(placementPhotoIds[0]);
+    } else {
+      composeFromPhotos(placementPhotoIds);
+    }
+    setPlacementPhotoIds(null);
+  }, [addFrameWithPhoto, composeFromPhotos, placementPhotoIds]);
+
   const clearFrameImage = useCallback(
     (frameId: string) => {
       const target = doc.frames.find((f) => f.id === frameId);
@@ -2614,6 +2835,15 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     startSwapMode,
     cancelSwapMode,
     swapFrames,
+    activeZone,
+    setActiveZone,
+    inspectorPanelRef,
+    trayAnchorPhotoIdRef,
+    placementPhotoIds,
+    startPlacementMode,
+    cancelPlacementMode,
+    placeIntoFrameIndex,
+    placeAsNewFrame,
     inspectorTab,
     setInspectorTab,
 

@@ -5,7 +5,7 @@ import { getAspectRatioValue } from '@shared/presets';
 import { snapMoveFrame, snapResizeFrame, type ResizeHandle } from '@shared/snapping';
 import type { Frame } from '@shared/types';
 import { uploadPhotosApi } from '../api/client';
-import { useCollage } from '../state/store';
+import { frameHintKey, getOrderedFrames, useCollage } from '../state/store';
 import { FrameView } from './FrameView';
 import { POINTER_DROP_EVENT, type PointerDropDetail } from '../state/pointerDrag';
 
@@ -87,6 +87,15 @@ export const CanvasWorkspace: React.FC = () => {
     setContextMenu,
     toasts,
     pushToast,
+    activeZone,
+    setActiveZone,
+    pickerOpen,
+    activeModal,
+    pendingDeletePhotoIds,
+    placementPhotoIds,
+    cancelPlacementMode,
+    placeIntoFrameIndex,
+    placeAsNewFrame,
   } = useCollage();
 
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -95,6 +104,13 @@ export const CanvasWorkspace: React.FC = () => {
   const [spaceDown, setSpaceDown] = useState(false);
   const [activeDrag, setActiveDrag] = useState<InteractionState | null>(null);
   const movedRef = useRef(false);
+
+  const canSpacePan =
+    activeZone === 'canvas' &&
+    !pickerOpen &&
+    !activeModal &&
+    !pendingDeletePhotoIds &&
+    !placementPhotoIds;
 
   useLayoutEffect(() => {
     const el = workspaceRef.current;
@@ -110,8 +126,12 @@ export const CanvasWorkspace: React.FC = () => {
     return () => ro.disconnect();
   }, []);
 
-  // Track Space key for panning the desk
+  // Track Space key for panning the desk (only in Canvas zone without blocking overlays)
   useEffect(() => {
+    if (!canSpacePan) {
+      setSpaceDown(false);
+      return;
+    }
     const onDown = (e: KeyboardEvent) => {
       if (
         e.code === 'Space' &&
@@ -130,7 +150,7 @@ export const CanvasWorkspace: React.FC = () => {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
     };
-  }, []);
+  }, [canSpacePan]);
 
   // Fit paper comfortably inside desk padding
   const padX = 76;
@@ -436,7 +456,19 @@ export const CanvasWorkspace: React.FC = () => {
     }), 'Zoom image', `zoom:${frame.id}`);
   };
 
+  const orderedFrames = getOrderedFrames(doc.frames);
+  const frameHintMap = new Map<string, string | null>();
+  orderedFrames.forEach((f, idx) => {
+    frameHintMap.set(f.id, frameHintKey(idx));
+  });
+
   const handleFrameClick = (e: React.MouseEvent, frame: Frame) => {
+    if (placementPhotoIds && placementPhotoIds.length > 0) {
+      const idx = orderedFrames.findIndex((f) => f.id === frame.id);
+      if (idx !== -1) placeIntoFrameIndex(idx);
+      return;
+    }
+
     if (swapSourceFrameId && swapSourceFrameId !== frame.id) {
       swapFrames(swapSourceFrameId, frame.id);
       return;
@@ -491,10 +523,10 @@ export const CanvasWorkspace: React.FC = () => {
     };
     window.addEventListener(POINTER_DROP_EVENT, onDrop);
     return () => window.removeEventListener(POINTER_DROP_EVENT, onDrop);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addFrameWithPhoto, composeFromPhotos]);
 
   const handleDeskPointerDown = (e: React.PointerEvent) => {
+    if (!placementPhotoIds) setActiveZone('canvas');
     if (e.button === 1 || (e.button === 0 && spaceDown)) {
       e.preventDefault();
       setActiveDrag({
@@ -507,6 +539,10 @@ export const CanvasWorkspace: React.FC = () => {
       return;
     }
     if (e.button === 0) {
+      if (placementPhotoIds) {
+        cancelPlacementMode();
+        return;
+      }
       if (editingFrameId) exitImageEdit();
       else if (swapSourceFrameId) cancelSwapMode();
       else {
@@ -606,6 +642,7 @@ export const CanvasWorkspace: React.FC = () => {
       id="canvas-workspace"
       className={[
         'canvas-workspace',
+        activeZone === 'canvas' ? 'zone-active' : '',
         spaceDown ? 'space-ready' : '',
         activeDrag?.kind === 'pan-desk' ? 'panning' : '',
         swapSourceFrameId ? 'swap-mode' : '',
@@ -635,9 +672,50 @@ export const CanvasWorkspace: React.FC = () => {
       {/* Dimmed surround backdrop while in Image Edit Mode */}
       {editingFrameId && <div className="image-edit-dim" />}
 
+      {placementPhotoIds && placementPhotoIds.length > 0 && (() => {
+        const lastKey = frameHintKey(orderedFrames.length - 1) ?? String(orderedFrames.length);
+        const singleName =
+          placementPhotoIds.length === 1
+            ? photosById[placementPhotoIds[0]]?.filename ?? '1 photo'
+            : `${placementPhotoIds.length} photos`;
+        return (
+          <div className="placement-banner" onPointerDown={(e) => e.stopPropagation()}>
+            <span>
+              Place <strong>{singleName}</strong> — press{' '}
+              <span className="status-kbd">1</span>–<span className="status-kbd">{lastKey.toUpperCase()}</span>{' '}
+              or click a frame
+            </span>
+            {placementPhotoIds.length === 1 ? (
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => placeAsNewFrame()}
+              >
+                New Frame (N)
+              </button>
+            ) : (
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  composeFromPhotos(placementPhotoIds);
+                  cancelPlacementMode();
+                }}
+              >
+                Auto-Arrange (Enter)
+              </button>
+            )}
+            <button className="btn btn-sm" onClick={cancelPlacementMode}>
+              Cancel (Esc)
+            </button>
+          </div>
+        );
+      })()}
+
       {swapSourceFrameId && (
         <div className="swap-banner">
-          <span>Click any target frame to swap photos</span>
+          <span>
+            Click any target frame or press 1–
+            {(frameHintKey(orderedFrames.length - 1) ?? String(orderedFrames.length)).toUpperCase()} to swap photos
+          </span>
           <button
             className="btn btn-sm"
             style={{ background: 'rgba(0,0,0,0.2)', color: '#111', border: 'none' }}
@@ -693,25 +771,33 @@ export const CanvasWorkspace: React.FC = () => {
               </div>
             )}
 
-          {doc.frames.map((frame) => (
-            <FrameView
-              key={frame.id}
-              frame={frame}
-              canvasWidthPx={paperW}
-              canvasHeightPx={paperH}
-              isSelected={selectedFrameIds.includes(frame.id)}
-              isMultiSelected={selectedFrameIds.length > 1}
-              isActivelyDragging={
-                (activeDrag?.kind === 'move' && activeDrag.movingIds.includes(frame.id)) ||
-                (activeDrag?.kind === 'resize' && activeDrag.frameId === frame.id)
-              }
-              onStartMove={handleStartMove}
-              onStartResize={handleStartResize}
-              onStartPan={handleStartPan}
-              onWheelImage={handleWheelImage}
-              onFrameClick={handleFrameClick}
-            />
-          ))}
+          {doc.frames.map((frame) => {
+            const isPlacement = Boolean(placementPhotoIds && placementPhotoIds.length > 0);
+            const showSwapHint = Boolean(swapSourceFrameId && swapSourceFrameId !== frame.id);
+            const hintKey =
+              isPlacement || showSwapHint ? (frameHintMap.get(frame.id) ?? null) : null;
+            return (
+              <FrameView
+                key={frame.id}
+                frame={frame}
+                canvasWidthPx={paperW}
+                canvasHeightPx={paperH}
+                isSelected={selectedFrameIds.includes(frame.id)}
+                isMultiSelected={selectedFrameIds.length > 1}
+                isActivelyDragging={
+                  (activeDrag?.kind === 'move' && activeDrag.movingIds.includes(frame.id)) ||
+                  (activeDrag?.kind === 'resize' && activeDrag.frameId === frame.id)
+                }
+                hintKey={hintKey}
+                isPlacementMode={isPlacement}
+                onStartMove={handleStartMove}
+                onStartResize={handleStartResize}
+                onStartPan={handleStartPan}
+                onWheelImage={handleWheelImage}
+                onFrameClick={handleFrameClick}
+              />
+            );
+          })}
 
           {/* Visual snapping guides + mm spacing badges */}
           {snapGuides.length > 0 && (

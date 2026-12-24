@@ -4,65 +4,66 @@ import { useCollage } from '../../state/store';
 
 const GROUPS = [
   {
-    title: 'Frame Mode',
+    title: 'Focus Zones (Lazygit-style)',
     rows: [
-      ['h / j / k / l  or  Arrows', 'Nudge frame (2 mm)'],
-      ['Shift + hjkl / Arrows', 'Fine nudge (0.5 mm)'],
-      ['Drag + Hold Shift / Ctrl', 'Bypass snap & gutter'],
-      ['Alt + Click', 'Cycle buried overlapping frames'],
-      ['Alt + drag frame', 'Swap photos with target frame'],
-      ['Tab / Shift + Tab', 'Cycle frame selection'],
-      ['p', 'Pin / lock frame (no move, resize, delete)'],
-      ['w', 'Flip orientation W ↔ H'],
-      ['x', 'Swap photo with another frame'],
-      ['[ / ]  or  PgDn / PgUp', 'Send backward / Bring forward'],
-      ['{ / }  or  End / Home', 'Send to back / Bring to front'],
-      ['Ctrl + C / X / V', 'Copy / cut / paste frame'],
-      ['Ctrl + D', 'Duplicate frame'],
-      ['Del / Backspace', 'Delete frame'],
+      ['1  or  t', 'Focus Library (Media Tray)'],
+      ['2', 'Focus Canvas'],
+      ['3', 'Focus Inspector'],
+      ['Ctrl + 1 / 2 / 3', 'Jump zone from inside any input'],
+      ['/', 'Fuzzy search Library (Enter jumps to photo)'],
+      ['Esc', 'Back out: modal → edit → zone → selection'],
     ],
   },
   {
-    title: 'Image Crop Mode',
+    title: 'Library & Numbered Placement',
+    rows: [
+      ['h / j / k / l  or  Arrows', 'Move photo cursor'],
+      ['Shift + hjkl / Arrows', 'Extend photo range selection'],
+      ['Space', 'Toggle photo selection'],
+      ['Ctrl + A', 'Select all visible photos'],
+      ['Enter', 'Show frame hint keys (1–9, a–z) & place'],
+      ['Del / Backspace', 'Remove selected photos (with warning)'],
+      ['o', 'Open folder'],
+    ],
+  },
+  {
+    title: 'Canvas & Frame Mode',
+    rows: [
+      ['Ctrl + A', 'Select all frames (batch inspector)'],
+      ['Shift / Ctrl + Click', 'Toggle multi-frame selection'],
+      ['Drag empty desk', 'Marquee box-select frames'],
+      ['h / j / k / l  or  Arrows', 'Nudge frame(s) (2 mm, past page edge)'],
+      ['Shift + hjkl / Arrows', 'Fine nudge (0.5 mm)'],
+      ['Alt + hjkl / Arrows', 'Resize selected frame (Shift = 1 mm)'],
+      ['Shift + N', 'Add empty frame'],
+      ['Tab / Shift + Tab', 'Cycle frames in reading order'],
+      ['p', 'Pin / lock selected frame(s)'],
+      ['w', 'Flip orientation W ↔ H'],
+      ['x', 'Swap photo (click or press 1–9 / a–z)'],
+      ['[ / ]  or  PgDn / PgUp', 'Send backward / Bring forward'],
+      ['{ / }  or  End / Home', 'Send to back / Bring to front'],
+      ['Ctrl + C / X / V / D', 'Copy / cut / paste / duplicate frame(s)'],
+      ['Del / Backspace', 'Delete selected frame(s)'],
+    ],
+  },
+  {
+    title: 'Image Crop Mode & Workspace',
     rows: [
       ['Double-click  or  i  or  Enter', 'Enter / Exit crop mode'],
-      ['Drag / Scroll wheel', 'Pan / Zoom inner photo'],
-      ['h / j / k / l  or  Arrows', 'Pan inner photo'],
+      ['Drag / Scroll / hjkl', 'Pan / Zoom inner photo'],
       ['r  /  Shift + r', 'Rotate +90° / −90°'],
       ['b', 'Mirror photo in frame'],
       ['c', 'Reset / Auto-Fit photo'],
-      ['n / m  (or - / +)', 'Zoom out / in (photo in edit mode, canvas otherwise)'],
-      ['Del / Backspace', 'Remove photo from frame'],
-      ['Esc', 'Exit crop mode'],
-    ],
-  },
-  {
-    title: 'Layout & Workspace',
-    rows: [
-      ['s', 'Shuffle harmonious layout'],
-      ['a', 'Smart Compose (ratios + ratings)'],
-      ['g', 'Toggle magnetic snapping'],
-      ['u', 'Toggle Hide used photos'],
-      ['/', 'Focus fuzzy media search'],
-      ['T, then h/j/k/l + Enter', 'Navigate media tray, place photo'],
+      ['n / m  (or - / +)', 'Zoom out / in'],
+      ['s  /  a', 'Shuffle layout / Smart Compose'],
+      ['g  /  u', 'Toggle snap / Hide used photos'],
       ['Alt + Left / Right', 'Previous / next page'],
-      ['Space + Drag', 'Pan canvas desk'],
-      ['0', 'Reset canvas zoom to fit'],
-      ['f', 'Fullscreen preview'],
+      ['Space + Drag (Canvas)', 'Pan canvas desk'],
+      ['0  /  f', 'Fit page / Fullscreen preview'],
       [',  /  .', 'Toggle Left / Right panel'],
-    ],
-  },
-  {
-    title: 'History & Files',
-    rows: [
-      ['Ctrl + Z', 'Undo'],
-      ['Ctrl + Shift + Z  /  Ctrl + Y', 'Redo'],
-      ['Ctrl + P  /  Ctrl + O', 'Open projects'],
-      ['Ctrl + S', 'Save now (autosaved)'],
-      ['Ctrl + E', 'Export high-res collage'],
-      ['Ctrl + ,', 'Open settings'],
-      ['?  (CH: Shift + \')', 'Toggle this help sheet'],
-      ['Esc', 'Close dialog / cancel mode'],
+      ['Ctrl + Z / Shift+Z / Y', 'Undo / Redo'],
+      ['Ctrl + P / O / S / E', 'Projects / Save / Export'],
+      ['Ctrl + ,  /  ?', 'Settings / This help sheet'],
     ],
   },
 ];
@@ -96,7 +97,7 @@ export const ShortcutsModal: React.FC = () => {
               <div key={g.title}>
                 <h4 className="shortcut-group-title">{g.title}</h4>
                 {g.rows.map(([keys, desc]) => (
-                  <div key={desc} className="shortcut-row">
+                  <div key={`${g.title}:${desc}`} className="shortcut-row">
                     <span style={{ color: 'var(--text-secondary)' }}>{desc}</span>
                     <span className="shortcut-key">{keys}</span>
                   </div>

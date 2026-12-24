@@ -76,13 +76,13 @@ export const MediaTray: React.FC = () => {
     setVisibleTrayPhotoIds,
     requestDeletePhotos,
     composeFromPhotos,
+    activeZone,
+    setActiveZone,
+    trayAnchorPhotoIdRef,
   } = useCollage();
 
   const [dragOver, setDragOver] = useState(false);
-  const [trayFocus, setTrayFocus] = useState(false);
-  const [trayIndex, setTrayIndex] = useState(0);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const anchorPhotoIdRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const availableYears = useMemo(() => {
@@ -245,8 +245,8 @@ export const MediaTray: React.FC = () => {
     if (consumeDragClickSuppression()) return;
     setFocusedPhotoId(photo.id);
     const orderedIds = visiblePhotos.map((p) => p.id);
-    if (e.shiftKey && anchorPhotoIdRef.current) {
-      const a = orderedIds.indexOf(anchorPhotoIdRef.current);
+    if (e.shiftKey && trayAnchorPhotoIdRef.current) {
+      const a = orderedIds.indexOf(trayAnchorPhotoIdRef.current);
       const b = orderedIds.indexOf(photo.id);
       if (a !== -1 && b !== -1) {
         const lo = Math.min(a, b);
@@ -259,13 +259,13 @@ export const MediaTray: React.FC = () => {
       }
     }
     if (e.ctrlKey || e.metaKey) {
-      anchorPhotoIdRef.current = photo.id;
+      trayAnchorPhotoIdRef.current = photo.id;
       setSelectedPhotoIds((prev) =>
         prev.includes(photo.id) ? prev.filter((id) => id !== photo.id) : [...prev, photo.id]
       );
       return;
     }
-    anchorPhotoIdRef.current = photo.id;
+    trayAnchorPhotoIdRef.current = photo.id;
     setSelectedPhotoIds([photo.id]);
   };
 
@@ -309,56 +309,10 @@ export const MediaTray: React.FC = () => {
     }
   };
 
-  // Keyboard tray navigation: T focuses the tray, h/j/k/l or arrows move,
-  // Enter places into the selected frame (or adds a frame), Esc leaves.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const editing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-      if (editing || e.metaKey || e.ctrlKey) return;
-      const key = e.key.toLowerCase();
-      if (!trayFocus) {
-        if (key === 't') {
-          e.preventDefault();
-          if (ui.leftCollapsed) updateUi({ leftCollapsed: false });
-          setTrayFocus(true);
-          setTrayIndex(0);
-        }
-        return;
-      }
-      const cols = 2;
-      const move = (d: number) => {
-        e.preventDefault();
-        setTrayIndex((i) => Math.max(0, Math.min(filteredPhotos.length - 1, i + d)));
-      };
-      if (key === 'escape' || key === 't') { e.preventDefault(); setTrayFocus(false); }
-      else if (key === 'h' || e.key === 'ArrowLeft') move(-1);
-      else if (key === 'l' || e.key === 'ArrowRight') move(1);
-      else if (key === 'j' || e.key === 'ArrowDown') move(cols);
-      else if (key === 'k' || e.key === 'ArrowUp') move(-cols);
-      else if (e.key === 'Enter') {
-        e.preventDefault();
-        const photo = filteredPhotos[trayIndex];
-        if (photo && !photo.missing) {
-          if (selectedFrameId) placePhotoInFrame(selectedFrameId, photo.id);
-          else addFrameWithPhoto(photo.id);
-        }
-      } else {
-        return;
-      }
-      e.stopPropagation();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [trayFocus, trayIndex, filteredPhotos, selectedFrameId, placePhotoInFrame, addFrameWithPhoto, ui.leftCollapsed, updateUi]);
-
-  useEffect(() => {
-    if (!trayFocus) return;
-    const photo = filteredPhotos[trayIndex];
-    if (photo) {
-      document.querySelector(`[data-photo-id="${photo.id}"]`)?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [trayFocus, trayIndex, filteredPhotos]);
+    if (activeZone !== 'tray' || !focusedPhotoId) return;
+    document.querySelector(`[data-photo-id="${focusedPhotoId}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [activeZone, focusedPhotoId]);
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -369,8 +323,9 @@ export const MediaTray: React.FC = () => {
   return (
     <aside
       id="media-tray-panel"
-      className={`media-panel ${ui.leftCollapsed ? 'collapsed' : ''} ${dragOver ? 'drag-over' : ''} ${trayFocus ? 'tray-keyboard-focus' : ''}`}
+      className={`media-panel ${ui.leftCollapsed ? 'collapsed' : ''} ${dragOver ? 'drag-over' : ''} ${activeZone === 'tray' ? 'zone-active tray-keyboard-focus' : ''}`}
       style={{ '--tray-width': `${ui.trayWidth}px` } as React.CSSProperties}
+      onPointerDown={() => setActiveZone('tray')}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -729,9 +684,7 @@ export const MediaTray: React.FC = () => {
                     {grp.photos.map((photo) => {
                       const usedCount = usageCounts[photo.id] || 0;
                       const isSelected = selectedPhotoSet.has(photo.id);
-                      const isFocused =
-                        focusedPhotoId === photo.id ||
-                        (trayFocus && filteredPhotos[trayIndex]?.id === photo.id);
+                      const isFocused = activeZone === 'tray' && focusedPhotoId === photo.id;
                       const isSpecialFormat =
                         photo.format === 'heic' || photo.format === 'heif' || photo.format === 'png' || photo.format === 'webp';
                       return (
@@ -776,7 +729,7 @@ export const MediaTray: React.FC = () => {
                           onContextMenu={(e) => {
                             e.preventDefault();
                             if (!selectedPhotoSet.has(photo.id)) {
-                              anchorPhotoIdRef.current = photo.id;
+                              trayAnchorPhotoIdRef.current = photo.id;
                               setSelectedPhotoIds([photo.id]);
                               setFocusedPhotoId(photo.id);
                             }

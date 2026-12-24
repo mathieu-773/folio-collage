@@ -14,6 +14,7 @@ image = { version = "0.25", features = ["jpeg", "png", "webp", "tiff"] }
 moxcms = "0.9"
 kamadak-exif = "0.6"
 zip = { version = "2", features = ["deflate"] }
+jpeg-encoder = "0.7"
 tauri-plugin-dialog = "2"
 libc = "0.2"
 # Linux-first (Mathieu's decision): libheif-rs against system libheif.

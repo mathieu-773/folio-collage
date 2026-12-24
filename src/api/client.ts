@@ -220,6 +220,7 @@ export async function exportCollageApi(
     const res = await invoke<{ savedPath: string; widthPx: number; heightPx: number }>('export_plan', {
       plan, outPath, format: options.format, quality: options.quality, dpi,
       pageWidthMm: document.canvas.widthMm, pageHeightMm: document.canvas.heightMm,
+      chromaSubsampling: options.chromaSubsampling,
     });
     return { savedPath: res.savedPath, filename: res.savedPath.split('/').pop(), widthPx: res.widthPx, heightPx: res.heightPx };
   }
@@ -386,6 +387,7 @@ export async function exportBatchApi(
     const res = await invoke<{ savedPath: string; pageCount: number }>('export_batch', {
       plans, outPath, format: options.format, quality: options.quality, dpi,
       pageWidthMm: first?.widthMm ?? 297, pageHeightMm: first?.heightMm ?? 210,
+      chromaSubsampling: options.chromaSubsampling,
     });
     return { savedPath: res.savedPath, filename: res.savedPath.split('/').pop(), pageCount: res.pageCount };
   }

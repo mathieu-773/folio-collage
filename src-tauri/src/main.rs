@@ -911,14 +911,29 @@ fn srgb_icc() -> Option<Vec<u8>> {
     ColorProfile::new_srgb().encode().ok()
 }
 
-fn encode_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
-    let rgb = DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+fn encode_jpeg(
+    img: &RgbaImage,
+    quality: u8,
+    chroma_subsampling: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let w = u16::try_from(img.width())
+        .map_err(|_| format!("JPEG width {} exceeds 65535", img.width()))?;
+    let h = u16::try_from(img.height())
+        .map_err(|_| format!("JPEG height {} exceeds 65535", img.height()))?;
     let mut buf: Vec<u8> = Vec::new();
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100));
+    let mut enc = jpeg_encoder::Encoder::new(&mut buf, quality.clamp(1, 100));
+    let sampling = if chroma_subsampling == Some("4:2:0") {
+        jpeg_encoder::SamplingFactor::R_4_2_0
+    } else {
+        jpeg_encoder::SamplingFactor::R_4_4_4
+    };
+    enc.set_sampling_factor(sampling);
     if let Some(icc) = srgb_icc() {
-        let _ = enc.set_icc_profile(icc);
+        let _ = enc.add_icc_profile(&icc);
     }
-    enc.encode_image(&DynamicImage::ImageRgb8(rgb)).map_err(|e| e.to_string())?;
+    // render_plan_buffer has already composited alpha onto background; ColorType::Rgba ignores alpha and writes 3-component YCbCr without cloning/converting the full-res canvas.
+    enc.encode(img.as_raw(), w, h, jpeg_encoder::ColorType::Rgba)
+        .map_err(|e| e.to_string())?;
     Ok(buf)
 }
 
@@ -1153,10 +1168,11 @@ fn encode_export(
     dpi: f64,
     page_w_mm: f64,
     page_h_mm: f64,
+    chroma_subsampling: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let mut buf: Vec<u8> = Vec::new();
     match format {
-        "jpeg" | "jpg" => Ok(jpeg_set_dpi(encode_jpeg(img, quality)?, dpi)),
+        "jpeg" | "jpg" => Ok(jpeg_set_dpi(encode_jpeg(img, quality, chroma_subsampling)?, dpi)),
         "png" => {
             let mut enc = image::codecs::png::PngEncoder::new(&mut buf);
             if let Some(icc) = srgb_icc() {
@@ -1215,7 +1231,7 @@ fn encode_export(
             Ok(tiff_set_dpi(buf, dpi))
         }
         "pdf" => {
-            let jpeg = jpeg_set_dpi(encode_jpeg(img, quality.max(92))?, dpi);
+            let jpeg = jpeg_set_dpi(encode_jpeg(img, quality.max(92), Some("4:4:4"))?, dpi);
             Ok(make_pdf(&jpeg, img.width(), img.height(), page_w_mm, page_h_mm))
         }
         other => Err(format!("Unsupported export format: {other}")),
@@ -1301,9 +1317,18 @@ fn export_plan(
     dpi: f64,
     page_width_mm: f64,
     page_height_mm: f64,
+    chroma_subsampling: Option<String>,
 ) -> Result<ExportResult, String> {
     let img = render_plan_buffer(&plan)?;
-    let bytes = encode_export(&img, &format, quality, dpi, page_width_mm, page_height_mm)?;
+    let bytes = encode_export(
+        &img,
+        &format,
+        quality,
+        dpi,
+        page_width_mm,
+        page_height_mm,
+        chroma_subsampling.as_deref(),
+    )?;
     let dest = PathBuf::from(&out_path);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1343,6 +1368,7 @@ fn export_batch(
     dpi: f64,
     page_width_mm: f64,
     page_height_mm: f64,
+    chroma_subsampling: Option<String>,
 ) -> Result<BatchResult, String> {
     let dest = PathBuf::from(&out_path);
     if let Some(parent) = dest.parent() {
@@ -1357,7 +1383,15 @@ fn export_batch(
         let img = render_plan_buffer(&page.plan)?;
         let pw = page.page_width_mm.unwrap_or(page_width_mm);
         let ph = page.page_height_mm.unwrap_or(page_height_mm);
-        let bytes = encode_export(&img, &format, quality, dpi, pw, ph)?;
+        let bytes = encode_export(
+            &img,
+            &format,
+            quality,
+            dpi,
+            pw,
+            ph,
+            chroma_subsampling.as_deref(),
+        )?;
         let entry = format!("{:02}-{}.{}", i + 1, sanitize_name(&page.name), ext);
         zip.start_file(entry, options).map_err(|e| e.to_string())?;
         zip.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -2023,9 +2057,40 @@ mod dpi_tests {
         RgbaImage::from_pixel(16, 12, Rgba([200, 30, 30, 255]))
     }
 
+    fn jpeg_sof_sampling_factors(bytes: &[u8]) -> Vec<u8> {
+        assert!(bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8, "SOI marker");
+        let mut pos = 2usize;
+        while pos + 4 <= bytes.len() {
+            assert_eq!(bytes[pos], 0xFF, "expected marker prefix at {pos}");
+            while pos < bytes.len() && bytes[pos] == 0xFF {
+                pos += 1;
+            }
+            if pos >= bytes.len() {
+                break;
+            }
+            let marker = bytes[pos];
+            pos += 1;
+            if marker == 0xD9 || marker == 0xDA {
+                break; // EOI or SOS (entropy data follows)
+            }
+            if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+                continue; // standalone markers
+            }
+            let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
+            assert!(seg_len >= 2 && pos + seg_len <= bytes.len(), "valid segment length");
+            let payload = &bytes[pos + 2..pos + seg_len];
+            if marker == 0xC0 || marker == 0xC2 {
+                let ncomp = payload[5] as usize;
+                return (0..ncomp).map(|i| payload[6 + i * 3 + 1]).collect();
+            }
+            pos += seg_len;
+        }
+        panic!("SOF0/SOF2 marker not found in JPEG");
+    }
+
     #[test]
     fn jpeg_has_jfif_density_300() {
-        let b = encode_export(&test_img(), "jpeg", 90, 300.0, 297.0, 210.0).unwrap();
+        let b = encode_export(&test_img(), "jpeg", 90, 300.0, 297.0, 210.0, None).unwrap();
         assert_eq!(&b[0..2], &[0xFF, 0xD8]);
         let pos = b.windows(5).position(|w| w == b"JFIF\0").expect("JFIF APP0");
         assert_eq!(b[pos + 7], 1, "units = dots per inch");
@@ -2036,8 +2101,33 @@ mod dpi_tests {
     }
 
     #[test]
+    fn jpeg_chroma_444_vs_420() {
+        let img = test_img();
+        let b444 =
+            encode_export(&img, "jpeg", 92, 300.0, 297.0, 210.0, Some("4:4:4")).unwrap();
+        let b420 =
+            encode_export(&img, "jpeg", 92, 300.0, 297.0, 210.0, Some("4:2:0")).unwrap();
+
+        assert_eq!(jpeg_sof_sampling_factors(&b444), vec![0x11, 0x11, 0x11]);
+        assert_eq!(jpeg_sof_sampling_factors(&b420), vec![0x22, 0x11, 0x11]);
+
+        for b in [&b444, &b420] {
+            let pos = b.windows(5).position(|w| w == b"JFIF\0").expect("JFIF APP0");
+            assert_eq!(b[pos + 7], 1, "units = dots per inch");
+            assert_eq!(u16::from_be_bytes([b[pos + 8], b[pos + 9]]), 300);
+            assert_eq!(u16::from_be_bytes([b[pos + 10], b[pos + 11]]), 300);
+            assert!(
+                b.windows(12).any(|w| w == b"ICC_PROFILE\0"),
+                "embedded sRGB ICC profile"
+            );
+            let decoded = image::load_from_memory(b).expect("valid JPEG");
+            assert_eq!((decoded.width(), decoded.height()), (img.width(), img.height()));
+        }
+    }
+
+    #[test]
     fn png_has_phys_chunk_300dpi() {
-        let b = encode_export(&test_img(), "png", 90, 300.0, 297.0, 210.0).unwrap();
+        let b = encode_export(&test_img(), "png", 90, 300.0, 297.0, 210.0, None).unwrap();
         let pos = b.windows(4).position(|w| w == b"pHYs").expect("pHYs chunk");
         let ppm = u32::from_be_bytes(b[pos + 4..pos + 8].try_into().unwrap());
         assert_eq!(ppm, 11811); // 300 / 0.0254
@@ -2049,7 +2139,7 @@ mod dpi_tests {
 
     #[test]
     fn tiff_has_resolution_tags_300() {
-        let b = encode_export(&test_img(), "tiff", 90, 300.0, 297.0, 210.0).unwrap();
+        let b = encode_export(&test_img(), "tiff", 90, 300.0, 297.0, 210.0, None).unwrap();
         let le = &b[0..2] == b"II";
         let u16at = |o: usize| {
             let v = [b[o], b[o + 1]];
@@ -2094,8 +2184,8 @@ mod webp_tests {
             let clamp = |v: i32| v.clamp(0, 255) as u8;
             *p = Rgba([clamp(x as i32 + n), clamp(y as i32 + n), clamp((x + y) as i32 / 2 + n), 255]);
         }
-        let lossy = encode_export(&img, "webp", 80, 300.0, 100.0, 100.0).unwrap();
-        let lossless = encode_export(&img, "webp", 100, 300.0, 100.0, 100.0).unwrap();
+        let lossy = encode_export(&img, "webp", 80, 300.0, 100.0, 100.0, None).unwrap();
+        let lossless = encode_export(&img, "webp", 100, 300.0, 100.0, 100.0, None).unwrap();
         assert_eq!(&lossy[0..4], b"RIFF");
         assert_eq!(&lossy[8..12], b"WEBP");
         #[cfg(feature = "webp-lossy")]

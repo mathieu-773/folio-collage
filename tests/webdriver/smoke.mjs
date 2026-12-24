@@ -204,6 +204,128 @@ try {
     await keys('\uE00C'); // Escape
     await sleep(500);
   });
+
+  await test('Page Format picker separates presets from custom and has no orientation duplicates', async () => {
+    await click(await el('#tab-inspector-canvas'));
+    await sleep(200);
+    const presetCheck = await exec(`
+      const sel = document.querySelector('#canvas-preset-select');
+      if (!sel) return { ok: false, reason: 'missing select' };
+      const opts = [...sel.querySelectorAll('option')].map(o => o.textContent || '');
+      const bad = opts.filter(t => /landscape|portrait/i.test(t));
+      return { ok: opts.length > 0 && bad.length === 0, count: opts.length, bad };
+    `);
+    assert(presetCheck.ok, `Preset select check failed: ${JSON.stringify(presetCheck)}`);
+
+    await click(await el('#page-mode-custom'));
+    await waitFor(async () =>
+      (await exec(`return !!document.querySelector('#canvas-custom-w') && !!document.querySelector('#canvas-custom-h')`)),
+      'custom size inputs');
+
+    await click(await el('#page-mode-presets'));
+    await waitFor(async () =>
+      (await exec(`return !!document.querySelector('#canvas-preset-select')`)),
+      'preset select restored');
+  });
+
+  await test('multi-select frames, batch inspector, and squircle corner radius', async () => {
+    await keys('2');
+    await sleep(150);
+    await ctrlKey('a');
+    await sleep(250);
+    const state = await exec(`
+      const n = document.querySelectorAll('[data-frame-id]').length;
+      const tabText = document.querySelector('#tab-inspector-frame')?.textContent || '';
+      const hasInnerImage = document.querySelector('#inspector-panel')?.innerText.includes('Inner Image') || false;
+      const hasMultiSlider = !!document.querySelector('#multi-corner-radius-slider');
+      return { n, tabText, hasInnerImage, hasMultiSlider };
+    `);
+    assert(state.n >= 2, `Expected >=2 frames, got ${state.n}`);
+    assert(state.tabText.includes(`Frames (${state.n})`), `Expected tab 'Frames (${state.n})', got '${state.tabText}'`);
+    assert(!state.hasInnerImage, 'Batch inspector should hide Inner Image crop controls');
+    assert(state.hasMultiSlider, 'Missing #multi-corner-radius-slider');
+
+    const clips = await exec(`
+      const slider = document.querySelector('#multi-corner-radius-slider');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(slider, '8');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new Event('change', { bubbles: true }));
+      return new Promise(resolve => setTimeout(() => {
+        const vals = [...document.querySelectorAll('.frame-clip')].map(el => el.style.clipPath || '');
+        resolve(vals);
+      }, 150));
+    `);
+    assert(clips.length === state.n, `Expected ${state.n} .frame-clip elements, got ${clips.length}`);
+    assert(clips.every((c) => c.startsWith('polygon(')), `Expected squircle polygon() clip-path, got ${JSON.stringify(clips)}`);
+  });
+
+  await test('off-canvas hjkl nudging and page-edge clipping preview', async () => {
+    const leftId = await exec(`
+      const frames = [...document.querySelectorAll('[data-frame-id]')];
+      frames.sort((a, b) => parseFloat(a.style.left || '0') - parseFloat(b.style.left || '0'));
+      return frames[0]?.dataset.frameId || null;
+    `);
+    assert(leftId, 'No frame found to nudge');
+    await click(await el(`[data-frame-id="${leftId}"]`));
+    await sleep(150);
+    await keys('h'.repeat(25));
+    await sleep(250);
+    const nudgeState = await exec(`
+      const f = document.querySelector('[data-frame-id="${leftId}"]');
+      const clip = f?.querySelector('.frame-page-clip');
+      return { left: parseFloat(f?.style.left || '0'), clipPath: clip?.style.clipPath || '' };
+    `);
+    assert(nudgeState.left < 0, `Expected negative left after nudging off-canvas, got ${nudgeState.left}`);
+    assert(nudgeState.clipPath.startsWith('inset('), `Expected inset() clip-path on overhang, got '${nudgeState.clipPath}'`);
+
+    await ctrlKey('z');
+    await sleep(200);
+  });
+
+  await test('library keyboard zone, numbered frame placement hints, and safe delete confirmation', async () => {
+    await keys('1');
+    await sleep(200);
+    const trayState = await exec(`
+      return {
+        zoneActive: !!document.querySelector('#media-tray-panel.zone-active'),
+        searchFocused: document.activeElement?.id === 'media-search-input',
+        focusedPhoto: !!document.querySelector('.photo-card.tray-focused'),
+      };
+    `);
+    assert(trayState.zoneActive, 'Expected #media-tray-panel.zone-active after pressing 1');
+    assert(!trayState.searchFocused, 'Pressing 1 should focus photos, not search input');
+    assert(trayState.focusedPhoto, 'Expected a focused photo card in Library zone');
+
+    await keys('\uE007'); // Enter -> Placement Mode
+    await waitFor(async () =>
+      (await exec(`return !!document.querySelector('.placement-banner') && document.querySelectorAll('.frame-hint-badge').length >= 1`)),
+      'placement banner and hint badges');
+    await saveShot('webkit_placement_hints.png');
+
+    await keys('1'); // Place photo into frame 1
+    await waitFor(async () =>
+      (await exec(`return !document.querySelector('.placement-banner') && document.querySelectorAll('.frame-hint-badge').length === 0`)),
+      'placement mode closed after pressing 1');
+
+    const usedCard = await el('.photo-card[data-used="true"]');
+    await click(usedCard);
+    await sleep(150);
+    await keys('\uE017'); // Delete
+    await waitFor(async () =>
+      (await exec(`return !!document.querySelector('#confirm-delete-photos-modal')`)),
+      'confirm delete photos modal');
+    const modalText = await exec(`return document.querySelector('#confirm-delete-photos-modal')?.innerText || ''`);
+    assert(modalText.includes('currently in use'), `Expected in-use warning in modal, got: ${modalText}`);
+    assert(modalText.includes('empty frames'), `Expected 'empty frames' explanation in modal, got: ${modalText}`);
+
+    await keys('\uE00C'); // Escape cancels
+    await waitFor(async () =>
+      (await exec(`return !document.querySelector('#confirm-delete-photos-modal')`)),
+      'confirm delete modal closed on Esc');
+    const photoCount = await exec(`return document.querySelectorAll('.photo-card').length`);
+    assert(photoCount === 9, `Expected 9 photos remaining after Esc, got ${photoCount}`);
+  });
 } finally {
   if (session) await wd('DELETE', `/session/${session}`).catch(() => {});
   driver.kill();

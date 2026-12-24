@@ -29,6 +29,8 @@ import {
   FRAME_ASPECT_PRESETS,
   RATIO_COMBO_PRESETS,
   canvasToPixels,
+  formatActualAspectRatio,
+  matchCanvasPreset,
   mmToUnit,
   unitToMm,
 } from '@shared/presets';
@@ -92,7 +94,7 @@ export const InspectorPanel: React.FC = () => {
   } = useCollage();
 
   const [genCount, setGenCount] = useState<number>(Math.max(2, Math.min(9, doc.frames.length || 4)));
-  const [customSize, setCustomSize] = useState(false);
+  const [pageMode, setPageMode] = useState<'presets' | 'custom' | null>(null);
   const [templateFilter, setTemplateFilter] = useState<'all' | '1-3' | '4' | '5-6' | '7+' | 'overlap'>('all');
   const ALLOWED_RATIO_OPTIONS: Array<{ id: string; label: string; value: number }> = [
     { id: '4:3', label: '4:3', value: 4 / 3 },
@@ -198,112 +200,179 @@ export const InspectorPanel: React.FC = () => {
                 </span>
               </div>
               {(() => {
-                const isCustom = customSize || !CANVAS_PRESETS.some((p) => p.id === doc.canvas.id);
+                const matchedPreset = matchCanvasPreset(doc.canvas);
+                const showCustom = pageMode === 'custom' || (pageMode === null && !matchedPreset);
                 const landscape = doc.canvas.widthMm >= doc.canvas.heightMm;
+                const isSquare = Math.abs(doc.canvas.widthMm - doc.canvas.heightMm) < 0.5;
                 const setOrientation = (land: boolean) => {
-                  if (land === landscape) return;
-                  const swapped = CANVAS_PRESETS.find(
-                    (p) => p.widthMm === doc.canvas.heightMm && p.heightMm === doc.canvas.widthMm
-                  );
+                  if (land === landscape || isSquare) return;
                   updateCanvas(
-                    swapped
-                      ? { id: swapped.id, name: swapped.name, widthMm: swapped.widthMm, heightMm: swapped.heightMm }
-                      : { widthMm: doc.canvas.heightMm, heightMm: doc.canvas.widthMm },
+                    { widthMm: doc.canvas.heightMm, heightMm: doc.canvas.widthMm },
                     land ? 'Landscape orientation' : 'Portrait orientation'
                   );
                 };
-                const dpiField = (
-                  <div className="field">
-                    <span className="field-label">Print DPI</span>
-                    <select
-                      id="canvas-dpi-select"
-                      className="select mono"
-                      value={doc.canvas.dpi}
-                      onChange={(e) => updateCanvas({ dpi: Number(e.target.value) }, 'Change DPI')}
-                    >
-                      {DPI_OPTIONS.map((d) => (
-                        <option key={d} value={d}>{d} DPI</option>
-                      ))}
-                    </select>
-                  </div>
-                );
-                if (!isCustom) {
-                  return (
-                    <>
+                const printPresets = CANVAS_PRESETS.filter((p) => p.category === 'Print');
+                const isoPresets = CANVAS_PRESETS.filter((p) => p.category === 'ISO Paper');
+                const ratioPresets = CANVAS_PRESETS.filter((p) => p.category === 'Aspect Ratio');
+                const applyPreset = (id: string) => {
+                  const pr = CANVAS_PRESETS.find((x) => x.id === id);
+                  if (!pr) return;
+                  const shortSide = Math.min(pr.widthMm, pr.heightMm);
+                  const longSide = Math.max(pr.widthMm, pr.heightMm);
+                  const nextW = shortSide === longSide ? shortSide : landscape ? longSide : shortSide;
+                  const nextH = shortSide === longSide ? shortSide : landscape ? shortSide : longSide;
+                  setPageMode('presets');
+                  updateCanvas(
+                    { id: pr.id, name: pr.name, widthMm: nextW, heightMm: nextH, dpi: pr.defaultDpi },
+                    `Canvas preset ${pr.name}`
+                  );
+                };
+                return (
+                  <>
+                    <div className="segmented full" role="tablist" aria-label="Page size mode">
+                      <button
+                        id="page-mode-presets"
+                        type="button"
+                        role="tab"
+                        aria-selected={!showCustom}
+                        className={`seg-btn ${!showCustom ? 'active' : ''}`}
+                        onClick={() => setPageMode('presets')}
+                      >
+                        Presets
+                      </button>
+                      <button
+                        id="page-mode-custom"
+                        type="button"
+                        role="tab"
+                        aria-selected={showCustom}
+                        className={`seg-btn ${showCustom ? 'active' : ''}`}
+                        onClick={() => setPageMode('custom')}
+                      >
+                        Custom
+                      </button>
+                    </div>
+
+                    {!showCustom ? (
                       <div style={{ display: 'flex', gap: 6 }}>
                         <select
                           id="canvas-preset-select"
                           className="select"
-                          style={{ flex: 1 }}
-                          value={doc.canvas.id}
-                          onChange={(e) => {
-                            const pr = CANVAS_PRESETS.find((x) => x.id === e.target.value);
-                            if (pr) updateCanvas({ id: pr.id, name: pr.name, widthMm: pr.widthMm, heightMm: pr.heightMm, dpi: pr.defaultDpi }, `Canvas preset ${pr.name}`);
-                          }}
+                          style={{ flex: 1, minWidth: 0 }}
+                          value={matchedPreset?.id ?? '__custom__'}
+                          onChange={(e) => applyPreset(e.target.value)}
                         >
-                          {CANVAS_PRESETS.map((pr) => (
-                            <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
-                          ))}
+                          {!matchedPreset && (
+                            <option value="__custom__" disabled>
+                              Custom ({Math.round(doc.canvas.widthMm)} × {Math.round(doc.canvas.heightMm)} mm)
+                            </option>
+                          )}
+                          <optgroup label="Photo Prints">
+                            {printPresets.map((pr) => (
+                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="ISO Paper">
+                            {isoPresets.map((pr) => (
+                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Aspect Ratios">
+                            {ratioPresets.map((pr) => (
+                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
+                            ))}
+                          </optgroup>
                         </select>
                         <div className="segmented" role="group" aria-label="Orientation">
-                          <button className={`seg-btn ${!landscape ? 'active' : ''}`} title="Portrait" onClick={() => setOrientation(false)}>
+                          <button
+                            id="canvas-orient-portrait"
+                            type="button"
+                            className={`seg-btn ${!isSquare && !landscape ? 'active' : ''}`}
+                            disabled={isSquare}
+                            title={isSquare ? 'Square format' : 'Portrait'}
+                            onClick={() => setOrientation(false)}
+                          >
                             <span className="orient-icon portrait" />
                           </button>
-                          <button className={`seg-btn ${landscape ? 'active' : ''}`} title="Landscape" onClick={() => setOrientation(true)}>
+                          <button
+                            id="canvas-orient-landscape"
+                            type="button"
+                            className={`seg-btn ${!isSquare && landscape ? 'active' : ''}`}
+                            disabled={isSquare}
+                            title={isSquare ? 'Square format' : 'Landscape'}
+                            onClick={() => setOrientation(true)}
+                          >
                             <span className="orient-icon landscape" />
                           </button>
                         </div>
                       </div>
-                      <div className="field-grid-2" style={{ alignItems: 'end' }}>
-                        {dpiField}
-                        <button className="btn btn-sm" style={{ height: 28 }} onClick={() => setCustomSize(true)}>
-                          Customize…
+                    ) : (
+                      <div className="custom-size-row">
+                        <label className="custom-size-field">
+                          <span>W</span>
+                          <input
+                            id="canvas-custom-w"
+                            className="input mono"
+                            type="number"
+                            min={1}
+                            step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
+                            value={Number(mmToUnit(doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (v > 0) updateCanvas({ id: 'custom', name: 'Custom', widthMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) }, 'Resize canvas width', 'cw');
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon btn-sm"
+                          disabled={isSquare}
+                          title="Swap W and H"
+                          onClick={() => setOrientation(!landscape)}
+                        >
+                          <ArrowLeftRight size={13} />
                         </button>
+                        <label className="custom-size-field">
+                          <span>H</span>
+                          <input
+                            id="canvas-custom-h"
+                            className="input mono"
+                            type="number"
+                            min={1}
+                            step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
+                            value={Number(mmToUnit(doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (v > 0) updateCanvas({ id: 'custom', name: 'Custom', heightMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) }, 'Resize canvas height', 'ch');
+                            }}
+                          />
+                        </label>
+                        <select
+                          className="select"
+                          style={{ width: 62 }}
+                          value={unit}
+                          aria-label="Unit"
+                          onChange={(e) => updateSettings({ units: e.target.value as typeof unit })}
+                        >
+                          <option value="mm">mm</option>
+                          <option value="cm">cm</option>
+                          <option value="in">in</option>
+                        </select>
                       </div>
-                    </>
-                  );
-                }
-                return (
-                  <>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <span className="chip active">Custom</span>
-                      <span style={{ flex: 1 }} />
-                      <button className="btn btn-ghost btn-sm" onClick={() => setCustomSize(false)}>
-                        Back to presets
-                      </button>
-                    </div>
-                    <div className="custom-size-row">
-                      <label className="custom-size-field">
-                        <span>W</span>
-                        <input
-                          className="input mono" type="number" min={1}
-                          step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
-                          value={Number(mmToUnit(doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
-                          onChange={(e) => { const v = Number(e.target.value); if (v > 0) updateCanvas({ id: 'custom', name: 'Custom', widthMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) }, 'Resize canvas width', 'cw'); }}
-                        />
-                      </label>
-                      <button className="btn btn-ghost btn-icon btn-sm" title="Swap W and H" onClick={() => setOrientation(!landscape)}>
-                        <ArrowLeftRight size={13} />
-                      </button>
-                      <label className="custom-size-field">
-                        <span>H</span>
-                        <input
-                          className="input mono" type="number" min={1}
-                          step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
-                          value={Number(mmToUnit(doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
-                          onChange={(e) => { const v = Number(e.target.value); if (v > 0) updateCanvas({ id: 'custom', name: 'Custom', heightMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) }, 'Resize canvas height', 'ch'); }}
-                        />
-                      </label>
+                    )}
+
+                    <div className="field">
+                      <span className="field-label">Print DPI</span>
                       <select
-                        className="select" style={{ width: 62 }} value={unit} aria-label="Unit"
-                        onChange={(e) => updateSettings({ units: e.target.value as typeof unit })}
+                        id="canvas-dpi-select"
+                        className="select mono"
+                        value={doc.canvas.dpi}
+                        onChange={(e) => updateCanvas({ dpi: Number(e.target.value) }, 'Change DPI')}
                       >
-                        <option value="mm">mm</option>
-                        <option value="cm">cm</option>
-                        <option value="in">in</option>
+                        {DPI_OPTIONS.map((d) => (
+                          <option key={d} value={d}>{d} DPI</option>
+                        ))}
                       </select>
                     </div>
-                    {dpiField}
                   </>
                 );
               })()}
@@ -726,16 +795,42 @@ export const InspectorPanel: React.FC = () => {
               </div>
 
               <div className="preset-chip-grid">
-                {FRAME_ASPECT_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    disabled={Boolean(selectedFrame.locked)}
-                    className={`ratio-btn ${selectedFrame.aspectLock === p.id ? 'active' : ''}`}
-                    onClick={() => setFrameAspect(selectedFrame.id, p.id)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+                {FRAME_ASPECT_PRESETS.map((p) => {
+                  const isActual = p.id === 'free';
+                  const isPhoto = p.id === 'photo';
+                  const actualLabel = isActual
+                    ? formatActualAspectRatio(
+                        selectedFrame.w * doc.canvas.widthMm,
+                        selectedFrame.h * doc.canvas.heightMm
+                      )
+                    : p.label;
+                  const isActive = selectedFrame.aspectLock === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      id={`frame-aspect-${p.id.replace(':', '-')}`}
+                      disabled={Boolean(selectedFrame.locked) || (isPhoto && !selectedFrame.image)}
+                      className={`ratio-btn ${isActual ? 'mono' : ''} ${isActive ? 'active' : ''}`}
+                      title={
+                        isActual
+                          ? 'Actual ratio (unlocked — drag edges freely)'
+                          : isPhoto
+                            ? 'Match placed photo aspect ratio'
+                            : isActive
+                              ? `Unlock from ${p.label}`
+                              : `Lock frame to ${p.label}`
+                      }
+                      onClick={() =>
+                        setFrameAspect(
+                          selectedFrame.id,
+                          !isActual && isActive ? 'free' : p.id
+                        )
+                      }
+                    >
+                      {actualLabel}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="field">

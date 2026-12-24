@@ -21,7 +21,7 @@ import {
   Trash2,
   Unlock,
 } from 'lucide-react';
-import { FRAME_ASPECT_PRESETS } from '@shared/presets';
+import { FRAME_ASPECT_PRESETS, formatActualAspectRatio } from '@shared/presets';
 import { useCollage } from '../state/store';
 
 export const ContextMenu: React.FC = () => {
@@ -196,12 +196,17 @@ export const ContextMenu: React.FC = () => {
                 <button
                   key={p.id}
                   className="ctx-item"
+                  disabled={p.id === 'photo' && !hasImg}
                   onClick={() => {
                     setFrameAspect(frame.id, p.id);
                     close();
                   }}
                 >
-                  <span>{p.label}</span>
+                  <span>
+                    {p.id === 'free'
+                      ? `${formatActualAspectRatio(frame.w * doc.canvas.widthMm, frame.h * doc.canvas.heightMm)} (Unlocked)`
+                      : p.label}
+                  </span>
                   {frame.aspectLock === p.id && <span className="ctx-shortcut">✓</span>}
                 </button>
               ))}

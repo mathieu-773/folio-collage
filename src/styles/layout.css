@@ -199,23 +199,6 @@
   flex-shrink: 0;
 }
 
-.panel-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.panel-heading {
-  font-size: var(--text-label);
-  line-height: 1.2;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-secondary);
-  margin: 0;
-}
-
 .panel-scroll {
   flex: 1;
   overflow-y: auto;

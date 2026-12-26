@@ -341,13 +341,6 @@ export const MediaTray: React.FC = () => {
       aria-label="Media Tray"
     >
       <div className="panel-header">
-        <div className="panel-title-row">
-          <h2 className="panel-heading">Media Tray</h2>
-          <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
-            {filteredPhotos.length}/{photos.length}
-          </span>
-        </div>
-
         <div className="tray-import-row">
           <button
             id="btn-import-folder"
@@ -449,6 +442,35 @@ export const MediaTray: React.FC = () => {
             Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
             {ui.filterDrawerOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
+
+          {photos.length > 0 && (
+            <span
+              id="tray-photo-count"
+              className="mono"
+              style={{
+                marginLeft: 'auto',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                height: 26,
+                lineHeight: 1,
+                transform: 'translateY(1px)',
+                fontSize: 'var(--text-micro)',
+                color: filteredPhotos.length < photos.length ? 'var(--text-primary)' : 'var(--text-muted)',
+                fontWeight: filteredPhotos.length < photos.length ? 600 : 400,
+              }}
+              title={
+                filteredPhotos.length < photos.length
+                  ? `${filteredPhotos.length} of ${photos.length} photos shown, the rest are hidden by filters`
+                  : `${photos.length} photos in the tray`
+              }
+            >
+              {filteredPhotos.length < photos.length
+                ? `${filteredPhotos.length} of ${photos.length}`
+                : `${photos.length} photo${photos.length === 1 ? '' : 's'}`}
+            </span>
+          )}
         </div>
       </div>
 

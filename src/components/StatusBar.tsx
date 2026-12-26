@@ -104,7 +104,7 @@ export const StatusBar: React.FC = () => {
         </span>
         <button
           className="btn btn-ghost btn-sm"
-          style={{ height: 20, padding: '0 4px', fontSize: 10.5 }}
+          style={{ height: 20, padding: '0 4px', fontSize: 'var(--text-label)' }}
           onClick={() => setActiveModal('shortcuts')}
         >
           <span className="status-kbd">?</span> Shortcuts

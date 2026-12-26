@@ -59,7 +59,7 @@ export function startPointerDrag(payload: PointerDragPayload, start: PointerEven
       ghost.style.cssText =
         'position:fixed;z-index:9999;pointer-events:none;padding:6px 10px;border-radius:8px;' +
         'background:var(--bg-panel-elevated,#222);color:var(--text-primary,#eee);' +
-        'border:1px solid var(--accent-border,#3b82f6);font-size:12px;opacity:0.92;' +
+        'border:1px solid var(--accent-border,#3b82f6);font-size:var(--text-body);opacity:0.92;' +
         'transform:translate(-50%,-130%);white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;';
       document.body.appendChild(ghost);
       document.body.style.cursor = 'grabbing';

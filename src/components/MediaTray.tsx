@@ -343,7 +343,7 @@ export const MediaTray: React.FC = () => {
       <div className="panel-header">
         <div className="panel-title-row">
           <h2 className="panel-heading">Media Tray</h2>
-          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+          <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
             {filteredPhotos.length}/{photos.length}
           </span>
         </div>
@@ -530,7 +530,7 @@ export const MediaTray: React.FC = () => {
               <select
                 id="filter-year-select"
                 className="select"
-                style={{ height: 25, fontSize: 11.5 }}
+                style={{ height: 25, fontSize: 'var(--text-label)' }}
                 value={filters.year}
                 onChange={(e) => updateFilters({ year: e.target.value })}
               >
@@ -547,7 +547,7 @@ export const MediaTray: React.FC = () => {
               <select
                 id="filter-month-select"
                 className="select"
-                style={{ height: 25, fontSize: 11.5 }}
+                style={{ height: 25, fontSize: 'var(--text-label)' }}
                 value={filters.month}
                 onChange={(e) => updateFilters({ month: e.target.value })}
               >
@@ -567,7 +567,7 @@ export const MediaTray: React.FC = () => {
               <input
                 type="date"
                 className="input"
-                style={{ height: 25, fontSize: 11 }}
+                style={{ height: 25, fontSize: 'var(--text-label)' }}
                 value={filters.dateFrom}
                 onChange={(e) => updateFilters({ dateFrom: e.target.value })}
               />
@@ -577,7 +577,7 @@ export const MediaTray: React.FC = () => {
               <input
                 type="date"
                 className="input"
-                style={{ height: 25, fontSize: 11 }}
+                style={{ height: 25, fontSize: 'var(--text-label)' }}
                 value={filters.dateTo}
                 onChange={(e) => updateFilters({ dateTo: e.target.value })}
               />
@@ -602,7 +602,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-auto-arrange"
             className="btn btn-sm btn-primary"
-            style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+            style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Auto-arrange selected photos into a draft layout"
             onClick={() => {
               const valid = selectedPhotoIds.filter((id) =>
@@ -617,7 +617,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-remove-selected"
             className="btn btn-sm btn-danger"
-            style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+            style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Remove selected photos from library (Del)"
             onClick={() => requestDeletePhotos(selectedPhotoIds)}
           >
@@ -648,7 +648,7 @@ export const MediaTray: React.FC = () => {
             <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
               Drop photos here or open a folder
             </div>
-            <div style={{ fontSize: 11 }}>Supports JPG, PNG, WebP, and HEIC</div>
+            <div style={{ fontSize: 'var(--text-label)' }}>Supports JPG, PNG, WebP, and HEIC</div>
             <button className="btn btn-sm btn-primary" onClick={() => void handleLoadSamples()}>
               Load Sample Library
             </button>
@@ -674,7 +674,7 @@ export const MediaTray: React.FC = () => {
                       {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                       {grp.label}
                     </span>
-                    <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 10 }}>
+                    <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 'var(--text-micro)' }}>
                       {grp.photos.length}
                     </span>
                   </div>
@@ -795,7 +795,7 @@ export const MediaTray: React.FC = () => {
                                   {photo.rating}
                                 </span>
                               ) : (
-                                <span style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>—</span>
+                                <span style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>—</span>
                               )}
                             </div>
                             <div className="photo-meta-row">
@@ -814,7 +814,7 @@ export const MediaTray: React.FC = () => {
                                   </span>
                                 )}
                               </span>
-                              <span className="mono" style={{ fontSize: 9, color: 'var(--text-muted)' }}>
+                              <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
                                 {photo.orientationType[0].toUpperCase()}
                               </span>
                             </div>

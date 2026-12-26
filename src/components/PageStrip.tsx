@@ -123,7 +123,7 @@ export const PageStrip: React.FC = () => {
               <ChevronLeft size={12} />
             </button>
           )}
-          <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+          <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
             {activeIdx + 1}/{pages.length}
           </span>
           {activePage && editingPageId === activePage.id ? (
@@ -170,7 +170,7 @@ export const PageStrip: React.FC = () => {
           <button
             id="btn-add-page"
             className="btn btn-ghost btn-sm"
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+            style={{ height: 24, padding: '0 8px', fontSize: 'var(--text-label)' }}
             onClick={addPage}
             title="Add page (same canvas & layout, empty)"
           >
@@ -180,7 +180,7 @@ export const PageStrip: React.FC = () => {
           <button
             id="btn-toggle-page-strip"
             className="btn btn-ghost btn-sm"
-            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+            style={{ height: 24, padding: '0 8px', fontSize: 'var(--text-label)' }}
             onClick={() => setExpanded(true)}
             title="Expand pages overview"
           >
@@ -199,7 +199,7 @@ export const PageStrip: React.FC = () => {
         <button
           id="btn-toggle-page-strip"
           className="btn btn-ghost btn-sm"
-          style={{ height: 20, padding: '0 6px', fontSize: 10.5 }}
+          style={{ height: 20, padding: '0 6px', fontSize: 'var(--text-label)' }}
           onClick={() => setExpanded(false)}
           title="Collapse pages overview"
         >

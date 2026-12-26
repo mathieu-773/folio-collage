@@ -145,11 +145,11 @@ export const ExportModal: React.FC = () => {
           <div className="callout" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ fontWeight: 600 }}>Output Dimensions</div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
                 {doc.canvas.widthMm.toFixed(1)} × {doc.canvas.heightMm.toFixed(1)} mm • sRGB color-managed from original files
               </div>
             </div>
-            <div className="mono" style={{ fontWeight: 600, fontSize: 13 }}>
+            <div className="mono" style={{ fontWeight: 600, fontSize: 'var(--text-body)' }}>
               {pixels.widthPx} × {pixels.heightPx} px
             </div>
           </div>
@@ -183,7 +183,7 @@ export const ExportModal: React.FC = () => {
                 <button
                   id="export-scope-page"
                   className={`chip ${scope === 'page' ? 'active' : ''}`}
-                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  style={{ padding: '5px 11px', fontSize: 'var(--text-body)' }}
                   onClick={() => setScope('page')}
                 >
                   This page
@@ -191,7 +191,7 @@ export const ExportModal: React.FC = () => {
                 <button
                   id="export-scope-all"
                   className={`chip ${scope === 'all' ? 'active' : ''}`}
-                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  style={{ padding: '5px 11px', fontSize: 'var(--text-body)' }}
                   onClick={() => setScope('all')}
                 >
                   All {pages.length} pages (ZIP)
@@ -208,14 +208,14 @@ export const ExportModal: React.FC = () => {
                   key={fm.id}
                   id={`export-format-${fm.id}`}
                   className={`chip ${format === fm.id ? 'active' : ''}`}
-                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  style={{ padding: '5px 11px', fontSize: 'var(--text-body)' }}
                   onClick={() => setFormat(fm.id)}
                 >
                   {fm.label}
                 </button>
               ))}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
               {FORMAT_META.find((f) => f.id === format)?.desc}
             </div>
           </div>
@@ -287,7 +287,7 @@ export const ExportModal: React.FC = () => {
           <div className="field">
             <span className="field-label">
               <span>Optional: Save directly to disk path</span>
-              <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>leave blank to download</span>
+              <span style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>leave blank to download</span>
             </span>
             <input
               className="input mono"

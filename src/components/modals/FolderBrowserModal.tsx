@@ -144,7 +144,7 @@ export const FolderBrowserModal: React.FC = () => {
 
           <div className="fs-list">
             {listing?.directories.length === 0 ? (
-              <div style={{ padding: 14, color: 'var(--text-muted)', fontSize: 12 }}>
+              <div style={{ padding: 14, color: 'var(--text-muted)', fontSize: 'var(--text-body)' }}>
                 No subfolders here. {listing.imageCountHere} supported image{listing.imageCountHere === 1 ? '' : 's'} in this folder.
               </div>
             ) : (

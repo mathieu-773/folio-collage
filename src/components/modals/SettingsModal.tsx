@@ -211,7 +211,7 @@ export const SettingsModal: React.FC = () => {
               onClick={() => updateSettings({ allowAgentEdits: !settings.allowAgentEdits })}
             />
           </label>
-          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
             Agent batches undo as one step (Ctrl+Z). Press Alt+I to show the agent frame/photo IDs agents see.
           </div>
 
@@ -220,7 +220,7 @@ export const SettingsModal: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
               <div style={{ fontWeight: 500 }}>Preview & Thumbnail Cache</div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
                 Decoded HEIC and cached WebP thumbnails stored locally on disk
               </div>
             </div>

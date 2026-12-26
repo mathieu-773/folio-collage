@@ -62,7 +62,7 @@ export const ConfirmDeletePhotosModal: React.FC = () => {
         </div>
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-primary)', lineHeight: 1.5 }}>
+          <p style={{ margin: 0, fontSize: 'var(--text-body)', color: 'var(--text-primary)', lineHeight: 1.5 }}>
             {singlePhoto ? (
               <>
                 Remove <strong>{singlePhoto.filename}</strong> from this project&apos;s library?
@@ -84,7 +84,7 @@ export const ConfirmDeletePhotosModal: React.FC = () => {
                 borderRadius: 'var(--radius-sm)',
                 border: '1px solid rgba(245, 158, 11, 0.45)',
                 background: 'rgba(245, 158, 11, 0.12)',
-                fontSize: 12.5,
+                fontSize: 'var(--text-body)',
                 lineHeight: 1.45,
                 color: 'var(--text-primary)',
               }}
@@ -102,7 +102,7 @@ export const ConfirmDeletePhotosModal: React.FC = () => {
             </div>
           )}
 
-          <p style={{ margin: 0, fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+          <p style={{ margin: 0, fontSize: 'var(--text-body)', color: 'var(--text-muted)', lineHeight: 1.45 }}>
             Original files on disk are never deleted or modified.
           </p>
         </div>

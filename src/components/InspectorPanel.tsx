@@ -208,7 +208,7 @@ export const InspectorPanel: React.FC = () => {
             <div className="inspector-section">
               <div className="section-title">
                 <span>Page Format</span>
-                <span className="mono" style={{ fontSize: 10 }}>
+                <span className="mono" style={{ fontSize: 'var(--text-micro)' }}>
                   {pixels.widthPx} × {pixels.heightPx} px
                 </span>
               </div>
@@ -494,7 +494,7 @@ export const InspectorPanel: React.FC = () => {
               title="Templates"
               open={Boolean(ui.disclosures.canvasTemplates)}
               onToggle={() => toggleDisclosure('canvasTemplates')}
-              rightSlot={<span className="mono" style={{ fontSize: 10 }}>{LAYOUT_TEMPLATES.length}</span>}
+              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>{LAYOUT_TEMPLATES.length}</span>}
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div className="chip-row">
@@ -519,7 +519,7 @@ export const InspectorPanel: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                <label className="toggle-row" style={{ fontSize: 11 }}>
+                <label className="toggle-row" style={{ fontSize: 'var(--text-label)' }}>
                   <span>Auto-adapt to page orientation</span>
                   <button
                     id="toggle-auto-adapt"
@@ -595,7 +595,7 @@ export const InspectorPanel: React.FC = () => {
                           <span
                             className="mono"
                             style={{
-                              fontSize: 9,
+                              fontSize: 'var(--text-micro)',
                               whiteSpace: 'nowrap',
                               color:
                                 fit.fitPercent >= 80
@@ -707,10 +707,10 @@ export const InspectorPanel: React.FC = () => {
               title="Layers"
               open={Boolean(ui.disclosures.canvasLayers)}
               onToggle={() => toggleDisclosure('canvasLayers')}
-              rightSlot={<span className="mono" style={{ fontSize: 10 }}>{doc.frames.length}</span>}
+              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>{doc.frames.length}</span>}
             >
               {sortedLayers.length === 0 ? (
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No frames on canvas.</div>
+                <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>No frames on canvas.</div>
               ) : (
                 <div className="layer-list">
                   {sortedLayers.map((f, idx) => {
@@ -816,7 +816,7 @@ export const InspectorPanel: React.FC = () => {
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            style={{ height: 18, padding: '0 4px', fontSize: 10 }}
+                            style={{ height: 18, padding: '0 4px', fontSize: 'var(--text-micro)' }}
                             onClick={() =>
                               updateSelectedFrames(
                                 (f) => ({ ...f, cornerRadiusMm: 0 }),
@@ -892,7 +892,7 @@ export const InspectorPanel: React.FC = () => {
         ) : !selectedFrame ? (
           <div className="inspector-section" style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '32px 16px' }}>
             <div>Select a frame on the canvas to adjust aspect ratio, layers, rotation, and crop.</div>
-            <div style={{ fontSize: 11, marginTop: 6 }}>
+            <div style={{ fontSize: 'var(--text-label)', marginTop: 6 }}>
               Tip: <span className="status-kbd">Alt+Click</span> cycles buried overlapping frames.
             </div>
           </div>
@@ -1027,7 +1027,7 @@ export const InspectorPanel: React.FC = () => {
               <div className="inspector-section">
                 <div className="section-title">
                   <span>Inner Image</span>
-                  <span className="mono" style={{ fontSize: 10 }}>
+                  <span className="mono" style={{ fontSize: 'var(--text-micro)' }}>
                     {selectedPhoto.width}×{selectedPhoto.height}
                   </span>
                 </div>
@@ -1168,7 +1168,7 @@ export const InspectorPanel: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="inspector-section" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+              <div className="inspector-section" style={{ color: 'var(--text-muted)', fontSize: 'var(--text-body)' }}>
                 Drag any photo from the Media Tray into this frame to fill it.
               </div>
             )}

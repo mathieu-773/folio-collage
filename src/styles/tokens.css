@@ -12,6 +12,14 @@
   --font-sans: 'Inter', system-ui, 'Ubuntu Sans', 'Ubuntu', 'Cantarell', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  /* Type scale: five sizes only. Use these tokens, never raw px,
+     in CSS and inline styles alike (fontSize: 'var(--text-label)'). */
+  --text-micro: 10px;  /* badges, pills, kbd chips, counts, dates */
+  --text-label: 11px;  /* section labels, secondary text, small controls */
+  --text-body: 12px;   /* body text and standard controls (app base) */
+  --text-title: 14px;  /* modal / card / brand titles */
+  --text-brand: 16px;  /* picker brand, inspector title */
+
   /* Surfaces */
   --bg-chrome: #16171a;
   --bg-panel: #1b1d21;
@@ -131,7 +139,7 @@ body,
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-body);
   line-height: 1.4;
   color: var(--text-primary);
   background: var(--bg-desk);

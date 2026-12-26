@@ -109,7 +109,7 @@ export const ShortcutsModal: React.FC = () => {
         </div>
 
         <div className="modal-footer">
-          <span style={{ flex: 1, fontSize: 11.5, color: 'var(--text-muted)' }}>
+          <span style={{ flex: 1, fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
             Tip: Right-click any frame, empty canvas, or photo thumbnail for quick context menus.
           </span>
           <button className="btn btn-sm btn-primary" onClick={() => setActiveModal(null)}>

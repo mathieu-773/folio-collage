@@ -11,7 +11,7 @@
   border: 1px solid var(--border-default);
   background: var(--bg-panel-elevated);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-body);
   font-weight: 500;
   white-space: nowrap;
   transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), opacity var(--t-fast);
@@ -71,7 +71,7 @@
 .btn-sm {
   height: 26px;
   padding: 0 8px;
-  font-size: 11.5px;
+  font-size: var(--text-label);
   gap: 4px;
 }
 
@@ -112,7 +112,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   font-weight: 500;
   transition: background var(--t-fast), color var(--t-fast);
 }
@@ -137,7 +137,7 @@
   border: 1px solid var(--border-default);
   background: var(--bg-input);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-body);
   outline: none;
   transition: border-color var(--t-fast);
 }
@@ -250,7 +250,7 @@ input[type='number']::-webkit-outer-spin-button {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: 12px;
+  font-size: var(--text-body);
   line-height: 1.2;
   color: var(--text-secondary);
   cursor: pointer;
@@ -305,7 +305,7 @@ input[type='number']::-webkit-outer-spin-button {
   flex: 1;
   min-width: 0;
   height: 26px;
-  font-size: 11.5px;
+  font-size: var(--text-label);
 }
 
 .tray-filter-bar {
@@ -336,7 +336,7 @@ input[type='number']::-webkit-outer-spin-button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--text-label);
   line-height: 1.2;
   font-weight: 500;
   color: var(--text-muted);
@@ -359,7 +359,7 @@ input[type='number']::-webkit-outer-spin-button {
   border: 1px solid var(--border-default);
   background: var(--bg-input);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 500;
   transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
 }
@@ -415,7 +415,7 @@ input[type='number']::-webkit-outer-spin-button {
   padding: 6px 12px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
   color: var(--text-secondary);
   letter-spacing: 0.02em;
@@ -428,7 +428,7 @@ input[type='number']::-webkit-outer-spin-button {
 
 .tray-year-label {
   padding: 8px 12px 2px;
-  font-size: 10.5px;
+  font-size: var(--text-label);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -508,7 +508,7 @@ input[type='number']::-webkit-outer-spin-button {
   border-radius: var(--radius-xs);
   background: rgba(16, 20, 24, 0.8);
   color: #fff;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -541,7 +541,7 @@ input[type='number']::-webkit-outer-spin-button {
   padding: 5px 10px;
   background: var(--accent-soft);
   border-bottom: 1px solid var(--accent-border);
-  font-size: 11px;
+  font-size: var(--text-label);
   color: var(--text-primary);
   flex-shrink: 0;
 }
@@ -561,7 +561,7 @@ input[type='number']::-webkit-outer-spin-button {
   border-radius: 3px;
   background: rgba(15, 18, 22, 0.72);
   color: #f3f4f6;
-  font-size: 9px;
+  font-size: var(--text-micro);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -582,7 +582,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .photo-filename {
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   line-height: 1.25;
   color: var(--text-primary);
   white-space: nowrap;
@@ -596,13 +596,13 @@ input[type='number']::-webkit-outer-spin-button {
   line-height: 1;
   gap: 1px;
   color: var(--star);
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 600;
   flex-shrink: 0;
 }
 
 .photo-date {
-  font-size: 10px;
+  font-size: var(--text-micro);
   line-height: 1;
   color: var(--text-muted);
   display: inline-flex;
@@ -613,7 +613,7 @@ input[type='number']::-webkit-outer-spin-button {
 
 .photo-date-fallback {
   color: var(--warn);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
 }
 
 .photo-missing-box {
@@ -626,7 +626,7 @@ input[type='number']::-webkit-outer-spin-button {
   justify-content: center;
   gap: 3px;
   color: #fee2e2;
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 600;
 }
 
@@ -646,7 +646,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .section-title {
-  font-size: 11px;
+  font-size: var(--text-label);
   line-height: 1.2;
   font-weight: 600;
   text-transform: uppercase;
@@ -682,14 +682,14 @@ input[type='number']::-webkit-outer-spin-button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--text-label);
   line-height: 1.2;
   color: var(--text-secondary);
 }
 
 .field-label .mono {
   color: var(--text-muted);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
 }
 
 .swatch-row {
@@ -763,7 +763,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .template-name {
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   line-height: 1.2;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -788,7 +788,7 @@ input[type='number']::-webkit-outer-spin-button {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -861,7 +861,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .layer-name {
-  font-size: 11.5px;
+  font-size: var(--text-body);
   line-height: 1.25;
   color: var(--text-primary);
   white-space: nowrap;
@@ -870,7 +870,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .layer-sub {
-  font-size: 10px;
+  font-size: var(--text-micro);
   line-height: 1.25;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -884,7 +884,7 @@ input[type='number']::-webkit-outer-spin-button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: var(--text-label);
   line-height: 1.2;
   font-weight: 500;
   border: 1px solid var(--border-subtle);
@@ -934,7 +934,7 @@ input[type='number']::-webkit-outer-spin-button {
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-body);
   line-height: 1.2;
   text-align: left;
   width: 100%;
@@ -972,7 +972,7 @@ input[type='number']::-webkit-outer-spin-button {
 
 .ctx-shortcut {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   color: var(--text-muted);
 }
 
@@ -1039,7 +1039,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .modal-title {
-  font-size: 14.5px;
+  font-size: var(--text-title);
   line-height: 1.2;
   font-weight: 600;
   margin: 0;
@@ -1074,7 +1074,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .shortcut-group-title {
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -1089,7 +1089,7 @@ input[type='number']::-webkit-outer-spin-button {
   gap: 8px;
   padding: 4px 0;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: var(--text-body);
 }
 
 .shortcut-key {
@@ -1098,7 +1098,7 @@ input[type='number']::-webkit-outer-spin-button {
   justify-content: center;
   min-height: 18px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   line-height: 1;
   padding: 0 6px;
   border-radius: 4px;
@@ -1128,7 +1128,7 @@ input[type='number']::-webkit-outer-spin-button {
   background: transparent;
   color: var(--text-primary);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--text-body);
   line-height: 1.2;
 }
 
@@ -1161,7 +1161,7 @@ input[type='number']::-webkit-outer-spin-button {
   backdrop-filter: blur(8px);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-body);
   line-height: 1.25;
   font-weight: 500;
   box-shadow: var(--shadow-floating);
@@ -1198,7 +1198,7 @@ input[type='number']::-webkit-outer-spin-button {
 .callout {
   padding: 10px 12px;
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: var(--text-body);
   line-height: 1.35;
   display: flex;
   align-items: flex-start;
@@ -1232,7 +1232,7 @@ input[type='number']::-webkit-outer-spin-button {
   line-height: 1;
   height: 25px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 500;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border-default);
@@ -1278,7 +1278,7 @@ button { line-height: 1; }
   border-radius: var(--radius-full);
   background: var(--accent);
   color: var(--text-on-accent);
-  font-size: 12px;
+  font-size: var(--text-body);
   font-weight: 600;
   line-height: 1.2;
   box-shadow: var(--shadow-floating);
@@ -1290,7 +1290,7 @@ button { line-height: 1; }
 .custom-size-row { display: flex; gap: 6px; align-items: center; }
 .custom-size-field {
   flex: 1; display: flex; align-items: center; gap: 6px;
-  color: var(--text-secondary); font-size: 11px; font-weight: 600; line-height: 1;
+  color: var(--text-secondary); font-size: var(--text-label); font-weight: 600; line-height: 1;
 }
 .custom-size-field .input { width: 100%; }
 
@@ -1343,7 +1343,7 @@ button { line-height: 1; }
   color: var(--text-on-accent);
 }
 .picker-brand-title {
-  font-size: 16px;
+  font-size: var(--text-brand);
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -1351,12 +1351,12 @@ button { line-height: 1; }
   height: 34px;
   justify-content: flex-start;
   padding: 0 12px;
-  font-size: 12.5px;
+  font-size: var(--text-body);
 }
 .picker-sidebar-footer {
   margin-top: auto;
   color: var(--text-muted);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1378,7 +1378,7 @@ button { line-height: 1; }
   background: var(--bg-panel-elevated);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-micro);
   line-height: 1.5;
 }
 
@@ -1402,7 +1402,7 @@ button { line-height: 1; }
 }
 .picker-search .input {
   height: 32px;
-  font-size: 12.5px;
+  font-size: var(--text-body);
   border-radius: var(--radius-md);
 }
 
@@ -1428,7 +1428,7 @@ button { line-height: 1; }
   padding: 72px 24px;
   text-align: center;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .picker-empty-actions {
   display: flex;
@@ -1554,7 +1554,7 @@ button { line-height: 1; }
   border-radius: var(--radius-full);
   background: var(--accent);
   color: var(--text-on-accent);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -1579,7 +1579,7 @@ button { line-height: 1; }
   pointer-events: auto;
 }
 .picker-card-title {
-  font-size: 13px;
+  font-size: var(--text-title);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -1588,7 +1588,7 @@ button { line-height: 1; }
 .picker-card-meta {
   margin-top: 2px;
   color: var(--text-muted);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1621,20 +1621,20 @@ button { line-height: 1; }
 }
 .picker-inspector-title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-brand);
   font-weight: 650;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 .picker-rename-input {
   height: 32px;
-  font-size: 14px;
+  font-size: var(--text-title);
   font-weight: 600;
 }
 .picker-inspector-current {
   margin-top: -8px;
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: var(--text-label);
   font-weight: 600;
 }
 .picker-inspector-rows {
@@ -1675,7 +1675,7 @@ button { line-height: 1; }
 }
 .picker-delete-confirm p {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: var(--text-body);
 }
 .picker-delete-confirm-actions {
   display: flex;
@@ -1697,7 +1697,7 @@ button { line-height: 1; }
     padding: 14px 12px;
   }
   .picker-brand-title {
-    font-size: 14px;
+    font-size: var(--text-title);
   }
   .picker-inspector {
     position: absolute;

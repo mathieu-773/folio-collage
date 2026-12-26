@@ -98,7 +98,7 @@ export const RelinkModal: React.FC = () => {
                 <div key={p.id} className="fs-row" style={{ justifyContent: 'space-between' }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 500 }}>{p.filename}</div>
-                    <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       Last known: {p.relativePath || p.absolutePath}
                     </div>
                   </div>

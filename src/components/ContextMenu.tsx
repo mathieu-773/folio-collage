@@ -499,7 +499,7 @@ export const ContextMenu: React.FC = () => {
         <span className="ctx-shortcut">Del</span>
       </button>
       <div className="ctx-sep" />
-      <div style={{ padding: '4px 9px', fontSize: 10.5, color: 'var(--text-muted)' }}>
+      <div style={{ padding: '4px 9px', fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
         {photo.width}×{photo.height} px • {photo.format.toUpperCase()}
         {photo.rating > 0 ? ` • ${photo.rating}★` : ''}
         {photo.hasEmbeddedProfile ? ' • Color-managed' : ''}

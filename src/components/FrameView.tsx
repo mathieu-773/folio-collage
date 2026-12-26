@@ -345,7 +345,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
             <div className="frame-missing-placeholder">
               <Link2Off size={20} />
               <div style={{ fontWeight: 600 }}>Missing Photo</div>
-              <div style={{ fontSize: 10, opacity: 0.85 }}>{photo.filename}</div>
+              <div style={{ fontSize: 'var(--text-micro)', opacity: 0.85 }}>{photo.filename}</div>
               <button
                 className="btn btn-sm"
                 style={{ marginTop: 2 }}

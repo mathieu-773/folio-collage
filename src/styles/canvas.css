@@ -629,4 +629,25 @@
   background: rgba(0,0,0,.55); color: #fff;
 }
 
+/* Agent ID overlay (Alt+I): fN pN + lock, matching agent state/look. */
+.agent-id-overlay {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(10, 10, 10, 0.78);
+  color: #ffe600;
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  font-weight: 600;
+  z-index: 12;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+
 

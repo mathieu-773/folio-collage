@@ -26,7 +26,9 @@ import {
   createFrameId,
   slotsToFrames,
 } from '@shared/templates';
+import { ensureAgentIds, executeAgentOps, type AgentOp } from '@shared/agent';
 import type {
+  AgentIdState,
   AppSettings,
   AspectPresetId,
   CanvasConfig,
@@ -81,6 +83,7 @@ export interface AutosaveState {
   pages: CollagePage[];
   activePageId: string;
   photos: PhotoItem[];
+  agentIds?: AgentIdState;
   sourceFolders: Array<{ path: string; recursive: boolean }>;
   currentProjectPath: string | null;
 }
@@ -105,6 +108,7 @@ interface EditorSnapshot {
   pages: CollagePage[];
   activePageId: string;
   photos: PhotoItem[];
+  agentIds?: AgentIdState;
   sourceFolders: Array<{ path: string; recursive: boolean }>;
   title: string;
   historyPast: number;
@@ -135,6 +139,7 @@ function editorSignature(snap: Omit<EditorSnapshot, 'historyPast'>): string {
     p: snap.pages,
     a: snap.activePageId,
     ph: snap.photos,
+    ai: snap.agentIds,
     sf: snap.sourceFolders,
   });
 }
@@ -179,6 +184,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showRuleOfThirds: true,
   smartCropEnabled: true,
   smartDebugOverlay: false,
+  allowAgentEdits: false,
 };
 
 export const DEFAULT_FILTERS: MediaFilterState = {
@@ -397,6 +403,8 @@ interface CollageContextValue {
   // Settings & Filters
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
+  agentIdOverlay: boolean;
+  toggleAgentIdOverlay: () => void;
   smartDetections: Record<string, SmartDetections>;
   smartPins: Record<string, boolean[]>;
   toggleSmartPin: (photoId: string, faceIndex: number) => void;
@@ -538,6 +546,22 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [settings, setSettings] = useState<AppSettings>(() =>
     readStorage(SETTINGS_KEY, DEFAULT_SETTINGS)
   );
+  const [agentIds, setAgentIds] = useState<AgentIdState>({});
+  const [agentIdOverlay, setAgentIdOverlay] = useState(false);
+  const toggleAgentIdOverlay = useCallback(() => setAgentIdOverlay((v) => !v), []);
+  // Agent batch undo: whole-project snapshots keyed to the edit sequence
+  // so one Ctrl+Z reverts an entire multi-page agent batch, while normal
+  // edits before/after keep their own per-page history steps.
+  interface AgentTxSnapshot {
+    pages: CollagePage[]; activePageId: string; photos: PhotoItem[];
+    agentIds: AgentIdState; history: HistoryState<CollageDocument>;
+    pageHistories: Map<string, HistoryState<CollageDocument>>;
+    selectedFrameIds: string[];
+  }
+  interface AgentTx { before: AgentTxSnapshot; after: AgentTxSnapshot; seq: number; label: string }
+  const [agentUndoStack, setAgentUndoStack] = useState<AgentTx[]>([]);
+  const [agentRedoStack, setAgentRedoStack] = useState<AgentTx[]>([]);
+  const editSeqRef = useRef(0);
   const [smartDetections, setSmartDetections] = useState<Record<string, SmartDetections>>({});
   const smartDetectionsRef = useRef(smartDetections);
   useEffect(() => { smartDetectionsRef.current = smartDetections; }, [smartDetections]);
@@ -609,10 +633,25 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pages, activePageId, doc]
   );
 
+  // Stable agent short IDs: assign to anything new (frames/pages/photos
+  // created in the GUI), persist via autosave/project records.
+  useEffect(() => {
+    const nextPages = JSON.parse(JSON.stringify(pagesWithActive)) as CollagePage[];
+    const nextPhotos = JSON.parse(JSON.stringify(photos)) as PhotoItem[];
+    const nextIds = JSON.parse(JSON.stringify(agentIds)) as AgentIdState;
+    if (!ensureAgentIds(nextPages, nextPhotos, nextIds)) return;
+    setAgentIds(nextIds);
+    setPhotos(nextPhotos);
+    setPages(nextPages);
+    const active = nextPages.find((pg) => pg.id === activePageId);
+    if (active) setHistory((prev) => histUpdateDraft(prev, active.document));
+  }, [pagesWithActive, photos, agentIds, activePageId]);
+
   latestEditorRef.current = {
     pages: pagesWithActive,
     activePageId,
     photos,
+    agentIds,
     sourceFolders,
     title: doc.title,
     historyPast: history.past.length,
@@ -771,6 +810,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const commitDoc = useCallback(
     (updater: (prev: CollageDocument) => CollageDocument, label: string, coalesceKey?: string) => {
       if (guardPageLocked()) return;
+      editSeqRef.current += 1;
+      setAgentRedoStack([]);
       setHistory((prev) => pushHistory(prev, updater(prev.present), label, coalesceKey));
     },
     [guardPageLocked]
@@ -787,6 +828,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [activePageLocked]);
 
   const commitTx = useCallback((label?: string) => {
+    editSeqRef.current += 1;
+    setAgentRedoStack([]);
     setHistory((prev) => histCommit(prev, label));
   }, []);
 
@@ -914,23 +957,274 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [doc.frames, applySmartCrop]
   );
 
+  // --- Agent interface (live IPC) -------------------------------------
+  // One agent edit batch = one undo transaction across all pages.
+  const agentSnapshot = useCallback((): AgentTxSnapshot => ({
+    pages: JSON.parse(JSON.stringify(pagesWithActive)) as CollagePage[],
+    activePageId,
+    photos: JSON.parse(JSON.stringify(photos)) as PhotoItem[],
+    agentIds: JSON.parse(JSON.stringify(agentIds)) as AgentIdState,
+    history,
+    pageHistories: new Map(pageHistories.current),
+    selectedFrameIds: [...selectedFrameIds],
+  }), [pagesWithActive, activePageId, photos, agentIds, history, selectedFrameIds]);
+
+  const restoreAgentSnapshot = useCallback((snap: AgentTxSnapshot) => {
+    pageHistories.current = new Map(snap.pageHistories);
+    setPages(snap.pages);
+    setActivePageId(snap.activePageId);
+    setPhotos(snap.photos);
+    setAgentIds(snap.agentIds);
+    setHistory(snap.history);
+    setSelectedFrameIdsRaw(snap.selectedFrameIds);
+  }, []);
+
+  const applyAgentProject = useCallback((
+    next: { pages: CollagePage[]; photos: PhotoItem[]; agentIds: AgentIdState; activePageId?: string },
+    label = 'Agent edit'
+  ) => {
+    const before = agentSnapshot();
+    const keepActive = next.pages.some((pg) => pg.id === activePageId)
+      ? activePageId
+      : (next.activePageId && next.pages.some((pg) => pg.id === next.activePageId)
+        ? next.activePageId : next.pages[0]?.id);
+    const activeDoc = next.pages.find((pg) => pg.id === keepActive)?.document ?? doc;
+    const nextHistory = pushHistory(history, activeDoc, label);
+    const after: AgentTxSnapshot = {
+      pages: next.pages, activePageId: keepActive, photos: next.photos,
+      agentIds: next.agentIds, history: nextHistory,
+      pageHistories: new Map(), selectedFrameIds: [...selectedFrameIds],
+    };
+    setAgentUndoStack((prev) => [...prev.slice(-49),
+      { before, after, seq: editSeqRef.current, label }]);
+    setAgentRedoStack([]);
+    // Other pages' per-page histories are stale after a batch; the batch
+    // itself is the single undo step for them (documented trade-off).
+    pageHistories.current.clear();
+    setPages(next.pages);
+    setActivePageId(keepActive);
+    setPhotos(next.photos);
+    setAgentIds(next.agentIds);
+    setHistory(nextHistory);
+    pushToast(`${label} applied (Ctrl+Z undoes the whole batch)`, 'success');
+  }, [agentSnapshot, activePageId, doc, history, selectedFrameIds, pushToast]);
+
+  const agentUndoTop = agentUndoStack[agentUndoStack.length - 1];
+  const agentRedoTop = agentRedoStack[agentRedoStack.length - 1];
+
   const undo = useCallback(() => {
+    if (agentUndoTop && agentUndoTop.seq === editSeqRef.current) {
+      setAgentUndoStack((prev) => prev.slice(0, -1));
+      setAgentRedoStack((prev) => [...prev, agentUndoTop]);
+      restoreAgentSnapshot(agentUndoTop.before);
+      pushToast(`Undo: ${agentUndoTop.label}`);
+      return;
+    }
     if (guardPageLocked()) return;
+    if (history.past.length > 0) editSeqRef.current -= 1;
     setHistory((prev) => {
       const { state, undoneLabel } = undoHistory(prev);
       if (undoneLabel) pushToast(`Undo: ${undoneLabel}`);
       return state;
     });
-  }, [pushToast, guardPageLocked]);
+  }, [agentUndoTop, restoreAgentSnapshot, pushToast, guardPageLocked, history.past.length]);
 
   const redo = useCallback(() => {
+    if (agentRedoTop && agentRedoTop.seq === editSeqRef.current) {
+      setAgentRedoStack((prev) => prev.slice(0, -1));
+      setAgentUndoStack((prev) => [...prev, agentRedoTop]);
+      restoreAgentSnapshot(agentRedoTop.after);
+      pushToast(`Redo: ${agentRedoTop.label}`);
+      return;
+    }
     if (guardPageLocked()) return;
+    if (history.future.length > 0) editSeqRef.current += 1;
     setHistory((prev) => {
       const { state, redoneLabel } = redoHistory(prev);
       if (redoneLabel) pushToast(`Redo: ${redoneLabel}`);
       return state;
     });
-  }, [pushToast, guardPageLocked]);
+  }, [agentRedoTop, restoreAgentSnapshot, pushToast, guardPageLocked, history.future.length]);
+
+  // Live IPC sync + request handlers. Snapshot goes to Rust (socket
+  // server); edit batches come back as events and apply as one
+  // transaction. Revision = FNV-1a over pages/photoRefs/agentIds JSON,
+  // identical to the Rust core, for optimistic concurrency.
+  const agentRevision = useCallback((): string => {
+    const photoRefs = photos.map((ph) => ({
+      ...ph,
+      ...(smartDetections[ph.id] ? { smartDetections: smartDetections[ph.id] } : {}),
+    }));
+    const canonical = (v: unknown): string => {
+      if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+      if (v && typeof v === 'object')
+        return `{${Object.keys(v as Record<string, unknown>)
+          .filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort()
+          .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(',')}}`;
+      return JSON.stringify(v) ?? 'null';
+    };
+    const text = `${canonical(pagesWithActive)}|${canonical(photoRefs)}|${canonical(agentIds)}`;
+    let hash = 0xcbf29ce484222325n;
+    for (const byte of new TextEncoder().encode(text)) {
+      hash ^= BigInt(byte);
+      hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+    }
+    return `r${hash.toString(16).padStart(16, '0')}`;
+  }, [pagesWithActive, photos, smartDetections, agentIds]);
+
+  const agentLiveRef = useRef<{
+    apply: typeof applyAgentProject;
+    undo: () => void;
+    revision: () => string;
+    project: () => { pages: CollagePage[]; photos: PhotoItem[]; agentIds: AgentIdState; activePageId: string; title: string };
+    smartPlace: (pg: CollagePage, frame: Frame, photo: PhotoItem) => Promise<{ panX: number; panY: number; zoom: number; why: string } | null>;
+  } | null>(null);
+  agentLiveRef.current = {
+    apply: applyAgentProject,
+    undo,
+    revision: agentRevision,
+    project: () => ({
+      pages: JSON.parse(JSON.stringify(pagesWithActive)) as CollagePage[],
+      photos: JSON.parse(JSON.stringify(photos)) as PhotoItem[],
+      agentIds: JSON.parse(JSON.stringify(agentIds)) as AgentIdState,
+      activePageId, title: doc.title,
+    }),
+    smartPlace: async (pg, frame, photo) => {
+      // Synchronous inside the transaction: index (await worker) then
+      // solve, so undo never races async smart indexing.
+      let det = smartDetectionsRef.current[photo.id];
+      if (!det && isTauri) {
+        const results = await smartIndex([photo]).catch((): Record<string, SmartDetections> => ({}));
+        det = results[photo.id];
+        if (det) setSmartDetections((prev) => ({ ...prev, [photo.id]: det }));
+      }
+      if (!det) return null;
+      const aspect = smartFrameAspect(frame, pg.document.canvas);
+      const solved = await smartSolve(det, aspect / (photo.width / Math.max(1, photo.height)), null);
+      if (!solved) return null;
+      const pz = windowToPanZoom(solved.window, photo.width / Math.max(1, photo.height), aspect);
+      return { panX: pz.panX, panY: pz.panY, zoom: pz.zoom, why: solved.reason };
+    },
+  };
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const t = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const activePage = pagesWithActive.find((pg) => pg.id === activePageId);
+          await invoke('agent_sync', {
+            snapshot: {
+              version: 1, title: doc.title, pages: pagesWithActive, activePageId,
+              document: doc, sourceFolders, agentIds,
+              photoRefs: photos.map((ph) => ({
+                ...ph,
+                ...(smartDetections[ph.id] ? { smartDetections: smartDetections[ph.id] } : {}),
+              })),
+            },
+            selection: activePage
+              ? { page: activePage.agentId ?? null, frame: selectedFrame?.agentId ?? null }
+              : null,
+            allowEdits: settings.allowAgentEdits,
+            dpiThreshold: settings.dpiWarnThreshold,
+            projectPath: currentProjectPath,
+          });
+        } catch { /* older backend / not ready */ }
+      })();
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [pagesWithActive, activePageId, doc, photos, smartDetections, agentIds,
+    selectedFrame, settings.allowAgentEdits, settings.dpiWarnThreshold,
+    currentProjectPath, sourceFolders]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisteners: Array<() => void> = [];
+    let cancelled = false;
+    void (async () => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const { invoke } = await import('@tauri-apps/api/core');
+      const ack = (id: string, result: Record<string, unknown>) =>
+        void invoke('agent_ack', { id, result }).catch(() => {});
+      const toProject = (raw: Record<string, unknown>) => {
+        const pages = raw.pages as CollagePage[];
+        const refs = (raw.photoRefs as Array<Record<string, unknown>>) || [];
+        const photos: PhotoItem[] = refs.map((r) => {
+          const { smartDetections: det, ...rest } = r;
+          if (det) {
+            setSmartDetections((prev) => ({ ...prev, [String(r.id)]: det as SmartDetections }));
+          }
+          const width = Number(rest.width) || 0, height = Number(rest.height) || 0;
+          const aspectRatio = Number(rest.aspectRatio) || (height ? width / height : 1);
+          return {
+            ...rest, width, height, aspectRatio,
+            orientationType: (rest.orientationType as PhotoItem['orientationType']) ||
+              (aspectRatio > 1.08 ? 'landscape' : aspectRatio < 1 / 1.08 ? 'portrait' : 'square'),
+          } as PhotoItem;
+        });
+        return {
+          pages, photos,
+          agentIds: (raw.agentIds as AgentIdState) || {},
+          activePageId: raw.activePageId as string | undefined,
+        };
+      };
+      const checkRevision = (base: unknown): string | null => {
+        if (typeof base !== 'string' || !agentLiveRef.current) return null;
+        const current = agentLiveRef.current.revision();
+        return base === current ? null
+          : `revision mismatch: project changed in Folio since the agent read it (expected ${base}, now ${current}); re-run state and retry`;
+      };
+      const subs = await Promise.all([
+        listen<Record<string, unknown>>('agent-apply', (event) => {
+          const { id, project, baseRevision } = event.payload;
+          const stale = checkRevision(baseRevision);
+          if (stale) { ack(String(id), { error: stale }); return; }
+          const next = toProject(project as Record<string, unknown>);
+          agentLiveRef.current?.apply(next);
+          ack(String(id), { ok: true, project });
+        }),
+        listen<Record<string, unknown>>('agent-edit-request', (event) => {
+          const { id, ops, baseRevision } = event.payload;
+          const stale = checkRevision(baseRevision);
+          if (stale) { ack(String(id), { error: stale }); return; }
+          const live = agentLiveRef.current;
+          if (!live) { ack(String(id), { error: 'Folio not ready' }); return; }
+          void (async () => {
+            try {
+              const result = await executeAgentOps(live.project(), ops as AgentOp[], live.smartPlace);
+              live.apply(result);
+              ack(String(id), { ok: true, project: {
+                pages: result.pages, photoRefs: result.photos,
+                agentIds: result.agentIds, activePageId: result.activePageId,
+              } });
+            } catch (e) {
+              ack(String(id), { error: e instanceof Error ? e.message : String(e) });
+            }
+          })();
+        }),
+        listen<Record<string, unknown>>('agent-undo-request', (event) => {
+          const { id } = event.payload;
+          const live = agentLiveRef.current;
+          if (!live) { ack(String(id), { error: 'Folio not ready' }); return; }
+          live.undo();
+          // Project after undo is read on next sync; ack with current
+          // pre-undo shape replaced by a fresh state request from Rust
+          // snapshot update — send the live project after a tick.
+          window.setTimeout(() => {
+            const p = agentLiveRef.current?.project();
+            ack(String(id), { ok: true, project: p ? {
+              pages: p.pages, photoRefs: p.photos, agentIds: p.agentIds,
+              activePageId: p.activePageId,
+            } : undefined });
+          }, 50);
+        }),
+      ]);
+      if (cancelled) subs.forEach((u) => u());
+      else unlisteners = subs;
+    })();
+    return () => { cancelled = true; unlisteners.forEach((u) => u()); };
+  }, []);
 
   const resetSelection = useCallback(() => {
     setSelectedFrameIdsRaw([]);
@@ -1115,6 +1409,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         activePageId: snap.activePageId,
         photos: snap.photos,
         sourceFolders: snap.sourceFolders,
+        agentIds: snap.agentIds,
       },
     };
     const session = projectSessionRef.current;
@@ -1231,6 +1526,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       projectSessionRef.current++;
       replaceProject(nextPages, nextActiveId);
       setPhotos(ensuredPhotos);
+      setAgentIds(record.state.agentIds ?? {});
+      setAgentUndoStack([]); setAgentRedoStack([]); editSeqRef.current = 0;
       setSourceFolders(nextFolders);
       setCurrentProjectPath(null);
       setCurrentProjectId(id);
@@ -1283,6 +1580,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     projectSessionRef.current++;
     replaceProject([page], page.id);
     setPhotos([]);
+    setAgentIds({}); setAgentUndoStack([]); setAgentRedoStack([]); editSeqRef.current = 0;
     setSourceFolders([]);
     setCurrentProjectPath(null);
     setCurrentProjectId(record.id);
@@ -1352,6 +1650,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       projectSessionRef.current++;
       replaceProject([page], page.id);
       setPhotos(res.photos);
+      setAgentIds({}); setAgentUndoStack([]); setAgentRedoStack([]); editSeqRef.current = 0;
       setSourceFolders(nextFolders);
       setCurrentProjectPath(null);
       setCurrentProjectId(record.id);
@@ -1485,6 +1784,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             activePageId: snap.activePageId,
             photos: snap.photos,
             sourceFolders: snap.sourceFolders,
+            agentIds: snap.agentIds,
           },
         };
         try {
@@ -1556,6 +1856,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
               activePageId: snap.activePageId,
               photos: snap.photos,
               sourceFolders: snap.sourceFolders,
+              agentIds: snap.agentIds,
             },
           };
         }
@@ -2906,8 +3207,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const value: CollageContextValue = {
     doc,
-    canUndo: history.past.length > 0,
-    canRedo: history.future.length > 0,
+    canUndo: history.past.length > 0 || agentUndoStack.length > 0,
+    canRedo: history.future.length > 0 || agentRedoStack.length > 0,
     undoLabel: history.past[history.past.length - 1]?.label ?? null,
     redoLabel: history.future[0]?.label ?? null,
     commitDoc,
@@ -3012,6 +3313,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     settings,
     updateSettings,
+    agentIdOverlay,
+    toggleAgentIdOverlay,
     smartDetections,
     smartPins,
     toggleSmartPin,

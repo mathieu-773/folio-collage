@@ -86,6 +86,35 @@ tests/        # Unit tests, integration tests (incl. HEIC, P3 ICC, pixel parity)
 docs/         # Original product specification
 ```
 
+## Agent interface (CLI & MCP)
+
+External agents can drive Folio headless or live alongside you
+(spec: `docs/agent-interface-specification.md`, skill:
+`skills/folio-collage/SKILL.md`):
+
+```bash
+folio agent state [project.folio.json]   # pages/frames/locks/selection/warnings/revision
+folio agent contact --project p.folio.json --month 2026-08 --unused-only --out sheet.jpg
+folio agent edit p.folio.json '[{"op":"place","frame":"f1","photo":"p3"}]' --out look.jpg
+folio agent look p.folio.json --frame f1 --out frame.jpg   # dimmed overflow
+folio agent export p.folio.json --out final.jpg
+folio agent undo p.folio.json
+folio mcp                                # MCP stdio (folio_state/photos/contact/look/edit/export/undo/guide)
+folio mcp --inline-images                # base64 images instead of paths
+```
+
+With the app open, verbs auto-discover the live window over a Unix
+socket (`$XDG_RUNTIME_DIR/folio/`, per-instance discovery + token);
+mutating verbs require **Settings > Allow Agent Edits** (default off)
+and undo as one Ctrl+Z batch. `Alt+I` shows the agent IDs in the GUI.
+Agent crop is cover-fit only (`pan_x/pan_y` in [-1,1], `zoom >= 1`) —
+note this intentionally overrides the GUI's full crop freedom for agent
+edits. Headless edits are atomic with snapshots in `.folio-snapshots/`;
+photo IDs live in a `.folio-agent/` sidecar, `.folio.json` stays clean.
+The Node prototype in `tools/agent-cli/` mirrors the surface (exact
+templates headless; sharp rendering can differ from the Rust binary's
+native HEIC/ICC pipeline — prefer the binary for export parity).
+
 ## Verification
 
 ```bash

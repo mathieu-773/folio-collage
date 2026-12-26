@@ -1,4 +1,4 @@
-import type { CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
+import type { AgentIdState, CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
 import { computeImageTransform } from '@shared/geometry';
 import { canvasToPixels } from '@shared/presets';
 import { convertFileSrc, invoke as tauriInvoke } from '@tauri-apps/api/core';
@@ -78,9 +78,20 @@ export function buildRenderPlan(document: CollageDocument, photos: PhotoItem[], 
   return { widthPx, heightPx, background: hexToRgba(document.canvas.backgroundColor), frames };
 }
 
+function stripPageAgentIds<T extends object>(value: T): T {
+  const copy = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  delete copy.agentId;
+  delete copy.agentFrameNext;
+  const frames = (copy.frames as Array<Record<string, unknown>> | undefined) ||
+    ((copy.document as Record<string, unknown> | undefined)?.frames as Array<Record<string, unknown>> | undefined);
+  if (frames) for (const f of frames) delete f.agentId;
+  return copy as T;
+}
+
 function buildProjectFile(payload: {
   document: CollageDocument; pages?: CollagePage[]; activePageId?: string;
   photos: PhotoItem[]; sourceFolders: Array<{ path: string; recursive: boolean }>; filePath?: string;
+  agentIds?: AgentIdState;
 }): ProjectFile {
   const projectDir = payload.filePath ? payload.filePath.replace(/\/[^\/]*$/, '') : undefined;
   const rel = (from: string, to: string) => {
@@ -94,8 +105,8 @@ function buildProjectFile(payload: {
     savedAt: new Date().toISOString(),
     projectDir,
     sourceFolders: payload.sourceFolders,
-    document: payload.document,
-    pages: payload.pages,
+    document: stripPageAgentIds(payload.document),
+    pages: payload.pages?.map((pg) => ({ ...stripPageAgentIds(pg), document: stripPageAgentIds(pg.document) })),
     activePageId: payload.activePageId,
     photoRefs: payload.photos.map((p) => ({
       id: p.id, filename: p.filename,
@@ -451,6 +462,7 @@ export interface StoredProjectState {
   activePageId: string;
   photos: PhotoItem[];
   sourceFolders: Array<{ path: string; recursive: boolean }>;
+  agentIds?: AgentIdState;
 }
 
 export interface StoredProjectRecord {
@@ -623,9 +635,14 @@ export async function exportProjectBundleApi(
     }
     return { ...photo, absolutePath: entryName, relativePath: entryName };
   });
+  const { agentIds: _agentIds, ...cleanState } = record.state;
   const bundled: StoredProjectRecord = {
     ...record,
-    state: { ...record.state, photos },
+    state: {
+      ...cleanState,
+      pages: record.state.pages.map((pg) => ({ ...stripPageAgentIds(pg), document: stripPageAgentIds(pg.document) })),
+      photos: photos.map((ph) => { const { agentId: _a, ...rest } = ph; return rest as PhotoItem; }),
+    },
   };
 
   const { save } = await import('@tauri-apps/plugin-dialog');
@@ -732,6 +749,7 @@ function normalizeImportedProject(parsed: unknown): StoredProjectRecord {
             })
           : [],
         sourceFolders: normalizeSourceFolders(state.sourceFolders),
+        agentIds: (state.agentIds as AgentIdState | undefined) ?? undefined,
       },
     };
   }
@@ -766,6 +784,7 @@ function normalizeImportedProject(parsed: unknown): StoredProjectRecord {
           })
         : [],
       sourceFolders: normalizeSourceFolders(root.sourceFolders),
+      agentIds: (root.agentIds as AgentIdState | undefined) ?? undefined,
     },
   };
 }

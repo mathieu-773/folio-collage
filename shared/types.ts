@@ -59,6 +59,8 @@ export interface Frame {
   aspectLock: AspectPresetId;
   /** Locked frames cannot be moved, resized, nudged or deleted. */
   locked?: boolean;
+  /** Stable agent short ID (fN, page-scoped; never renumbered). */
+  agentId?: string;
   image: FrameImage | null;
 }
 
@@ -91,6 +93,8 @@ export interface PhotoItem {
   fileSize: number;
   hash: string;
   missing?: boolean;
+  /** Stable agent short ID (pN; never renumbered). */
+  agentId?: string;
 }
 
 export interface CollagePage {
@@ -99,6 +103,10 @@ export interface CollagePage {
   document: CollageDocument;
   /** Locked pages reject edits (finished-page protection / done marker). */
   locked?: boolean;
+  /** Stable agent short ID (pgN; never renumbered). */
+  agentId?: string;
+  /** Next frame agent number on this page (monotonic; deletions don't reuse). */
+  agentFrameNext?: number;
 }
 
 export interface ProjectFile {
@@ -130,7 +138,21 @@ export interface ProjectFile {
     hasEmbeddedProfile: boolean;
     fileSize: number;
     hash: string;
+    agentId?: string;
+    smartDetections?: unknown;
   }>;
+  /** Persisted agent short-ID counters/maps (stability across deletions). */
+  agentIds?: AgentIdState;
+}
+
+export interface AgentIdState {
+  nextPage?: number;
+  nextPhoto?: number;
+  byInternalId?: {
+    pages?: Record<string, string>;
+    frames?: Record<string, string>;
+    photos?: Record<string, string>;
+  };
 }
 
 export type ExportFormat = 'jpeg' | 'png' | 'tiff' | 'webp' | 'pdf';
@@ -157,6 +179,8 @@ export interface AppSettings {
   showRuleOfThirds: boolean;
   smartCropEnabled: boolean;
   smartDebugOverlay: boolean;
+  /** Allow external agents to mutate the live project via IPC (default off). */
+  allowAgentEdits: boolean;
 }
 
 export type GroupByMode = 'month' | 'year-month' | 'folder' | 'none';

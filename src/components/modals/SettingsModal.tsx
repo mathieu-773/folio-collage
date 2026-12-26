@@ -200,6 +200,23 @@ export const SettingsModal: React.FC = () => {
 
           <div className="ctx-sep" />
 
+          <label className="toggle-row">
+            <span>Allow Agent Edits (external agents via CLI/MCP may edit this live project; read-only verbs always work)</span>
+            <button
+              id="settings-toggle-agent-edits"
+              type="button"
+              role="switch"
+              aria-checked={settings.allowAgentEdits}
+              className={`toggle-switch ${settings.allowAgentEdits ? 'on' : ''}`}
+              onClick={() => updateSettings({ allowAgentEdits: !settings.allowAgentEdits })}
+            />
+          </label>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+            Agent batches undo as one step (Ctrl+Z). Press Alt+I to show the agent frame/photo IDs agents see.
+          </div>
+
+          <div className="ctx-sep" />
+
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
               <div style={{ fontWeight: 500 }}>Preview & Thumbnail Cache</div>

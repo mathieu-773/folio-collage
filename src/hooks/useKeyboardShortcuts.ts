@@ -151,6 +151,13 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // 7b. Alt+I toggles the agent ID overlay (fN/pN/lock labels).
+      if (e.altKey && !mod && (e.code === 'KeyI' || lower === 'i') && !editingInput) {
+        e.preventDefault();
+        ctx.toggleAgentIdOverlay();
+        return;
+      }
+
       // 8. Alt+Left/Right switches pages.
       if (e.altKey && (key === 'ArrowLeft' || key === 'ArrowRight') && !editingInput) {
         e.preventDefault();

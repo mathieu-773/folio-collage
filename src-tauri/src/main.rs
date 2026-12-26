@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent;
 mod export;
 mod media;
 mod projects;
@@ -16,6 +17,15 @@ fn main() {
     //   folio --scan <folder> [--recursive]    (testing)
     //   folio --index-worker                   (smart-crop indexing
     //     subprocess: JSON lines on stdin/stdout, see smart::run_index_worker)
+    // Agent interface: `folio agent <verb>` CLI + `folio mcp` stdio
+    // (spec: docs/agent-interface-specification.md).
+    if args.len() >= 2 && args[1] == "agent" {
+        std::process::exit(agent::run_agent_cli(&args[2..]));
+    }
+    if args.len() >= 2 && args[1] == "mcp" {
+        let inline = args.iter().any(|a| a == "--inline-images");
+        std::process::exit(agent::run_mcp_with(inline));
+    }
     if args.len() == 2 && args[1] == "--smart-solve" {
         std::process::exit(smart::run_smart_solve_cli());
     }
@@ -60,6 +70,11 @@ fn main() {
         return;
     }
     tauri::Builder::default()
+        .manage(agent::AgentState::new())
+        .setup(|app| {
+            agent::start_ipc_server(app.handle().clone());
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             media::scan_folder,
@@ -85,7 +100,9 @@ fn main() {
             projects::import_project_bundle,
             smart::smart_status,
             smart::smart_index,
-            smart::smart_solve
+            smart::smart_solve,
+            agent::agent_sync,
+            agent::agent_ack
         ])
         .run(tauri::generate_context!())
         .expect("error while running Folio");

@@ -78,6 +78,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
     setActiveModal,
     smartDetections,
     smartPins,
+    agentIdOverlay,
     toggleSmartPin,
   } = useCollage();
 
@@ -424,6 +425,15 @@ export const FrameView: React.FC<FrameViewProps> = ({
           {!fullscreen && frame.locked && !isEditing && (
             <div className="frame-lock-badge" data-lock-badge="true" title="Frame locked (press P to unlock)">
               <Lock size={12} />
+            </div>
+          )}
+
+          {/* Agent ID overlay (Alt+I): exact IDs external agents see */}
+          {!fullscreen && agentIdOverlay && (
+            <div className="agent-id-overlay" data-agent-id={`f${doc.frames.indexOf(frame) + 1}`} aria-hidden="true">
+              <span>{`f${doc.frames.indexOf(frame) + 1}`}</span>
+              <span>{photo?.agentId ?? 'empty'}</span>
+              {frame.locked && <Lock size={12} />}
             </div>
           )}
 

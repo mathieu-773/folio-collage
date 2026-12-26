@@ -366,6 +366,12 @@ fn write_cache(cache_dir: &Path, hash: &str, entry: &IndexEntry) {
     }
 }
 
+/// Synchronous index for the agent core (place must smart-crop inside
+/// the edit transaction, never race async indexing).
+pub fn index_photos(photos: Vec<PhotoRef>, cache_dir: &str) -> SmartIndexResponse {
+    index_impl(photos, cache_dir)
+}
+
 fn index_impl(photos: Vec<PhotoRef>, cache_dir: &str) -> SmartIndexResponse {
     let cache_dir = Path::new(cache_dir);
     let mut results: BTreeMap<String, IndexEntry> = BTreeMap::new();

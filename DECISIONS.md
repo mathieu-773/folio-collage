@@ -39,3 +39,22 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   (tauri-driver + WebKitWebDriver), because WebKitGTK rendering and
   behaviour are what actually ship — a browser test wouldn't catch
   platform differences.
+- **Linux packaging and native dependencies (`scripts/package-deb.sh`).**
+  - `libheif1`: dynamically linked (`libheif.so.1`) and declared via
+    `DEBIAN/control` `Depends:` so `apt` installs the distro library and
+    HEVC decoders. Never bundle distro `.so` files inside the `.deb`.
+  - `libwebp`: statically compiled from the `webp` crate's vendored C
+    source by default (not in `NEEDED`). `scripts/package-deb.sh`
+    checks `readelf -d` and only adds `libwebp7` to `Depends:` if a
+    build actually links `libwebp.so.7`.
+  - `libonnxruntime.so` (v1.32.0): dynamically `dlopen`ed inside the
+    isolated `--index-worker` subprocess (`ort` `load-dynamic`).
+    Bundled into `/usr/share/folio/smart/libonnxruntime.so` (with
+    `cp -L` to dereference symlinks) alongside `yunet.onnx`,
+    `dfine.onnx`, `THIRD_PARTY.md`, and `ThirdPartyNotices.txt`. The
+    app degrades gracefully to centre crop if those files are absent.
+  - Build-order invariant: always run `npm run build` before
+    `cargo build --profile dist`. `scripts/package-deb.sh` rejects
+    binaries containing `127.0.0.1:8080`, missing
+    `/fonts/InterVariable.woff2`, or bad permissions/payloads.
+

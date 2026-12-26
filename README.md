@@ -147,12 +147,44 @@ npm run desktop:build   # .deb / AppImage bundle
 The browser/Express mode (`npm start`) still works for development.
 
 Exports embed print DPI metadata (JPEG JFIF density, PNG pHYs, TIFF
-resolution tags) and WebP export is lossy via libwebp at the chosen
-quality (100 = lossless). Runtime dependencies for the .deb:
-`libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0 libsoup-3.0-0
-libgtk-3-0t64 libheif1 libwebp7`. Building with `--no-default-features`
-drops libheif (falls back to `heif-convert`) and lossy WebP (falls back
-to lossless-only) — the route for platforms without those libraries.
+resolution tags) and WebP export is lossy via vendored libwebp at the
+chosen quality (100 = lossless).
+
+### Packaging a `.deb` (and `.tar.xz`)
+
+```bash
+npm run build
+cargo build --profile dist --manifest-path src-tauri/Cargo.toml
+FOLIO_ORT_LIB=/path/to/onnxruntime-linux-x64-1.32.0/lib/libonnxruntime.so \
+  ./scripts/package-deb.sh /tmp/folio-pkg
+```
+
+Always run `npm run build` before `cargo build --profile dist` so the
+binary embeds the production frontend instead of a dev URL.
+`scripts/package-deb.sh` enforces that invariant (checks zero
+`127.0.0.1:8080` hits and embedded `/fonts/InterVariable.woff2`) and
+handles native libraries as follows:
+
+- **Declared via `Depends:` (not bundled):** `libwebkit2gtk-4.1-0`,
+  `libjavascriptcoregtk-4.1-0`, `libsoup-3.0-0`,
+  `libgtk-3-0t64 | libgtk-3-0`, and `libheif1` (dynamically linked as
+  `libheif.so.1`; distro packaging avoids ABI mismatch and brings HEVC
+  decoders).
+- **`libwebp` (static by default):** compiled into `folio` from the
+  `webp` crate's vendored C source, so `libwebp.so.7` is not in
+  `NEEDED`. `package-deb.sh` checks `readelf -d` and only appends
+  `libwebp7` if a build dynamically links it.
+- **Bundled under `/usr/share/folio/`:** `smart/libonnxruntime.so`
+  (v1.32.0, `dlopen`ed via `ort` `load-dynamic` inside `--index-worker`;
+  copied with `cp -L` to dereference symlinks), `smart/yunet.onnx`,
+  `smart/dfine.onnx`, `smart/THIRD_PARTY.md`,
+  `smart/ThirdPartyNotices.txt`, and `skills/folio-collage/SKILL.md`.
+  The app falls back cleanly to centre crop if the smart runtime is
+  absent.
+
+Building with `--no-default-features` drops libheif (falls back to
+`heif-convert`) and lossy WebP (falls back to lossless-only) for
+platforms without those libraries.
 
 UI smoke tests drive the real Tauri window via WebDriver
 (tauri-driver + WebKitWebDriver): see `tests/webdriver/README.md`.

@@ -34,7 +34,7 @@ if [ "$DEV_URL_COUNT" != "0" ]; then
   echo "ERROR: $BIN embeds dev URL 127.0.0.1:8080 ($DEV_URL_COUNT occurrences) — rebuild with npm run build first" >&2
   exit 1
 fi
-if ! strings "$BIN" | grep -q '/fonts/InterVariable\.woff2'; then
+if ! strings "$BIN" | grep -F '/fonts/InterVariable.woff2' >/dev/null; then
   echo "ERROR: $BIN is missing embedded /fonts/InterVariable.woff2" >&2
   exit 1
 fi
@@ -42,7 +42,7 @@ fi
 # Dynamically declare libwebp7 only if actually linked via NEEDED.
 DEPS="libwebkit2gtk-4.1-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0, libgtk-3-0t64 | libgtk-3-0, libheif1"
 TAR_APT_HINT="libwebkit2gtk-4.1-0 libgtk-3-0t64 libsoup-3.0-0 libheif1"
-if readelf -d "$BIN" | grep -q 'libwebp\.so\.7'; then
+if readelf -d "$BIN" | grep -F 'libwebp.so.7' >/dev/null; then
   DEPS="$DEPS, libwebp7"
   TAR_APT_HINT="$TAR_APT_HINT libwebp7"
 fi

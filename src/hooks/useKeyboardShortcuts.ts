@@ -549,7 +549,7 @@ export function useKeyboardShortcuts() {
               ...prev,
               frames: prev.frames.map((f) =>
                 f.id === ctx.editingFrameId && f.image
-                  ? { ...f, image: { ...f.image, zoom: nextZoom } }
+                  ? { ...f, image: { ...f.image, zoom: nextZoom, manualOverride: true, smartReason: 'Manual' } }
                   : f
               ),
             }),

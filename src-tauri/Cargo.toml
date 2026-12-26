@@ -17,6 +17,12 @@ zip = { version = "2", default-features = false, features = ["deflate", "time"] 
 jpeg-encoder = "0.7"
 tauri-plugin-dialog = "2"
 libc = "0.2"
+# Smart crop (spec locked 2026-12-25): ort load-dynamic — the ORT lib
+# is dlopened from the bundled smart dir at index time (worker
+# subprocess), never linked; app runs without it. api-31 pins the
+# ORT C API level the bundled libonnxruntime (1.32) must satisfy.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "api-31"] }
+fast_image_resize = "5"
 # Linux-first (Mathieu's decision): libheif-rs against system libheif.
 # Building needs libheif dev headers (Ubuntu: `sudo apt install libheif-dev`).
 # `--no-default-features` falls back to shelling out to heif-convert.

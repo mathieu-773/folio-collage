@@ -18,6 +18,7 @@ import type { ResizeHandle } from '@shared/snapping';
 import type { Frame } from '@shared/types';
 import { getImageUrl, uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
+import { currentWindow } from '../state/smartCrop';
 import { POINTER_DRAG_OVER_EVENT, POINTER_DROP_EVENT, consumeDragClickSuppression, startPointerDrag, type PointerDropDetail } from '../state/pointerDrag';
 
 interface FrameViewProps {
@@ -75,6 +76,9 @@ export const FrameView: React.FC<FrameViewProps> = ({
     pushToast,
     setContextMenu,
     setActiveModal,
+    smartDetections,
+    smartPins,
+    toggleSmartPin,
   } = useCollage();
 
   const [dragTarget, setDragTarget] = useState(false);
@@ -363,6 +367,58 @@ export const FrameView: React.FC<FrameViewProps> = ({
           ) : null}
 
           {isEditing && settings.showRuleOfThirds && <div className="thirds-grid" />}
+
+          {/* Smart-crop debug overlay: box + eyes, class colours, click pins */}
+          {settings.smartDebugOverlay && photo && frame.image && smartDetections[photo.id] && (() => {
+            const det = smartDetections[photo.id];
+            const win = currentWindow(frame, doc.canvas, photo);
+            const pins = smartPins[photo.id];
+            const colours: Record<string, string> = { Subject: '#22c55e', Maybe: '#eab308', Background: '#ef4444' };
+            return (
+              <div className="smart-debug-overlay" data-smart-reason={frame.image.smartReason ?? ''}>
+                {det.faces.map((face, i) => {
+                  const cls = pins ? (pins[i] ? 'Subject' : 'Background') : det.classes?.[i] ?? 'Maybe';
+                  const left = ((face.bbox.x - win.x) / win.w) * 100;
+                  const top = ((face.bbox.y - win.y) / win.h) * 100;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      className="smart-debug-face"
+                      title={`${cls} ${face.conf.toFixed(2)} — click to ${cls === 'Subject' ? 'unpin' : 'pin'}`}
+                      style={{
+                        left: `${left}%`, top: `${top}%`,
+                        width: `${(face.bbox.w / win.w) * 100}%`,
+                        height: `${(face.bbox.h / win.h) * 100}%`,
+                        borderColor: colours[cls],
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => { e.stopPropagation(); toggleSmartPin(photo.id, i); }}
+                    >
+                      {face.eyes.map(([ex, ey], j) => (
+                        <span key={j} className="smart-debug-eye" style={{
+                          left: `${((ex - face.bbox.x) / face.bbox.w) * 100}%`,
+                          top: `${((ey - face.bbox.y) / face.bbox.h) * 100}%`,
+                          background: colours[cls],
+                        }} />
+                      ))}
+                    </button>
+                  );
+                })}
+                {det.objects.filter((o) => o.conf >= 0.5).map((o, i) => (
+                  <div key={`o${i}`} className="smart-debug-object" title={`${o.class} ${o.conf.toFixed(2)}`} style={{
+                    left: `${((o.bbox.x - win.x) / win.w) * 100}%`,
+                    top: `${((o.bbox.y - win.y) / win.h) * 100}%`,
+                    width: `${(o.bbox.w / win.w) * 100}%`,
+                    height: `${(o.bbox.h / win.h) * 100}%`,
+                  }} />
+                ))}
+                {frame.image.smartReason && (
+                  <span className="smart-debug-reason">{frame.image.smartReason}</span>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Subtle lock badge on locked frames (hidden in Fullscreen preview) */}
           {!fullscreen && frame.locked && !isEditing && (

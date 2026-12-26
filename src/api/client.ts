@@ -14,6 +14,9 @@ let cacheDir: string | null = null;
 export function setCacheDir(dir: string | undefined) {
   if (dir) cacheDir = dir;
 }
+export function getCacheDirValue(): string | null {
+  return cacheDir;
+}
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return tauriInvoke<T>(cmd, args);

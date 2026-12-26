@@ -339,6 +339,7 @@ export const CanvasWorkspace: React.FC = () => {
             ...frame.image,
             panX: activeDrag.origPanX + dPanX,
             panY: activeDrag.origPanY + dPanY,
+            manualOverride: true,
           },
         };
         const clamped = clampFrameImage(candidate, doc.canvas, photo.width, photo.height);
@@ -449,6 +450,8 @@ export const CanvasWorkspace: React.FC = () => {
           image: {
             ...f.image,
             zoom: f.image.zoom * factor,
+            manualOverride: true,
+            smartReason: 'Manual',
           },
         };
         return clampFrameImage(next, prev.canvas, photo.width, photo.height);

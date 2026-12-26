@@ -53,6 +53,13 @@ import {
 
 export type { StoredProjectRecord };
 import {
+  frameAspect as smartFrameAspect,
+  smartIndex,
+  smartSolve,
+  windowToPanZoom,
+  type SmartDetections,
+} from './smartCrop';
+import {
   beginTransaction as histBegin,
   commitTransaction as histCommit,
   cancelTransaction as histCancel,
@@ -170,6 +177,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   units: 'mm',
   theme: 'dark',
   showRuleOfThirds: true,
+  smartCropEnabled: true,
+  smartDebugOverlay: false,
 };
 
 export const DEFAULT_FILTERS: MediaFilterState = {
@@ -388,6 +397,10 @@ interface CollageContextValue {
   // Settings & Filters
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
+  smartDetections: Record<string, SmartDetections>;
+  smartPins: Record<string, boolean[]>;
+  toggleSmartPin: (photoId: string, faceIndex: number) => void;
+  applySmartCrop: (frameId: string) => void;
   filters: MediaFilterState;
   updateFilters: (patch: Partial<MediaFilterState>) => void;
   resetFilters: () => void;
@@ -525,6 +538,18 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [settings, setSettings] = useState<AppSettings>(() =>
     readStorage(SETTINGS_KEY, DEFAULT_SETTINGS)
   );
+  const [smartDetections, setSmartDetections] = useState<Record<string, SmartDetections>>({});
+  const smartDetectionsRef = useRef(smartDetections);
+  useEffect(() => { smartDetectionsRef.current = smartDetections; }, [smartDetections]);
+  const [smartPins, setSmartPins] = useState<Record<string, boolean[]>>(() => {
+    try { return JSON.parse(localStorage.getItem('folio.smartPins.v1') || '{}'); } catch { return {}; }
+  });
+  const smartPinsRef = useRef(smartPins);
+  useEffect(() => {
+    smartPinsRef.current = smartPins;
+    try { localStorage.setItem('folio.smartPins.v1', JSON.stringify(smartPins)); } catch { /* ignore */ }
+  }, [smartPins]);
+  const smartIndexedRef = useRef<Set<string>>(new Set());
   const [filters, setFilters] = useState<MediaFilterState>(() =>
     readStorage(FILTERS_KEY, DEFAULT_FILTERS)
   );
@@ -768,6 +793,126 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const cancelTx = useCallback(() => {
     setHistory((prev) => histCancel(prev));
   }, []);
+
+  // --- Smart crop -------------------------------------------------------
+  // Background indexing: never blocks open/switch/placement. Detections
+  // arrive async; placement patches in when ready (draftDoc, so undo of
+  // the placement removes both).
+  useEffect(() => {
+    if (!settings.smartCropEnabled || !isTauri) return;
+    const todo = photos.filter(
+      (ph) => !ph.missing && !smartIndexedRef.current.has(ph.id)
+    );
+    if (todo.length === 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      todo.forEach((ph) => smartIndexedRef.current.add(ph.id));
+      void (async () => {
+        try {
+          const results = await smartIndex(todo);
+          if (cancelled) {
+            todo.forEach((ph) => smartIndexedRef.current.delete(ph.id));
+            return;
+          }
+          // Allow retry later if a photo wasn't returned (e.g. worker temporarily unavailable).
+          for (const ph of todo) {
+            if (!results[ph.id]) smartIndexedRef.current.delete(ph.id);
+          }
+          // Classify once (aspect = photo aspect) for the debug overlay.
+          for (const ph of todo) {
+            const det = results[ph.id];
+            if (!det) continue;
+            const solved = await smartSolve(det, 1, null); // classes only
+            if (solved) det.classes = solved.classes;
+          }
+          if (!cancelled && Object.keys(results).length > 0) {
+            setSmartDetections((prev) => ({ ...prev, ...results }));
+          }
+        } catch {
+          todo.forEach((ph) => smartIndexedRef.current.delete(ph.id));
+        }
+      })();
+    }, 350);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [photos, settings.smartCropEnabled]);
+
+  const applySmartCrop = useCallback(
+    (frameId: string) => {
+      if (!settings.smartCropEnabled || !isTauri) return;
+      const frame = doc.frames.find((f) => f.id === frameId);
+      if (!frame?.image || frame.image.manualOverride) return;
+      const photo = photosById[frame.image.photoId];
+      if (!photo) return;
+      const photoId = photo.id;
+      void (async () => {
+        let det = smartDetectionsRef.current[photoId];
+        if (!det) {
+          const results = await smartIndex([photo]).catch((): Record<string, SmartDetections> => ({}));
+          det = results[photoId];
+          if (det) setSmartDetections((prev) => ({ ...prev, [photoId]: det }));
+        }
+        if (!det) return;
+        const aspect = smartFrameAspect(frame, doc.canvas);
+        const pins = smartPinsRef.current[photoId] ?? null;
+        // Backend aspect = window w/h in normalized coords = frame/photo aspect.
+        const solved = await smartSolve(det, aspect / (photo.width / Math.max(1, photo.height)), pins);
+        if (!solved) return;
+        const pz = windowToPanZoom(solved.window, photo.width / Math.max(1, photo.height), aspect);
+        draftDoc((prev) => ({
+          ...prev,
+          frames: prev.frames.map((f) => {
+            if (f.id !== frameId || !f.image || f.image.photoId !== photoId) return f;
+            if (f.image.manualOverride) return f;
+            const next: Frame = {
+              ...f,
+              image: { ...f.image, panX: pz.panX, panY: pz.panY, zoom: pz.zoom, smartReason: solved.reason },
+            };
+            return clampFrameImage(next, prev.canvas, photo.width, photo.height);
+          }),
+        }));
+      })();
+    },
+    [doc, photosById, settings.smartCropEnabled, draftDoc]
+  );
+
+  // Apply smart crop whenever a frame gains a photo or its aspect
+  // changes (place / auto-arrange / template / resize). Manual crop
+  // override always wins.
+  const smartAppliedRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!settings.smartCropEnabled) return;
+    for (const f of doc.frames) {
+      if (!f.image || f.image.manualOverride) continue;
+      const aspect = smartFrameAspect(f, doc.canvas);
+      const sig = `${f.image.photoId}@${aspect.toFixed(3)}`;
+      if (smartAppliedRef.current.get(f.id) === sig) continue;
+      if (!smartDetections[f.image.photoId]) continue; // wait for indexing
+      smartAppliedRef.current.set(f.id, sig);
+      applySmartCrop(f.id);
+    }
+  }, [doc.frames, doc.canvas, settings.smartCropEnabled, smartDetections, applySmartCrop]);
+
+  const toggleSmartPin = useCallback(
+    (photoId: string, faceIndex: number) => {
+      const det = smartDetectionsRef.current[photoId];
+      if (!det) return;
+      setSmartPins((prev) => {
+        const cur = prev[photoId] ?? det.faces.map((_, i) => det.classes?.[i] === 'Subject');
+        const next = [...cur];
+        next[faceIndex] = !next[faceIndex];
+        return { ...prev, [photoId]: next };
+      });
+      // Re-solve frames showing this photo (pinsRef updates via effect;
+      // small delay lets it land).
+      window.setTimeout(() => {
+        doc.frames
+          .filter((f) => f.image?.photoId === photoId && !f.image.manualOverride)
+          .forEach((f) => applySmartCrop(f.id));
+      }, 30);
+    },
+    [doc.frames, applySmartCrop]
+  );
 
   const undo = useCallback(() => {
     if (guardPageLocked()) return;
@@ -2665,6 +2810,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
               zoom: 1,
               fineRotationDeg: 0,
               coverLock: true,
+              manualOverride: true,
+              smartReason: 'Manual',
             },
           };
         }),
@@ -2687,6 +2834,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 ...f.image,
                 panX: f.image.panX + dx * step,
                 panY: f.image.panY + dy * step,
+                manualOverride: true,
+                smartReason: 'Manual',
               },
             };
             const p = photosById[next.image!.photoId];
@@ -2863,6 +3012,10 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     settings,
     updateSettings,
+    smartDetections,
+    smartPins,
+    toggleSmartPin,
+    applySmartCrop,
     filters,
     updateFilters,
     resetFilters,

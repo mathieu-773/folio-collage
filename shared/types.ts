@@ -41,6 +41,10 @@ export interface FrameImage {
   coverLock: boolean;
   /** Mirror photo horizontally inside the frame (preview + export). */
   mirror?: boolean;
+  /** Smart-crop reason (FaceFramed, SubjectBoxFramed, FallbackCentre…). */
+  smartReason?: string;
+  /** User cropped manually; smart crop must not override. */
+  manualOverride?: boolean;
 }
 
 export interface Frame {
@@ -151,6 +155,8 @@ export interface AppSettings {
   units: Unit;
   theme: 'dark' | 'light';
   showRuleOfThirds: boolean;
+  smartCropEnabled: boolean;
+  smartDebugOverlay: boolean;
 }
 
 export type GroupByMode = 'month' | 'year-month' | 'folder' | 'none';

@@ -1142,7 +1142,7 @@ export const InspectorPanel: React.FC = () => {
                       updateSelectedFrame(
                         (f) => ({
                           ...f,
-                          image: f.image ? { ...f.image, zoom: Number(e.target.value) } : null,
+                          image: f.image ? { ...f.image, zoom: Number(e.target.value), manualOverride: true } : null,
                         }),
                         'Zoom image',
                         `zoom:${selectedFrame.id}`
@@ -1298,7 +1298,7 @@ export const InspectorPanel: React.FC = () => {
                           (f) => ({
                             ...f,
                             image: f.image
-                              ? { ...f.image, panX: Number(e.target.value) / 100 }
+                              ? { ...f.image, panX: Number(e.target.value) / 100, manualOverride: true }
                               : null,
                           }),
                           'Adjust pan X',
@@ -1319,7 +1319,7 @@ export const InspectorPanel: React.FC = () => {
                           (f) => ({
                             ...f,
                             image: f.image
-                              ? { ...f.image, panY: Number(e.target.value) / 100 }
+                              ? { ...f.image, panY: Number(e.target.value) / 100, manualOverride: true }
                               : null,
                           }),
                           'Adjust pan Y',

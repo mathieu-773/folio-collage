@@ -174,6 +174,32 @@ export const SettingsModal: React.FC = () => {
 
           <div className="ctx-sep" />
 
+          <label className="toggle-row">
+            <span>Smart crop (faces, then subject, else centre)</span>
+            <button
+              id="settings-toggle-smart-crop"
+              type="button"
+              role="switch"
+              aria-checked={settings.smartCropEnabled}
+              className={`toggle-switch ${settings.smartCropEnabled ? 'on' : ''}`}
+              onClick={() => updateSettings({ smartCropEnabled: !settings.smartCropEnabled })}
+            />
+          </label>
+
+          <label className="toggle-row">
+            <span>Smart crop debug overlay (boxes + eyes, click to pin)</span>
+            <button
+              id="settings-toggle-smart-debug"
+              type="button"
+              role="switch"
+              aria-checked={settings.smartDebugOverlay}
+              className={`toggle-switch ${settings.smartDebugOverlay ? 'on' : ''}`}
+              onClick={() => updateSettings({ smartDebugOverlay: !settings.smartDebugOverlay })}
+            />
+          </label>
+
+          <div className="ctx-sep" />
+
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
               <div style={{ fontWeight: 500 }}>Preview & Thumbnail Cache</div>

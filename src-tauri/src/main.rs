@@ -3,6 +3,7 @@
 mod export;
 mod media;
 mod projects;
+mod smart;
 
 use export::{render_plan, RenderPlan};
 use media::{fallback_cache_dir, scan_folder_impl};
@@ -10,9 +11,17 @@ use std::path::Path;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    // Headless modes for testing:
-    //   folio --export <plan.json> <out.png>
-    //   folio --scan <folder> [--recursive]
+    // Headless modes:
+    //   folio --export <plan.json> <out.png>   (testing)
+    //   folio --scan <folder> [--recursive]    (testing)
+    //   folio --index-worker                   (smart-crop indexing
+    //     subprocess: JSON lines on stdin/stdout, see smart::run_index_worker)
+    if args.len() == 2 && args[1] == "--smart-solve" {
+        std::process::exit(smart::run_smart_solve_cli());
+    }
+    if args.len() == 2 && args[1] == "--index-worker" {
+        std::process::exit(smart::run_index_worker());
+    }
     if args.len() == 4 && args[1] == "--export" {
         let plan_json = std::fs::read_to_string(&args[2]).expect("read plan");
         let plan: RenderPlan = serde_json::from_str(&plan_json).expect("parse plan");
@@ -73,7 +82,10 @@ fn main() {
             projects::project_write,
             projects::project_delete,
             projects::export_project_bundle,
-            projects::import_project_bundle
+            projects::import_project_bundle,
+            smart::smart_status,
+            smart::smart_index,
+            smart::smart_solve
         ])
         .run(tauri::generate_context!())
         .expect("error while running Folio");

@@ -96,7 +96,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: Mathieu <mathieu@local>
 Depends: $DEPS
-Description: Folio — Local-first print collage studio
+Description: Folio: Local-first print collage studio
  Desktop print collage editor with adaptive layouts, native HEIC/ICC
  handling, multi-page projects, smart crop (YuNet+D-FINE), agent CLI/MCP
  interface, and print-DPI JPEG/PNG/TIFF/WebP/PDF export.
@@ -115,7 +115,7 @@ cp -L "$ORT_LIB" "$STAGE/tar/folio/smart/libonnxruntime.so"
 [ -s "$ORT_NOTICES" ] && cp "$ORT_NOTICES" "$STAGE/tar/folio/smart/ThirdPartyNotices.txt"
 
 cat > "$STAGE/tar/folio/README.txt" <<README
-Folio — local-first collage editor (Linux x86_64)
+Folio: local-first collage editor (Linux x86_64)
 Run: ./folio
 Agent interface: ./folio agent guide | ./folio mcp (skill: skills/folio-collage/SKILL.md)
 Needs: $TAR_APT_HINT (Ubuntu: sudo apt install $TAR_APT_HINT)

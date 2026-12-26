@@ -802,7 +802,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const now = Date.now();
     if (now - lockedToastAt.current > 1500) {
       lockedToastAt.current = now;
-      pushToast('Page is locked — unlock it in the page strip to edit', 'warn');
+      pushToast('Page locked. Unlock it in the page strip to edit', 'warn');
     }
     return true;
   }, [activePageLocked, pushToast]);
@@ -1313,7 +1313,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (pageId: string) => {
       if (pagesWithActive.length <= 1) return;
       if (pagesWithActive.find((pg) => pg.id === pageId)?.locked) {
-        pushToast('Page is locked — unlock it before deleting', 'warn');
+        pushToast('Page locked. Unlock it before deleting', 'warn');
         return;
       }
       const next = pagesWithActive.filter((pg) => pg.id !== pageId);
@@ -1336,7 +1336,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (pageId: string) => {
       const target = pagesWithActive.find((pg) => pg.id === pageId);
       setPages(pagesWithActive.map((pg) => (pg.id === pageId ? { ...pg, locked: !pg.locked } : pg)));
-      pushToast(target?.locked ? 'Page unlocked' : 'Page locked — edits blocked', 'success');
+      pushToast(target?.locked ? 'Page unlocked' : 'Page locked. Edits blocked', 'success');
     },
     [pagesWithActive, pushToast]
   );
@@ -1504,7 +1504,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await flushAutosave();
       } catch {
-        pushToast('Could not save the current project — not switching', 'error');
+        pushToast('Could not save the current project. Not switching', 'error');
         return false;
       }
       const record = projectsRef.current.find((e) => e.record.id === id)?.record ?? entry.record;
@@ -1551,7 +1551,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await flushAutosave();
     } catch {
-      pushToast('Could not save the current project — not switching', 'error');
+      pushToast('Could not save the current project. Not switching', 'error');
       return null;
     }
     const title = 'Untitled project';
@@ -1603,7 +1603,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await flushAutosave();
     } catch {
-      pushToast('Could not save the current project — not switching', 'error');
+      pushToast('Could not save the current project. Not switching', 'error');
       return null;
     }
     setLoadingLibrary(true);
@@ -2118,7 +2118,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const startSwapMode = useCallback((frameId: string) => {
     const target = doc.frames.find((f) => f.id === frameId);
     if (target?.locked) {
-      pushToast('Frame is locked — press P to unlock', 'warn');
+      pushToast('Frame locked. Press P to unlock', 'warn');
       return;
     }
     setEditingFrameId(null);
@@ -2141,7 +2141,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const fbCheck = doc.frames.find((f) => f.id === idB);
       if (faCheck?.locked || fbCheck?.locked) {
         setSwapSourceFrameId(null);
-        pushToast('Frame is locked — press P to unlock', 'warn');
+        pushToast('Frame locked. Press P to unlock', 'warn');
         return;
       }
       commitDoc((prev) => {
@@ -2504,7 +2504,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (frameId: string, photoId: string) => {
       const target = doc.frames.find((f) => f.id === frameId);
       if (target?.locked) {
-        pushToast('Frame is locked — press P to unlock', 'warn');
+        pushToast('Frame locked. Press P to unlock', 'warn');
         return;
       }
       const photo = photosById[photoId];
@@ -2604,7 +2604,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = ordered[index];
       if (!target) return;
       if (target.locked) {
-        pushToast(`Frame ${frameHintKey(index) ?? index + 1} is locked — press P to unlock`, 'warn');
+        pushToast(`Frame ${frameHintKey(index) ?? index + 1} locked. Press P to unlock`, 'warn');
         return;
       }
       if (placementPhotoIds.length === 1) {
@@ -2713,7 +2713,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (frameId: string) => {
       const target = doc.frames.find((f) => f.id === frameId);
       if (target?.locked) {
-        pushToast('Frame is locked — press P to unlock', 'warn');
+        pushToast('Frame locked. Press P to unlock', 'warn');
         return;
       }
       commitDoc((prev) => ({
@@ -2730,7 +2730,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = doc.frames.find((f) => f.id === frameId);
       if (!target) return;
       if (target.locked) {
-        pushToast('Frame is locked — press P to unlock', 'warn');
+        pushToast('Frame locked. Press P to unlock', 'warn');
         return;
       }
       commitDoc((prev) => ({
@@ -2876,7 +2876,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const ids = new Set(selectedFrameIds);
     const unlockedCount = doc.frames.filter((f) => ids.has(f.id) && !f.locked).length;
     if (unlockedCount === 0) {
-      pushToast('Selected frame(s) are locked — press P to unlock', 'warn');
+      pushToast('Selected frame(s) locked. Press P to unlock', 'warn');
       return;
     }
     commitDoc(
@@ -2934,7 +2934,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const ids = new Set(selectedFrameIds);
       const unlocked = doc.frames.filter((f) => ids.has(f.id) && !f.locked);
       if (unlocked.length === 0) {
-        pushToast('Selected frame(s) are locked — press P to unlock', 'warn');
+        pushToast('Selected frame(s) locked. Press P to unlock', 'warn');
         return;
       }
       commitDoc((prev) => ({
@@ -3012,7 +3012,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (frameId: string, preset: AspectPresetId) => {
       const target = doc.frames.find((f) => f.id === frameId);
       if (target?.locked) {
-        pushToast('Frame is locked — press P to unlock', 'warn');
+        pushToast('Frame locked. Press P to unlock', 'warn');
         return;
       }
       commitDoc((prev) => ({
@@ -3041,7 +3041,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (frameId: string) => {
       const target = doc.frames.find((f) => f.id === frameId);
       if (target?.locked) {
-        pushToast('Frame is locked — press P to unlock', 'warn');
+        pushToast('Frame locked. Press P to unlock', 'warn');
         return;
       }
       commitDoc((prev) => ({

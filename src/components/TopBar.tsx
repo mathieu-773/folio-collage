@@ -44,7 +44,7 @@ export const TopBar: React.FC = () => {
           type="button"
           className="brand-mark"
           title="Projects (Ctrl+P)"
-          aria-label="Folio — open projects"
+          aria-label="Folio: open projects"
           onClick={openPicker}
         >
           <img

@@ -148,7 +148,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
     if (frame.locked) {
       e.preventDefault();
       e.stopPropagation();
-      pushToast('Frame is locked — press P to unlock', 'warn');
+      pushToast('Frame locked. Press P to unlock', 'warn');
       return;
     }
     e.preventDefault();
@@ -195,14 +195,14 @@ export const FrameView: React.FC<FrameViewProps> = ({
         if (ids.length > 1) {
           composeFromPhotos(ids);
         } else if (frame.locked) {
-          pushToast('Frame is locked — press P to unlock', 'warn');
+          pushToast('Frame locked. Press P to unlock', 'warn');
         } else {
           placePhotoInFrame(frame.id, ids[0]);
         }
         return;
       }
       if (frame.locked) {
-        pushToast('Frame is locked — press P to unlock', 'warn');
+        pushToast('Frame locked. Press P to unlock', 'warn');
         return;
       }
       if (d.kind === 'swap' && d.id !== frame.id) swapFrames(d.id, frame.id);
@@ -386,7 +386,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
                       key={i}
                       type="button"
                       className="smart-debug-face"
-                      title={`${cls} ${face.conf.toFixed(2)} — click to ${cls === 'Subject' ? 'unpin' : 'pin'}`}
+                      title={`${cls} ${face.conf.toFixed(2)}: click to ${cls === 'Subject' ? 'unpin' : 'pin'}`}
                       style={{
                         left: `${left}%`, top: `${top}%`,
                         width: `${(face.bbox.w / win.w) * 100}%`,

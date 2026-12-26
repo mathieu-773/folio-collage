@@ -684,7 +684,7 @@ export const CanvasWorkspace: React.FC = () => {
         return (
           <div className="placement-banner" onPointerDown={(e) => e.stopPropagation()}>
             <span>
-              Place <strong>{singleName}</strong> — press{' '}
+              Place <strong>{singleName}</strong>: press{' '}
               <span className="status-kbd">1</span>–<span className="status-kbd">{lastKey.toUpperCase()}</span>{' '}
               or click a frame
             </span>
@@ -732,7 +732,7 @@ export const CanvasWorkspace: React.FC = () => {
       {editingFrameId && editingTransform && (
         <div className="edit-mode-banner">
           <span>
-            <strong>Image Crop Mode</strong> — Drag to pan • Scroll to zoom •{' '}
+            <strong>Image Crop Mode</strong>: drag to pan • scroll to zoom •{' '}
             <span className="mono">{Math.round(editingTransform.effectiveDpi)} DPI</span>
           </span>
           <button className="btn btn-sm btn-primary" onClick={exitImageEdit}>

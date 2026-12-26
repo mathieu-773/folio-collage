@@ -217,7 +217,7 @@ export const PageStrip: React.FC = () => {
               key={page.id}
               data-page-id={page.id}
               className={`page-thumb ${active ? 'active' : ''} ${dragPageId === page.id ? 'dragging' : ''} ${dragPageId && dropIndex === idx ? 'drop-target' : ''}`}
-              title={`${page.name} — ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Drag to reorder, double-click to rename.`}
+              title={`${page.name}: ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Drag to reorder, double-click to rename.`}
               onPointerDown={(e) => startPageDrag(e, page.id)}
               onClick={() => {
                 if (!isEditing && !suppressClickRef.current) switchPage(page.id);
@@ -288,7 +288,7 @@ export const PageStrip: React.FC = () => {
                   <button
                     className={`btn btn-ghost btn-icon btn-sm ${page.locked ? 'active' : ''}`}
                     style={{ width: 20, height: 20, padding: 0 }}
-                    title={page.locked ? 'Unlock page' : 'Lock page (finished — block edits)'}
+                    title={page.locked ? 'Unlock page' : 'Lock page (finished, block edits)'}
                     onClick={() => togglePageLock(page.id)}
                   >
                     <Lock size={12} />

@@ -351,7 +351,7 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
     name: 'Triple Stack',
     category: 'Classic',
     frameCount: 3,
-    description: 'Three wide frames stacked — the portrait-page triptych',
+    description: 'Three wide frames stacked for portrait pages',
     build: (c) =>
       makeRows(c, [
         { weight: 1, cols: [1] },
@@ -421,7 +421,7 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
     name: 'Offset Columns 6',
     category: 'Editorial',
     frameCount: 6,
-    description: 'Three columns with staggered splits — no two seams line up',
+    description: 'Three columns with staggered splits, no two seams line up',
     build: (c) =>
       makeColumns(c, [
         { weight: 1, rows: [1.55, 1] },
@@ -473,7 +473,7 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
     name: 'Calendar Month 8',
     category: 'Grid',
     frameCount: 8,
-    description: 'Banner photo over rows of three and four — a month page',
+    description: 'Banner photo over rows of three and four, a month page',
     build: (c) =>
       makeRows(c, [
         { weight: 0.85, cols: [1] },

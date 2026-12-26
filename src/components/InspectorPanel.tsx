@@ -563,7 +563,7 @@ export const InspectorPanel: React.FC = () => {
                           className={`template-card ${doc.activeTemplateId === tpl.id ? 'active' : ''}`}
                           data-template-id={tpl.id}
                           style={fit.fitPercent < 50 ? { opacity: 0.55 } : undefined}
-                          title={`${tpl.name} — ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
+                          title={`${tpl.name}: ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
                           onClick={() => applyTemplate(tpl.id)}
                         >
                           <svg viewBox={`0 0 40 ${pvH}`} width="40" height={pvH} aria-hidden="true">
@@ -945,7 +945,7 @@ export const InspectorPanel: React.FC = () => {
                       className={`ratio-btn ${isActual ? 'mono' : ''} ${isActive ? 'active' : ''}`}
                       title={
                         isActual
-                          ? 'Actual ratio (unlocked — drag edges freely)'
+                          ? 'Actual ratio (unlocked, drag edges freely)'
                           : isPhoto
                             ? 'Match placed photo aspect ratio'
                             : isActive

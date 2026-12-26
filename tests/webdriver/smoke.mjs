@@ -326,6 +326,49 @@ try {
     const photoCount = await exec(`return document.querySelectorAll('.photo-card').length`);
     assert(photoCount === 9, `Expected 9 photos remaining after Esc, got ${photoCount}`);
   });
+
+  await test('Alt+I agent ID overlay and Smart Crop / Allow Agent Edits settings', async () => {
+    await keys('2');
+    await sleep(150);
+    const frameCount = await exec(`return document.querySelectorAll('[data-frame-id]').length`);
+    assert(frameCount >= 4, `Expected >=4 frames, got ${frameCount}`);
+
+    const altI = () => wd('POST', `/session/${session}/actions`, {
+      actions: [{ type: 'key', id: 'kbd', actions: [
+        { type: 'keyDown', value: '\uE00A' }, { type: 'keyDown', value: 'i' },
+        { type: 'keyUp', value: 'i' }, { type: 'keyUp', value: '\uE00A' },
+      ] }],
+    });
+    await altI();
+    await waitFor(async () =>
+      (await exec(`return document.querySelectorAll('.agent-id-overlay').length`)) === frameCount,
+      'agent ID overlays visible');
+    const overlayIds = await exec(`return [...document.querySelectorAll('.agent-id-overlay')].map(el => el.dataset.agentId)`);
+    for (let i = 1; i <= frameCount; i++) {
+      assert(overlayIds.includes(`f${i}`), `Missing agent overlay f${i}, got ${JSON.stringify(overlayIds)}`);
+    }
+
+    await altI();
+    await waitFor(async () =>
+      (await exec(`return document.querySelectorAll('.agent-id-overlay').length === 0`)),
+      'agent ID overlays hidden');
+
+    await ctrlKey(',');
+    await waitFor(async () =>
+      (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Settings"]')`)),
+      'settings modal');
+    const toggles = await exec(`return {
+      smart: document.querySelector('#settings-toggle-smart-crop')?.getAttribute('aria-checked'),
+      agent: document.querySelector('#settings-toggle-agent-edits')?.getAttribute('aria-checked'),
+    }`);
+    assert(toggles.smart === 'true', `Expected Smart Crop default true, got ${toggles.smart}`);
+    assert(toggles.agent === 'false', `Expected Allow Agent Edits default false, got ${toggles.agent}`);
+
+    await keys('\uE00C'); // Escape closes settings
+    await waitFor(async () =>
+      (await exec(`return !document.querySelector('[role="dialog"][aria-label="Settings"]')`)),
+      'settings modal closed');
+  });
 } finally {
   if (session) await wd('DELETE', `/session/${session}`).catch(() => {});
   driver.kill();

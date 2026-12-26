@@ -859,8 +859,170 @@ pub fn get_cache_dir(app: tauri::AppHandle) -> String {
     cache_dir(&app).to_string_lossy().to_string()
 }
 
+/// Fast path for stored project refs: the record already carries full
+/// metadata, so if the file is unchanged (same size) and both cache
+/// images are fresh, rebuilding the item needs NO file reads beyond
+/// stat — no full-file hash, no XMP scan, no EXIF, no decode. This is
+/// what makes project open/switch near-instant (was ~6s/300 photos on
+/// the build VM, warm cache, re-inspecting everything sequentially).
+fn item_from_ref(refv: &serde_json::Value, found: &Path, cache: &Path) -> Option<PhotoItem> {
+    let id = value_str(refv, "id").filter(|v| !v.is_empty())?;
+    let width = refv.get("width").and_then(|v| v.as_u64()).filter(|v| *v > 0)? as u32;
+    let height = refv.get("height").and_then(|v| v.as_u64()).filter(|v| *v > 0)? as u32;
+    let hash = value_str(refv, "hash").filter(|v| !v.is_empty())?;
+    let stored_size = refv.get("fileSize").and_then(|v| v.as_u64())?;
+    let meta = std::fs::metadata(found).ok()?;
+    if meta.len() != stored_size {
+        return None; // file changed: full inspect
+    }
+    let thumb = cache.join(format!("{id}-thumb.jpg"));
+    let preview = cache.join(format!("{id}-preview.jpg"));
+    if !cache_fresh(&thumb, found) || !cache_fresh(&preview, found) {
+        return None; // cache missing/stale: full inspect regenerates it
+    }
+    let ratio = width as f64 / height as f64;
+    Some(PhotoItem {
+        id,
+        filename: value_str(refv, "filename").unwrap_or_default(),
+        relative_path: value_str(refv, "relativePath").unwrap_or_default(),
+        absolute_path: found.to_string_lossy().to_string(),
+        subfolder: value_str(refv, "subfolder").unwrap_or_default(),
+        width,
+        height,
+        aspect_ratio: ratio,
+        orientation_type: if ratio > 1.08 {
+            "landscape".into()
+        } else if ratio < 1.0 / 1.08 {
+            "portrait".into()
+        } else {
+            "square".into()
+        },
+        capture_date: value_str(refv, "captureDate").unwrap_or_default(),
+        date_source: value_str(refv, "dateSource").unwrap_or_else(|| "file".into()),
+        rating: refv.get("rating").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+        format: value_str(refv, "format").unwrap_or_else(|| ext_of(found)),
+        color_space: value_str(refv, "colorSpace").unwrap_or_else(|| "srgb".into()),
+        has_embedded_profile: refv
+            .get("hasEmbeddedProfile")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        file_size: stored_size,
+        hash,
+        missing: false,
+    })
+}
+
+fn resolve_one_ref(
+    refv: &serde_json::Value,
+    project_dir: Option<&str>,
+    folder_index: &std::collections::HashMap<String, PathBuf>,
+    sample_dir: Option<&Path>,
+    cache: &Path,
+) -> Option<PhotoItem> {
+    let filename = value_str(refv, "filename").unwrap_or_default();
+    let abs_opt = value_str(refv, "absolutePath");
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let (Some(dir), Some(rel)) = (project_dir, value_str(refv, "relativePath")) {
+        if !rel.is_empty() {
+            candidates.push(Path::new(dir).join(&rel));
+        }
+    }
+    if let Some(ref abs) = abs_opt {
+        if !abs.is_empty() {
+            candidates.push(PathBuf::from(abs));
+        }
+    }
+    let found = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .or_else(|| folder_index.get(&filename).cloned())
+        .or_else(|| resolve_sample_fallback(abs_opt.as_deref(), &filename, sample_dir))?;
+    if let Some(item) = item_from_ref(refv, &found, cache) {
+        return Some(item);
+    }
+    let base = found.parent().map(|d| d.to_path_buf());
+    let mut item = inspect_photo(&found, base.as_deref(), cache).ok()?;
+    // Preserve identity/metadata from the project ref.
+    if let Some(id) = value_str(refv, "id").filter(|v| !v.is_empty()) {
+        item.id = id;
+    }
+    if let Some(r) = refv.get("rating").and_then(|v| v.as_u64()) {
+        item.rating = r as u32;
+    }
+    if let Some(d) = value_str(refv, "captureDate").filter(|v| !v.is_empty()) {
+        item.capture_date = d;
+    }
+    if let Some(sv) = value_str(refv, "subfolder").filter(|v| !v.is_empty()) {
+        item.subfolder = sv;
+    }
+    if let Some(r) = value_str(refv, "relativePath").filter(|v| !v.is_empty()) {
+        item.relative_path = r;
+    }
+    if let Some(d) = value_str(refv, "dateSource").filter(|v| !v.is_empty()) {
+        item.date_source = d;
+    }
+    Some(item)
+}
+
+fn resolve_refs(
+    refs: &[serde_json::Value],
+    project_dir: Option<&str>,
+    folders: &[PathBuf],
+    sample_dir: Option<&Path>,
+    cache: &Path,
+) -> (Vec<PhotoItem>, usize) {
+    // Index source folders ONCE (was: full recursive rescan per missing
+    // photo). Only built when some ref might need the filename fallback.
+    let mut folder_index: std::collections::HashMap<String, PathBuf> = Default::default();
+    for folder in folders {
+        let mut files = Vec::new();
+        collect_files(folder, true, &mut files);
+        for f in files {
+            if let Some(name) = f.file_name().map(|n| n.to_string_lossy().to_string()) {
+                folder_index.entry(name).or_insert(f);
+            }
+        }
+    }
+    // Parallel: full inspect (decode/hash) is CPU+IO heavy on cache miss.
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8);
+    let chunk = refs.len().div_ceil(threads.max(1)).max(1);
+    let results: Vec<Option<PhotoItem>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = refs
+            .chunks(chunk)
+            .map(|part| {
+                let folder_index = &folder_index;
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|r| resolve_one_ref(r, project_dir, folder_index, sample_dir, cache))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    let mut missing_count = 0;
+    let photos = results
+        .into_iter()
+        .zip(refs.iter())
+        .map(|(item, refv)| match item {
+            Some(item) => item,
+            None => {
+                missing_count += 1;
+                missing_item(refv)
+            }
+        })
+        .collect();
+    (photos, missing_count)
+}
+
 #[tauri::command]
-pub fn resolve_photos(
+pub async fn resolve_photos(
     app: tauri::AppHandle,
     refs: Vec<serde_json::Value>,
     project_dir: Option<String>,
@@ -883,72 +1045,18 @@ pub fn resolve_photos(
         .filter(|p| p.is_dir())
         .collect();
 
-    let mut photos = Vec::new();
-    let mut missing_count = 0;
-    for refv in &refs {
-        let filename = value_str(refv, "filename").unwrap_or_default();
-        let abs_opt = value_str(refv, "absolutePath");
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let (Some(dir), Some(rel)) = (&project_dir, value_str(refv, "relativePath")) {
-            if !rel.is_empty() {
-                candidates.push(Path::new(dir).join(&rel));
-            }
-        }
-        if let Some(ref abs) = abs_opt {
-            if !abs.is_empty() {
-                candidates.push(PathBuf::from(abs));
-            }
-        }
-        let found = candidates
-            .into_iter()
-            .find(|p| p.is_file())
-            .or_else(|| find_by_filename(&filename, &folders))
-            .or_else(|| resolve_sample_fallback(abs_opt.as_deref(), &filename, sample_dir.as_deref()));
-
-        match found.and_then(|p| {
-            let base = p.parent().map(|d| d.to_path_buf());
-            inspect_photo(&p, base.as_deref(), &cache).ok()
-        }) {
-            Some(mut item) => {
-                // Preserve identity/metadata from the project ref.
-                if let Some(id) = value_str(refv, "id") {
-                    if !id.is_empty() {
-                        item.id = id;
-                    }
-                }
-                if let Some(r) = refv.get("rating").and_then(|v| v.as_u64()) {
-                    item.rating = r as u32;
-                }
-                if let Some(d) = value_str(refv, "captureDate") {
-                    if !d.is_empty() {
-                        item.capture_date = d;
-                    }
-                }
-                // Keep the project's own grouping/date provenance instead of
-                // the parent-folder-relative values inspect_photo derives.
-                if let Some(s) = value_str(refv, "subfolder") {
-                    if !s.is_empty() {
-                        item.subfolder = s;
-                    }
-                }
-                if let Some(r) = value_str(refv, "relativePath") {
-                    if !r.is_empty() {
-                        item.relative_path = r;
-                    }
-                }
-                if let Some(d) = value_str(refv, "dateSource") {
-                    if !d.is_empty() {
-                        item.date_source = d;
-                    }
-                }
-                photos.push(item);
-            }
-            None => {
-                missing_count += 1;
-                photos.push(missing_item(refv));
-            }
-        }
-    }
+    let cache_bg = cache.clone();
+    let (photos, missing_count) = tauri::async_runtime::spawn_blocking(move || {
+        resolve_refs(
+            &refs,
+            project_dir.as_deref(),
+            &folders,
+            sample_dir.as_deref(),
+            &cache_bg,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(ResolveResult {
         photos,
         missing_count,
@@ -1047,6 +1155,78 @@ mod media_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Manual benchmark (not CI): FOLIO_BENCH_DIR=<dir of photos> \
+    /// cargo test --release bench_resolve -- --ignored --nocapture
+    /// Times re-resolving a stored project's photos (the project-open path).
+    #[test]
+    #[ignore]
+    fn bench_resolve_stored_photos() {
+        let dir = PathBuf::from(std::env::var("FOLIO_BENCH_DIR").expect("FOLIO_BENCH_DIR"));
+        let cache = dir.join("../cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jpg"))
+            .collect();
+        files.sort();
+        // Refs as stored in a project record: full metadata already known.
+        let refs: Vec<serde_json::Value> = files
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "id": photo_id(p),
+                    "filename": p.file_name().unwrap().to_string_lossy(),
+                    "absolutePath": p.to_string_lossy(),
+                    "relativePath": p.file_name().unwrap().to_string_lossy(),
+                    "subfolder": "",
+                    "width": 4000, "height": 3000,
+                    "captureDate": "2026-08-12T10:00:00",
+                    "dateSource": "exif",
+                    "rating": 4,
+                    "format": "jpg",
+                    "colorSpace": "srgb",
+                    "hasEmbeddedProfile": false,
+                    "fileSize": std::fs::metadata(p).unwrap().len(),
+                    "hash": "0123456789abcdef",
+                })
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let (photos, missing) = resolve_refs(&refs, None, &[], None, &cache);
+        eprintln!(
+            "BENCH resolve {} photos ({} missing) in {:?}",
+            photos.len(),
+            missing,
+            t.elapsed()
+        );
+        assert_eq!(missing, 0);
+    }
+
+    #[test]
+    fn item_from_ref_fast_path_and_change_detection() {
+        let dir = temp_dir("fast-path");
+        let photo = dir.join("IMG_1.jpg");
+        std::fs::write(&photo, b"1234567890").unwrap();
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("abc-thumb.jpg"), b"t").unwrap();
+        std::fs::write(cache.join("abc-preview.jpg"), b"p").unwrap();
+        let refv = serde_json::json!({
+            "id": "abc", "filename": "IMG_1.jpg", "width": 4000, "height": 3000,
+            "hash": "deadbeef", "fileSize": 10, "rating": 5,
+            "captureDate": "2026-01-01T00:00:00", "dateSource": "exif"
+        });
+        let item = item_from_ref(&refv, &photo, &cache).expect("fast path");
+        assert_eq!(item.rating, 5);
+        assert_eq!(item.hash, "deadbeef");
+        // Size changed -> no fast path (full inspect instead).
+        std::fs::write(&photo, b"12345678901").unwrap();
+        assert!(item_from_ref(&refv, &photo, &cache).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

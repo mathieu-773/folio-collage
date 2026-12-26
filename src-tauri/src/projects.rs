@@ -87,8 +87,15 @@ pub struct ProjectListEntry {
 }
 
 #[tauri::command]
-pub fn projects_list(app: tauri::AppHandle) -> Result<Vec<ProjectListEntry>, String> {
-    let dir = projects_dir(&app);
+pub async fn projects_list(app: tauri::AppHandle) -> Result<Vec<ProjectListEntry>, String> {
+    // Reading/parsing every project record must not block the UI thread.
+    tauri::async_runtime::spawn_blocking(move || projects_list_blocking(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn projects_list_blocking(app: &tauri::AppHandle) -> Result<Vec<ProjectListEntry>, String> {
+    let dir = projects_dir(app);
     let mut entries = Vec::new();
     let Ok(read) = std::fs::read_dir(&dir) else {
         return Ok(entries); // no projects dir yet = no projects

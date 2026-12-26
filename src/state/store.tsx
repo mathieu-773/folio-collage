@@ -1547,12 +1547,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
       const record = projectsRef.current.find((e) => e.record.id === id)?.record ?? entry.record;
-      let ensuredPhotos = record.state.photos ?? [];
-      try {
-        ensuredPhotos = await ensurePhotoCacheApi(ensuredPhotos, record.state.sourceFolders ?? []);
-      } catch {
-        // keep stored photo metadata; missing thumbs degrade gracefully
-      }
+      // Open instantly from stored metadata (thumbs are cache files keyed
+      // by photo id). Re-resolving runs in the background and merges in.
+      const storedPhotos = record.state.photos ?? [];
       const title = record.title.trim() ? record.title : 'Untitled project';
       const storedPages = record.state.pages?.length
         ? record.state.pages
@@ -1564,7 +1561,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const nextFolders = record.state.sourceFolders ?? [];
       projectSessionRef.current++;
       replaceProject(nextPages, nextActiveId);
-      setPhotos(ensuredPhotos);
+      setPhotos(storedPhotos);
       setAgentIds(record.state.agentIds ?? {});
       setAgentUndoStack([]); setAgentRedoStack([]); editSeqRef.current = 0;
       setSourceFolders(nextFolders);
@@ -1575,12 +1572,24 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         signature: editorSignature({
           pages: nextPages,
           activePageId: nextActiveId,
-          photos: ensuredPhotos,
+          photos: storedPhotos,
           sourceFolders: nextFolders,
           title,
         }),
       };
       setPickerOpen(false);
+      const session = projectSessionRef.current;
+      void ensurePhotoCacheApi(storedPhotos, nextFolders)
+        .then((ensured) => {
+          if (projectSessionRef.current !== session || currentProjectIdRef.current !== id) return;
+          setPhotos((prev) => {
+            const byId = new Map(ensured.map((ph) => [ph.id, ph]));
+            return prev.map((ph) => byId.get(ph.id) ?? ph);
+          });
+        })
+        .catch(() => {
+          // keep stored photo metadata; missing thumbs degrade gracefully
+        });
       return true;
     },
     [flushAutosave, pushToast, refreshProjects, replaceProject, setCurrentProjectId, setPickerOpen]

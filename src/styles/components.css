@@ -534,6 +534,12 @@ input[type='number']::-webkit-outer-spin-button {
   pointer-events: none;
 }
 
+.photo-select-badge.unchecked {
+  background: rgba(16, 20, 24, 0.45);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: none;
+}
+
 .tray-selection-bar {
   display: flex;
   align-items: center;

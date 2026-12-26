@@ -72,6 +72,15 @@ import {
   updateDraft as histUpdateDraft,
   type HistoryState,
 } from './history';
+import {
+  NO_PHOTO_SELECTION,
+  normalizePhotoSelection,
+  setPhotoSelection as applyPhotoSelectionSet,
+  togglePhotoSelection as applyPhotoSelectionToggle,
+  type PhotoSelectionMode,
+  type PhotoSelectionState,
+} from './photoSelection';
+export type { PhotoSelectionMode };
 
 const SETTINGS_KEY = 'folio.settings.v1';
 const FILTERS_KEY = 'folio.filters.v1';
@@ -345,7 +354,13 @@ interface CollageContextValue {
   loadingLibrary: boolean;
   setLoadingLibrary: (v: boolean) => void;
   selectedPhotoIds: string[];
-  setSelectedPhotoIds: React.Dispatch<React.SetStateAction<string[]>>;
+  photoSelectionMode: PhotoSelectionMode;
+  /** Replace selection set (range/Ctrl+A); auto mode collapses at <=1. */
+  setSelectedPhotoIds: (ids: string[]) => void;
+  toggleSelectedPhotoId: (id: string) => void;
+  markSelectedPhotoId: (id: string) => void;
+  enterPhotoSelectionMode: () => void;
+  exitPhotoSelectionMode: () => void;
   focusedPhotoId: string | null;
   setFocusedPhotoId: React.Dispatch<React.SetStateAction<string | null>>;
   visibleTrayPhotoIds: string[];
@@ -522,7 +537,29 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [sourceFolders, setSourceFolders] = useState<Array<{ path: string; recursive: boolean }>>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
-  const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
+  const [photoSelection, setPhotoSelection] = useState<PhotoSelectionState>(NO_PHOTO_SELECTION);
+  const selectedPhotoIds = photoSelection.ids;
+  const photoSelectionMode = photoSelection.mode;
+  const setSelectedPhotoIds = useCallback((ids: string[]) => {
+    setPhotoSelection((prev) => applyPhotoSelectionSet(prev, ids));
+  }, []);
+  const toggleSelectedPhotoId = useCallback((id: string) => {
+    setPhotoSelection((prev) => applyPhotoSelectionToggle(prev, id, focusedPhotoIdRef.current));
+  }, []);
+  const markSelectedPhotoId = useCallback((id: string) => {
+    // Space = deliberate marking: first mark enters explicit selection UI.
+    setPhotoSelection((prev) =>
+      prev.mode === 'none'
+        ? { mode: 'explicit', ids: [id] }
+        : applyPhotoSelectionToggle(prev, id, focusedPhotoIdRef.current)
+    );
+  }, []);
+  const enterPhotoSelectionMode = useCallback(() => {
+    setPhotoSelection((prev) => ({ mode: 'explicit', ids: prev.ids }));
+  }, []);
+  const exitPhotoSelectionMode = useCallback(() => {
+    setPhotoSelection(NO_PHOTO_SELECTION);
+  }, []);
   const [focusedPhotoId, setFocusedPhotoId] = useState<string | null>(null);
   const [visibleTrayPhotoIds, setVisibleTrayPhotoIds] = useState<string[]>([]);
   const [pendingDeletePhotoIds, setPendingDeletePhotoIds] = useState<string[] | null>(null);
@@ -584,6 +621,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorPanelRef = useRef<HTMLElement | null>(null);
   const trayAnchorPhotoIdRef = useRef<string | null>(null);
+  const focusedPhotoIdRef = useRef<string | null>(null);
+  useEffect(() => { focusedPhotoIdRef.current = focusedPhotoId; }, [focusedPhotoId]);
   const toastSeq = useRef(1);
   const doc = history.present;
 
@@ -686,10 +725,10 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     const alive = new Set(photos.map((p) => p.id));
-    setSelectedPhotoIds((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev.filter((id) => alive.has(id));
-      return next.length === prev.length ? prev : next;
+    setPhotoSelection((prev) => {
+      if (prev.ids.length === 0) return prev;
+      const next = prev.ids.filter((id) => alive.has(id));
+      return next.length === prev.ids.length ? prev : normalizePhotoSelection(prev.mode, next);
     });
     setFocusedPhotoId((prev) => (prev && !alive.has(prev) ? null : prev));
   }, [photos]);
@@ -2091,7 +2130,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       setPhotos((prev) => prev.filter((p) => !targetSet.has(p.id)));
-      setSelectedPhotoIds((prev) => prev.filter((id) => !targetSet.has(id)));
+      setPhotoSelection((prev) => normalizePhotoSelection(prev.mode, prev.ids.filter((id) => !targetSet.has(id))));
       setFocusedPhotoId((prev) => (prev && targetSet.has(prev) ? null : prev));
       setPendingDeletePhotoIds(null);
       pushToast(
@@ -2682,7 +2721,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ...prev, frames: nextFrames };
       }, `Place ${toPlace.length} photos`);
       setPlacementPhotoIds(null);
-      setSelectedPhotoIds([]);
+      setPhotoSelection(NO_PHOTO_SELECTION);
       setActiveZoneRaw('canvas');
       pushToast(`Placed ${toPlace.length} photos`, 'success');
     },
@@ -3259,7 +3298,12 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     loadingLibrary,
     setLoadingLibrary,
     selectedPhotoIds,
+    photoSelectionMode,
     setSelectedPhotoIds,
+    toggleSelectedPhotoId,
+    markSelectedPhotoId,
+    enterPhotoSelectionMode,
+    exitPhotoSelectionMode,
     focusedPhotoId,
     setFocusedPhotoId,
     visibleTrayPhotoIds,

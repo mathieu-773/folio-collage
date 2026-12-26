@@ -70,7 +70,11 @@ export const MediaTray: React.FC = () => {
     addFrameWithPhoto,
     searchInputRef,
     selectedPhotoIds,
+    photoSelectionMode,
     setSelectedPhotoIds,
+    toggleSelectedPhotoId,
+    enterPhotoSelectionMode,
+    exitPhotoSelectionMode,
     focusedPhotoId,
     setFocusedPhotoId,
     setVisibleTrayPhotoIds,
@@ -249,24 +253,26 @@ export const MediaTray: React.FC = () => {
       const a = orderedIds.indexOf(trayAnchorPhotoIdRef.current);
       const b = orderedIds.indexOf(photo.id);
       if (a !== -1 && b !== -1) {
-        const lo = Math.min(a, b);
-        const hi = Math.max(a, b);
-        const range = orderedIds.slice(lo, hi + 1);
-        setSelectedPhotoIds((prev) =>
-          e.ctrlKey || e.metaKey ? Array.from(new Set([...prev, ...range])) : range
+        const range = orderedIds.slice(Math.min(a, b), Math.max(a, b) + 1);
+        setSelectedPhotoIds(
+          e.ctrlKey || e.metaKey ? Array.from(new Set([...selectedPhotoIds, ...range])) : range
         );
         return;
       }
     }
     if (e.ctrlKey || e.metaKey) {
       trayAnchorPhotoIdRef.current = photo.id;
-      setSelectedPhotoIds((prev) =>
-        prev.includes(photo.id) ? prev.filter((id) => id !== photo.id) : [...prev, photo.id]
-      );
+      toggleSelectedPhotoId(photo.id);
       return;
     }
     trayAnchorPhotoIdRef.current = photo.id;
-    setSelectedPhotoIds([photo.id]);
+    if (photoSelectionMode === 'explicit') {
+      toggleSelectedPhotoId(photo.id);
+    } else if (photoSelectionMode === 'auto') {
+      // Plain click leaves multi-selection: highlight only.
+      exitPhotoSelectionMode();
+    }
+    // mode 'none': highlight only, never start the selection interface.
   };
 
   const handleImportFiles = async (files: FileList | File[]) => {
@@ -382,6 +388,14 @@ export const MediaTray: React.FC = () => {
             placeholder="Fuzzy search filename or folder… (/)"
             value={filters.search}
             onChange={(e) => updateFilters({ search: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                e.currentTarget.blur();
+                setActiveZone('tray');
+              }
+            }}
           />
           {filters.search && (
             <button
@@ -470,6 +484,18 @@ export const MediaTray: React.FC = () => {
                 ? `${filteredPhotos.length} of ${photos.length}`
                 : `${photos.length} photo${photos.length === 1 ? '' : 's'}`}
             </span>
+          )}
+
+          {photoSelectionMode === 'none' && photos.length > 0 && (
+            <button
+              id="btn-tray-select-mode"
+              className="btn btn-sm btn-ghost"
+              style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+              title="Select multiple photos for batch actions"
+              onClick={enterPhotoSelectionMode}
+            >
+              Select
+            </button>
           )}
         </div>
       </div>
@@ -616,7 +642,7 @@ export const MediaTray: React.FC = () => {
         </div>
       )}
 
-      {selectedPhotoIds.length > 0 && (
+      {photoSelectionMode !== 'none' && (
         <div id="tray-selection-bar" className="tray-selection-bar">
           <span className="tray-selection-bar-count">
             {selectedPhotoIds.length} selected
@@ -626,6 +652,7 @@ export const MediaTray: React.FC = () => {
             className="btn btn-sm btn-primary"
             style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Auto-arrange selected photos into a draft layout"
+            disabled={selectedPhotoIds.length === 0}
             onClick={() => {
               const valid = selectedPhotoIds.filter((id) =>
                 photos.some((p) => p.id === id && !p.missing)
@@ -641,6 +668,7 @@ export const MediaTray: React.FC = () => {
             className="btn btn-sm btn-danger"
             style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Remove selected photos from library (Del)"
+            disabled={selectedPhotoIds.length === 0}
             onClick={() => requestDeletePhotos(selectedPhotoIds)}
           >
             <Trash2 size={11} />
@@ -648,13 +676,12 @@ export const MediaTray: React.FC = () => {
           </button>
           <button
             id="btn-tray-clear-selection"
-            className="btn btn-ghost btn-sm btn-icon"
-            style={{ width: 20, height: 20 }}
-            title="Clear photo selection"
-            onClick={() => setSelectedPhotoIds([])}
-            aria-label="Clear photo selection"
+            className="btn btn-sm btn-ghost"
+            style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+            title="Leave selection mode (Esc)"
+            onClick={exitPhotoSelectionMode}
           >
-            <X size={11} />
+            Done
           </button>
         </div>
       )}
@@ -705,7 +732,7 @@ export const MediaTray: React.FC = () => {
                   <div className="tray-grid">
                     {grp.photos.map((photo) => {
                       const usedCount = usageCounts[photo.id] || 0;
-                      const isSelected = selectedPhotoSet.has(photo.id);
+                      const isSelected = photoSelectionMode !== 'none' && selectedPhotoSet.has(photo.id);
                       const isFocused = activeZone === 'tray' && focusedPhotoId === photo.id;
                       const isSpecialFormat =
                         photo.format === 'heic' || photo.format === 'heif' || photo.format === 'png' || photo.format === 'webp';
@@ -719,7 +746,7 @@ export const MediaTray: React.FC = () => {
                           data-selected={isSelected ? 'true' : 'false'}
                           onClick={(e) => handlePhotoClick(e, photo)}
                           onPointerDown={(e) => {
-                            if (e.button === 0 && !photo.missing) {
+                            if (e.button === 0 && !photo.missing && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
                               if (isSelected && selectedPhotoIds.length > 1) {
                                 const validIds = selectedPhotoIds.filter((id) =>
                                   photos.some((p) => p.id === id && !p.missing)
@@ -752,7 +779,6 @@ export const MediaTray: React.FC = () => {
                             e.preventDefault();
                             if (!selectedPhotoSet.has(photo.id)) {
                               trayAnchorPhotoIdRef.current = photo.id;
-                              setSelectedPhotoIds([photo.id]);
                               setFocusedPhotoId(photo.id);
                             }
                             setContextMenu({
@@ -771,9 +797,12 @@ export const MediaTray: React.FC = () => {
                           }${photo.hasEmbeddedProfile ? ' • Color-managed sRGB' : ''}`}
                         >
                           <div className="photo-thumb-wrap">
-                            {isSelected && (
-                              <span className="photo-select-badge" aria-label="Selected">
-                                <Check size={11} strokeWidth={3} />
+                            {photoSelectionMode !== 'none' && (
+                              <span
+                                className={`photo-select-badge ${isSelected ? 'checked' : 'unchecked'}`}
+                                aria-label={isSelected ? 'Selected' : 'Not selected'}
+                              >
+                                {isSelected && <Check size={11} strokeWidth={3} />}
                               </span>
                             )}
                             {photo.missing ? (

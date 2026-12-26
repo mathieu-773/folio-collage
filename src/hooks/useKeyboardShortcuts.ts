@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { getOrderedFrames, parseHintKey, useCollage } from '../state/store';
+import { resolveTrayActionIds } from '../state/photoSelection';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -113,6 +114,13 @@ export function useKeyboardShortcuts() {
 
       // 7. Escape cascade.
       if (key === 'Escape') {
+        // Esc in fuzzy search: unfocus (keep query) so hjkl nav works again.
+        if (editingInput && e.target instanceof HTMLElement && e.target.id === 'media-search-input') {
+          e.preventDefault();
+          e.target.blur();
+          ctx.setActiveZone('tray');
+          return;
+        }
         if (ctx.contextMenu) {
           ctx.setContextMenu(null);
           return;
@@ -137,8 +145,8 @@ export function useKeyboardShortcuts() {
           return;
         }
         if (ctx.activeZone === 'tray' && !editingInput) {
-          if (ctx.selectedPhotoIds.length > 0) {
-            ctx.setSelectedPhotoIds([]);
+          if (ctx.photoSelectionMode !== 'none') {
+            ctx.exitPhotoSelectionMode();
           } else {
             ctx.setActiveZone('canvas');
           }
@@ -314,33 +322,27 @@ export function useKeyboardShortcuts() {
           if (targetId) {
             ctx.trayAnchorPhotoIdRef.current = targetId;
             ctx.setFocusedPhotoId(targetId);
-            ctx.setSelectedPhotoIds((prev) =>
-              prev.includes(targetId) ? prev.filter((id) => id !== targetId) : [...prev, targetId]
-            );
+            ctx.markSelectedPhotoId(targetId);
           }
           return;
         }
         if (key === 'Enter') {
           e.preventDefault();
-          const ids =
-            ctx.selectedPhotoIds.length > 0
-              ? ctx.selectedPhotoIds
-              : ctx.focusedPhotoId
-                ? [ctx.focusedPhotoId]
-                : list[0]
-                  ? [list[0]]
-                  : [];
+          const ids = resolveTrayActionIds(
+            { mode: ctx.photoSelectionMode, ids: ctx.selectedPhotoIds },
+            ctx.focusedPhotoId,
+            list
+          );
           if (ids.length > 0) ctx.startPlacementMode(ids);
           return;
         }
         if (key === 'Delete' || key === 'Backspace') {
           e.preventDefault();
-          const ids =
-            ctx.selectedPhotoIds.length > 0
-              ? ctx.selectedPhotoIds
-              : ctx.focusedPhotoId
-                ? [ctx.focusedPhotoId]
-                : [];
+          const ids = resolveTrayActionIds(
+            { mode: ctx.photoSelectionMode, ids: ctx.selectedPhotoIds },
+            ctx.focusedPhotoId,
+            list
+          );
           if (ids.length > 0) ctx.requestDeletePhotos(ids);
           return;
         }

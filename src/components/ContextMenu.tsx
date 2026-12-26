@@ -50,6 +50,7 @@ export const ContextMenu: React.FC = () => {
     placePhotoInFrame,
     addFrameWithPhoto,
     selectedPhotoIds,
+    photoSelectionMode,
     composeFromPhotos,
     requestDeletePhotos,
     pushToast,
@@ -416,7 +417,7 @@ export const ContextMenu: React.FC = () => {
   const photo = photosById[contextMenu.photoId];
   if (!photo) return null;
   const inMultiSelection =
-    selectedPhotoIds.length > 1 && selectedPhotoIds.includes(photo.id);
+    photoSelectionMode !== 'none' && selectedPhotoIds.length > 1 && selectedPhotoIds.includes(photo.id);
   const targetIds = inMultiSelection ? selectedPhotoIds : [photo.id];
   const validTargetIds = targetIds.filter((id) => photosById[id] && !photosById[id].missing);
 

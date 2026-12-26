@@ -11,9 +11,18 @@ where you are.
   r/R rotate, B mirror, Esc back to Frame Mode. Tab still cycles frames
   (staying in crop mode).
 - **Swap Pick Mode** — X, then Tab/click to the target, Enter/click swaps.
-- **Tray Mode** — T focuses the media tray, h/j/k/l moves in the grid,
-  Enter places into the selected frame (or adds a frame), Esc/T leaves.
-  `/` jumps to fuzzy search from anywhere.
+- **Tray Mode** — T focuses the media tray, h/j/k/l moves the highlight in
+  the grid, Enter places the highlighted photo, Esc/T leaves.
+  `/` jumps to fuzzy search from anywhere; Esc in search unfocuses it
+  (query kept) so hjkl works again.
+- **Tray selection** — highlight and selection are separate. A plain click
+  only moves the highlight (same as hjkl) and never opens selection UI.
+  Selection UI (checkboxes + toolbar: Auto-Arrange / Remove / Done) appears
+  via the tray's **Select** button (stays until Done/Esc), or automatically
+  on Ctrl/Cmd+click, Shift+click range, Ctrl+A, Shift+hjkl, or Space
+  marking; auto-entered selection hides again at one photo or fewer.
+  Enter/Delete act on the selected set only in selection mode, otherwise
+  on the highlighted photo. Esc exits selection mode and clears it.
 - **Page Locked** — edits rejected with a toast until unlocked in the strip.
 
 ## Page flow

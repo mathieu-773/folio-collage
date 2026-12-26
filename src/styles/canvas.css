@@ -8,6 +8,8 @@
   align-items: center;
   justify-content: center;
   background: var(--bg-desk);
+  /* Desk adapts to page-bg luminance (inline style); ease the change. */
+  transition: background-color 200ms var(--ease-out);
 }
 
 .canvas-workspace.panning {
@@ -33,7 +35,7 @@
 /* Actual Physical Collage Page */
 .collage-paper {
   position: relative;
-  box-shadow: var(--shadow-paper);
+  box-shadow: var(--shadow-paper), 0 0 0 1px rgba(127, 135, 150, 0.35);
   border-radius: 1px;
   overflow: visible;
   transition: background-color 140ms var(--ease);
@@ -606,9 +608,52 @@
   gap: 6px;
 }
 
-.canvas-workspace.zone-active {
-  box-shadow: inset 0 2px 0 0 var(--accent);
+/* Active-pane ring: overlay above canvas content (see components.css),
+   inset so layout never shifts, accent at reduced alpha. */
+.canvas-workspace.zone-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 95;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent-border);
 }
+
+/* Travelling selection ring: glides between frames on Tab/hjkl focus
+   changes; focus itself is instant, only the ring travels (120ms,
+   retargets mid-flight, never queues behind keyboard repeat). */
+.travelling-ring {
+  position: absolute;
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+  z-index: 65;
+  transition:
+    left 120ms var(--ease-out),
+    top 120ms var(--ease-out),
+    width 120ms var(--ease-out),
+    height 120ms var(--ease-out),
+    opacity 90ms var(--ease-out);
+}
+.frame-quick-bar { animation: quickBarIn 140ms var(--ease-out); }
+@keyframes quickBarIn { from { opacity: 0; margin-top: 6px; } }
+.resize-handle { animation: handleIn 120ms var(--ease-pop); }
+@keyframes handleIn { from { scale: 0.4; opacity: 0; } }
+
+/* Tray drag: ghosted preview of the carried photo inside the target
+   frame, and a short settle spring on drop. */
+.frame-drop-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.45;
+  pointer-events: none;
+  z-index: 11;
+}
+@keyframes dropSettle { 0% { scale: 1.035; } 100% { scale: 1; } }
+.collage-frame.drop-settle { animation: dropSettle 240ms var(--ease-pop); }
 
 /* Smart-crop debug overlay (settings toggle; box + eyes only) */
 .smart-debug-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 6; }

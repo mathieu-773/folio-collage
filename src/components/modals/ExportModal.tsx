@@ -174,6 +174,11 @@ export const ExportModal: React.FC = () => {
             </div>
           )}
 
+          {busy && (
+            <div className="export-progress" role="progressbar" aria-label="Exporting">
+              <i />
+            </div>
+          )}
           {error && <div className="callout danger">{error}</div>}
 
           {pages.length > 1 && (

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Check,
@@ -20,6 +20,7 @@ import type { GroupByMode, OrientationType, PhotoItem, SortByMode } from '@share
 import { getImageUrl, loadSamplePhotosApi, uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
 import { consumeDragClickSuppression, startPointerDrag } from '../state/pointerDrag';
+import { EASE_OUT, prefersReducedMotion } from '../state/motion';
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -242,6 +243,37 @@ export const MediaTray: React.FC = () => {
   useEffect(() => {
     setVisibleTrayPhotoIds(visiblePhotos.map((p) => p.id));
   }, [visiblePhotos, setVisibleTrayPhotoIds]);
+
+  // Tray filter FLIP: visible cards glide to their new grid slots instead
+  // of reshuffling instantly. Capped to ~60 cards, transform-only.
+  const prevCardRectsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const visibleKey = visiblePhotos.map((p) => p.id).join(',');
+  useLayoutEffect(() => {
+    const cards = Array.from(
+      document.querySelectorAll<HTMLElement>('#media-tray-panel .photo-card[data-photo-id]')
+    ).slice(0, 60);
+    const prev = prevCardRectsRef.current;
+    const next = new Map<string, { x: number; y: number }>();
+    for (const el of cards) {
+      const r = el.getBoundingClientRect();
+      next.set(el.dataset.photoId!, { x: r.left, y: r.top });
+    }
+    prevCardRectsRef.current = next;
+    if (prev.size === 0 || prefersReducedMotion()) return;
+    for (const el of cards) {
+      const from = prev.get(el.dataset.photoId!);
+      const to = next.get(el.dataset.photoId!);
+      if (!from || !to) continue;
+      const dx = from.x - to.x;
+      const dy = from.y - to.y;
+      if (Math.hypot(dx, dy) < 4) continue;
+      el.animate(
+        [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+        { duration: 200, easing: EASE_OUT }
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleKey]);
 
   const selectedPhotoSet = useMemo(() => new Set(selectedPhotoIds), [selectedPhotoIds]);
 
@@ -758,13 +790,14 @@ export const MediaTray: React.FC = () => {
                                       id: validIds[0],
                                       ids: validIds,
                                       label: `${validIds.length} photos`,
+                                      thumbUrls: validIds.slice(0, 3).map((id) => getImageUrl(id, 'thumb')),
                                     },
                                     e.nativeEvent
                                   );
                                   return;
                                 }
                               }
-                              startPointerDrag({ kind: 'photo', id: photo.id, label: photo.filename }, e.nativeEvent);
+                              startPointerDrag({ kind: 'photo', id: photo.id, label: photo.filename, thumbUrls: [getImageUrl(photo.id, 'thumb')] }, e.nativeEvent);
                             }
                           }}
                           onDoubleClick={() => {
@@ -841,7 +874,7 @@ export const MediaTray: React.FC = () => {
                             <div className="photo-meta-row">
                               <span className="photo-filename">{photo.filename}</span>
                               {photo.rating > 0 ? (
-                                <span className="photo-stars" title={`${photo.rating} stars`}>
+                                <span key={photo.rating} className="photo-stars" title={`${photo.rating} stars`}>
                                   <Star size={10} fill="currentColor" stroke="none" />
                                   {photo.rating}
                                 </span>

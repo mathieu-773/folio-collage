@@ -83,6 +83,19 @@ export const FrameView: React.FC<FrameViewProps> = ({
   } = useCollage();
 
   const [dragTarget, setDragTarget] = useState(false);
+  const [dropPreviewId, setDropPreviewId] = useState<string | null>(null);
+  const [settling, setSettling] = useState(false);
+  const prevPhotoIdRef = React.useRef<string | null>(frame.image?.photoId ?? null);
+  useEffect(() => {
+    const pid = frame.image?.photoId ?? null;
+    if (pid && prevPhotoIdRef.current !== pid) {
+      setSettling(true);
+      const t = window.setTimeout(() => setSettling(false), 260);
+      prevPhotoIdRef.current = pid;
+      return () => window.clearTimeout(t);
+    }
+    prevPhotoIdRef.current = pid;
+  }, [frame.image?.photoId]);
 
   const isEditing = editingFrameId === frame.id;
   const isSwapSource = swapSourceFrameId === frame.id;
@@ -184,11 +197,14 @@ export const FrameView: React.FC<FrameViewProps> = ({
   useEffect(() => {
     const onOver = (e: Event) => {
       const d = (e as CustomEvent<PointerDropDetail>).detail;
-      setDragTarget(d.targetFrameId === frame.id && !(d.kind === 'swap' && d.id === frame.id));
+      const isTarget = d.targetFrameId === frame.id && !(d.kind === 'swap' && d.id === frame.id);
+      setDragTarget(isTarget);
+      setDropPreviewId(isTarget && d.kind !== 'swap' ? d.id : null);
     };
     const onDrop = (e: Event) => {
       const d = (e as CustomEvent<PointerDropDetail>).detail;
       setDragTarget(false);
+      setDropPreviewId(null);
       if (d.targetFrameId !== frame.id) return;
       if (d.kind === 'photos') {
         const ids = d.ids && d.ids.length > 0 ? d.ids : [d.id];
@@ -227,6 +243,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
         dragTarget ? 'drag-target' : '',
         isSwapSource ? 'swap-source' : '',
         isSwapCandidate ? 'swap-candidate' : '',
+        settling ? 'drop-settle' : '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -252,7 +269,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
           // Alt+click without dragging still cycles buried frames.
           e.stopPropagation();
           if (frame.image && !frame.locked) {
-            startPointerDrag({ kind: 'swap', id: frame.id, label: 'Swap photo' }, e.nativeEvent);
+            startPointerDrag({ kind: 'swap', id: frame.id, label: 'Swap photo', thumbUrls: frame.image ? [getImageUrl(frame.image.photoId, 'thumb')] : [] }, e.nativeEvent);
           }
           return;
         }
@@ -367,6 +384,15 @@ export const FrameView: React.FC<FrameViewProps> = ({
             />
           ) : null}
 
+          {dropPreviewId && !frame.locked && (
+            <img
+              src={getImageUrl(dropPreviewId, 'thumb')}
+              alt=""
+              aria-hidden="true"
+              className="frame-drop-preview"
+              draggable={false}
+            />
+          )}
           {isEditing && settings.showRuleOfThirds && <div className="thirds-grid" />}
 
           {/* Smart-crop debug overlay: box + eyes, class colours, click pins */}
@@ -472,7 +498,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
         </div>
 
         {/* Crisp Frame Mode / Image Edit Mode selection ring */}
-        {!fullscreen && (isSelected || isEditing) && (
+        {!fullscreen && (isEditing || (isSelected && isMultiSelected)) && (
           squirclePath ? (
             <svg
               className={`frame-selection-svg ${isEditing ? 'editing' : ''}`}
@@ -576,7 +602,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
                     className="fq-btn"
                     onPointerDown={(e) => {
                       if (e.button === 0) {
-                        startPointerDrag({ kind: 'swap', id: frame.id, label: 'Swap photo' }, e.nativeEvent);
+                        startPointerDrag({ kind: 'swap', id: frame.id, label: 'Swap photo', thumbUrls: frame.image ? [getImageUrl(frame.image.photoId, 'thumb')] : [] }, e.nativeEvent);
                       }
                     }}
                     onClick={() => startSwapMode(frame.id)}

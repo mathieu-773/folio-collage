@@ -6,8 +6,10 @@ import { snapMoveFrame, snapResizeFrame, type ResizeHandle } from '@shared/snapp
 import type { Frame } from '@shared/types';
 import { uploadPhotosApi } from '../api/client';
 import { frameHintKey, getOrderedFrames, useCollage } from '../state/store';
+import { deskColorForPage } from '../state/deskColor';
 import { FrameView } from './FrameView';
 import { POINTER_DROP_EVENT, type PointerDropDetail } from '../state/pointerDrag';
+import { EASE_OUT, FLIP_MS, prefersReducedMotion } from '../state/motion';
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -93,6 +95,8 @@ export const CanvasWorkspace: React.FC = () => {
     activeModal,
     pendingDeletePhotoIds,
     placementPhotoIds,
+    pages,
+    activePageId,
     cancelPlacementMode,
     placeIntoFrameIndex,
     placeAsNewFrame,
@@ -465,6 +469,79 @@ export const CanvasWorkspace: React.FC = () => {
     frameHintMap.set(f.id, frameHintKey(idx));
   });
 
+  // --- Motion: FLIP glide for layout changes, page slide, travelling ring.
+  // State is always final immediately; animation is purely visual and
+  // interruptible. Never during direct manipulation or keyboard nudges.
+  const prevFrameRectsRef = useRef<Map<string, Rect>>(new Map());
+  const flipAnimsRef = useRef<Animation[]>([]);
+  const prevPageIdxRef = useRef<number>(-1);
+  const pageJustSwitchedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const idx = pages.findIndex((pg) => pg.id === activePageId);
+    const prevIdx = prevPageIdxRef.current;
+    prevPageIdxRef.current = idx;
+    if (prevIdx === -1 || prevIdx === idx || !paperRef.current) return;
+    pageJustSwitchedRef.current = true;
+    if (prefersReducedMotion()) return;
+    const dir = idx > prevIdx ? 1 : -1;
+    paperRef.current.animate(
+      [
+        { transform: `translateX(${dir * 28}px)`, opacity: 0.35 },
+        { transform: 'translateX(0)', opacity: 1 },
+      ],
+      { duration: 200, easing: EASE_OUT }
+    );
+  }, [activePageId, pages]);
+
+  useLayoutEffect(() => {
+    const prev = prevFrameRectsRef.current;
+    const next = new Map<string, Rect>();
+    for (const f of doc.frames) next.set(f.id, { x: f.x, y: f.y, w: f.w, h: f.h });
+    prevFrameRectsRef.current = next;
+    if (pageJustSwitchedRef.current) {
+      pageJustSwitchedRef.current = false;
+      return;
+    }
+    if (activeDrag || prefersReducedMotion() || prev.size === 0) return;
+    const moved: Array<{ id: string; from: Rect; to: Rect; dist: number }> = [];
+    for (const f of doc.frames) {
+      const from = prev.get(f.id);
+      if (!from) continue;
+      const dist = Math.hypot((f.x - from.x) * paperW, (f.y - from.y) * paperH);
+      const resized =
+        Math.abs(f.w - from.w) * paperW > 2 || Math.abs(f.h - from.h) * paperH > 2;
+      if (dist > 2 || resized) moved.push({ id: f.id, from, to: next.get(f.id)!, dist });
+    }
+    // Single small move = hjkl nudge / fine resize: instant, never animated.
+    if (moved.length === 0) return;
+    if (moved.length === 1 && moved[0].dist < 40) return;
+    for (const a of flipAnimsRef.current) a.cancel();
+    flipAnimsRef.current = [];
+    moved.forEach((m, i) => {
+      const el = paperRef.current?.querySelector<HTMLElement>(`[data-frame-id="${m.id}"]`);
+      if (!el) return;
+      const anim = el.animate(
+        [
+          {
+            left: `${m.from.x * paperW}px`,
+            top: `${m.from.y * paperH}px`,
+            width: `${m.from.w * paperW}px`,
+            height: `${m.from.h * paperH}px`,
+          },
+          {
+            left: `${m.to.x * paperW}px`,
+            top: `${m.to.y * paperH}px`,
+            width: `${m.to.w * paperW}px`,
+            height: `${m.to.h * paperH}px`,
+          },
+        ],
+        { duration: FLIP_MS, delay: Math.min(i, 8) * 18, easing: EASE_OUT, fill: 'backwards' }
+      );
+      flipAnimsRef.current.push(anim);
+    });
+  }, [doc.frames, activeDrag, paperW, paperH]);
+
   const handleFrameClick = (e: React.MouseEvent, frame: Frame) => {
     if (placementPhotoIds && placementPhotoIds.length > 0) {
       const idx = orderedFrames.findIndex((f) => f.id === frame.id);
@@ -652,6 +729,7 @@ export const CanvasWorkspace: React.FC = () => {
       ]
         .filter(Boolean)
         .join(' ')}
+      style={{ backgroundColor: deskColorForPage(doc.canvas.backgroundColor, settings.theme) }}
       onPointerDown={handleDeskPointerDown}
       onWheel={handleDeskWheel}
       onDragOver={(e) => {
@@ -801,6 +879,24 @@ export const CanvasWorkspace: React.FC = () => {
               />
             );
           })}
+
+          {/* Travelling selection ring (single frame, not editing/dragging) */}
+          {selectedFrameIds.length === 1 && !editingFrameId && !activeDrag && (() => {
+            const f = doc.frames.find((fr) => fr.id === selectedFrameIds[0]);
+            if (!f) return null;
+            return (
+              <div
+                className="travelling-ring"
+                aria-hidden="true"
+                style={{
+                  left: `calc(${f.x * 100}% - 1px)`,
+                  top: `calc(${f.y * 100}% - 1px)`,
+                  width: `calc(${f.w * 100}% + 2px)`,
+                  height: `calc(${f.h * 100}% + 2px)`,
+                }}
+              />
+            );
+          })()}
 
           {/* Visual snapping guides + mm spacing badges */}
           {snapGuides.length > 0 && (

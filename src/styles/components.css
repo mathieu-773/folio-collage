@@ -14,7 +14,14 @@
   font-size: var(--text-body);
   font-weight: 500;
   white-space: nowrap;
-  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), opacity var(--t-fast);
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), opacity var(--t-fast), transform var(--t-press);
+}
+
+.btn:active:not(:disabled),
+.chip:active,
+.ctx-item:active,
+.fq-btn:active {
+  transform: scale(0.97);
 }
 
 .btn:hover:not(:disabled) {
@@ -403,10 +410,13 @@ input[type='number']::-webkit-outer-spin-button {
   margin-bottom: 6px;
 }
 
+/* Tray stacking scale (inside .panel-scroll): cards 0 (isolated) <
+   sticky month divider 20. Selection bar sits outside the scroll area;
+   drag ghost is body-level z-index 9999. */
 .tray-group-header {
   position: sticky;
   top: 0;
-  z-index: 4;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -444,6 +454,10 @@ input[type='number']::-webkit-outer-spin-button {
 
 .photo-card {
   position: relative;
+  /* Own stacking context so ring ::after (z 4) and badges (z 5) never
+     paint over the sticky month divider. */
+  isolation: isolate;
+  z-index: 0;
   border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--bg-input);
@@ -501,8 +515,9 @@ input[type='number']::-webkit-outer-spin-button {
 
 .photo-used-count {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 6px;
+  right: 6px;
+  z-index: 5;
   padding: 2px 5px;
   line-height: 1;
   border-radius: var(--radius-xs);
@@ -513,16 +528,11 @@ input[type='number']::-webkit-outer-spin-button {
   font-variant-numeric: tabular-nums;
 }
 
-.photo-card.selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1.5px var(--accent);
-}
-
 .photo-select-badge {
   position: absolute;
-  top: 5px;
-  left: 5px;
-  z-index: 3;
+  top: 6px;
+  left: 6px;
+  z-index: 5;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -541,6 +551,8 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .tray-selection-bar {
+  position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -918,6 +930,8 @@ input[type='number']::-webkit-outer-spin-button {
 /* Context Menu */
 .context-menu {
   position: fixed;
+  transform-origin: top left;
+  animation: menuIn 110ms var(--ease-out);
   min-width: 215px;
   background: var(--bg-menu);
   border-radius: var(--radius-md);
@@ -1009,6 +1023,7 @@ input[type='number']::-webkit-outer-spin-button {
 /* Modals */
 .modal-backdrop {
   position: fixed;
+  animation: backdropIn 140ms var(--ease-out);
   inset: 0;
   background: var(--bg-backdrop);
   backdrop-filter: blur(3px);
@@ -1020,6 +1035,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .modal {
+  animation: modalIn 180ms var(--ease-out);
   width: 100%;
   max-width: 560px;
   max-height: 86vh;
@@ -1174,7 +1190,7 @@ input[type='number']::-webkit-outer-spin-button {
   display: flex;
   align-items: center;
   gap: 7px;
-  animation: toastIn 160ms var(--ease);
+  animation: toastIn 160ms var(--ease-out);
 }
 
 .toast.warn {
@@ -1300,12 +1316,36 @@ button { line-height: 1; }
 }
 .custom-size-field .input { width: 100%; }
 
-.media-panel.tray-keyboard-focus { box-shadow: inset 0 0 0 1.5px var(--accent-border); }
-.media-panel.zone-active,
-.inspector-panel.zone-active {
-  box-shadow: inset 0 2px 0 0 var(--accent);
+/* Active-pane ring (subtle full border): overlay above all pane content
+   so the ring is continuous across sticky dividers and headers. */
+.media-panel.zone-active::after,
+.inspector-panel.zone-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent-border);
 }
-.photo-card.tray-focused { outline: 2px solid var(--accent); outline-offset: -2px; }
+.media-panel.collapsed.zone-active::after,
+.inspector-panel.collapsed.zone-active::after {
+  display: none;
+}
+/* Tray highlight/selection ring: identical ring for highlighted and
+   selected cards (top-left tick in Select mode is the only distinction).
+   Overlay above thumbnail and used-photo film. */
+.photo-card.tray-focused::after,
+.photo-card.selected::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    inset 0 0 0 3px rgba(255, 255, 255, 0.65);
+}
 
 /* ==========================================================================
    Project picker (start screen / Ctrl+P) — appended section
@@ -1713,4 +1753,88 @@ button { line-height: 1; }
     z-index: 8;
     box-shadow: var(--shadow-modal);
   }
+}
+
+@keyframes backdropIn { from { opacity: 0; } }
+@keyframes modalIn { from { opacity: 0; transform: scale(0.97) translateY(8px); } }
+@keyframes menuIn { from { opacity: 0; transform: scale(0.96) translateY(-3px); } }
+@keyframes starPop { 40% { transform: scale(1.45) rotate(14deg); } }
+@keyframes checkDraw { to { stroke-dashoffset: 0; } }
+@keyframes barIn { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes exportSlide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+.photo-stars { animation: starPop 180ms var(--ease-pop); }
+.photo-used-check svg path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: checkDraw 220ms var(--ease-out) forwards;
+}
+.tray-selection-bar { animation: barIn 140ms var(--ease-out); }
+.photo-select-badge.checked { animation: starPop 160ms var(--ease-pop); }
+.photo-thumb { animation: backdropIn 160ms var(--ease-out); }
+
+.export-progress {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+.export-progress > i {
+  display: block;
+  height: 100%;
+  width: 40%;
+  border-radius: 99px;
+  background: var(--accent);
+  animation: exportSlide 900ms var(--ease) infinite;
+}
+
+/* Tray/swap drag ghost: real thumbnail; stack + count badge only when
+   carrying more than one photo. */
+.folio-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  width: 96px;
+  height: 72px;
+  transform: translate(-50%, -60%) rotate(-2deg) scale(1.04);
+}
+.folio-drag-ghost-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  border: 2px solid #fff;
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.4);
+}
+.folio-drag-ghost-count {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  z-index: 2;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  border: 2px solid #fff;
+  font-size: var(--text-body);
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+.folio-drag-ghost-label {
+  width: auto;
+  height: auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-panel-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--accent-border);
+  font-size: var(--text-body);
+  white-space: nowrap;
+  transform: translate(-50%, -130%);
 }

@@ -1,12 +1,18 @@
 import React, { useMemo } from 'react';
+import { Images, LayoutGrid, SlidersHorizontal } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
 import { canvasToPixels, formatLength } from '@shared/presets';
 import { useCollage, type WorkspaceZone } from '../state/store';
 
-const ZONES: Array<{ id: WorkspaceZone; key: string; label: string }> = [
-  { id: 'tray', key: '1', label: 'Library' },
-  { id: 'canvas', key: '2', label: 'Canvas' },
-  { id: 'inspector', key: '3', label: 'Inspector' },
+const ZONES: Array<{
+  id: WorkspaceZone;
+  key: string;
+  label: string;
+  Icon: typeof Images;
+}> = [
+  { id: 'tray', key: '1', label: 'Library', Icon: Images },
+  { id: 'canvas', key: '2', label: 'Canvas', Icon: LayoutGrid },
+  { id: 'inspector', key: '3', label: 'Inspector', Icon: SlidersHorizontal },
 ];
 
 export const StatusBar: React.FC = () => {
@@ -67,8 +73,9 @@ export const StatusBar: React.FC = () => {
               onClick={() => setActiveZone(z.id, { focusControl: true })}
               title={`Focus ${z.label} (${z.key} or Ctrl+${z.key})`}
             >
-              <span className="zone-crumb-key">{z.key}</span>
+              <z.Icon size={12} aria-hidden="true" />
               {z.label}
+              <span className="status-kbd zone-crumb-key">{z.key}</span>
             </button>
           ))}
         </div>

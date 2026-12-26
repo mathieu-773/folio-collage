@@ -138,6 +138,7 @@
 
 /* Left Panel — Media Tray */
 .media-panel {
+  position: relative;
   width: var(--tray-width, 300px);
   flex-shrink: 0;
   display: flex;
@@ -174,6 +175,7 @@
 
 /* Right Panel — Inspector */
 .inspector-panel {
+  position: relative;
   width: 312px;
   flex-shrink: 0;
   display: flex;
@@ -258,7 +260,7 @@
 .zone-crumb {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   height: 19px;
   padding: 0 6px;
   border: 1px solid transparent;
@@ -282,11 +284,19 @@
   border-color: var(--accent-border);
 }
 
+.zone-crumb svg {
+  flex-shrink: 0;
+}
+
 .zone-crumb-key {
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
+  min-width: 15px;
+  padding: 0 3px;
   font-weight: 600;
-  opacity: 0.78;
+}
+
+.zone-crumb.active .zone-crumb-key {
+  color: var(--text-primary);
+  border-color: var(--accent-border);
 }
 
 .status-badge-active {

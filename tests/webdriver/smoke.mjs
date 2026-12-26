@@ -103,6 +103,24 @@ try {
     assert(!statusText.includes('Ready'), `StatusBar should not contain 'Ready', got: ${statusText}`);
     const loadedFonts = await exec(`return document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family))`);
     assert(loadedFonts.some((f) => f.toLowerCase().includes('inter')), `Expected Inter font loaded, got: ${JSON.stringify(loadedFonts)}`);
+    assert(title === 'Folio', `Expected window title 'Folio', got: ${JSON.stringify(title)}`);
+    const headingCount = await exec(`return document.querySelectorAll('.panel-heading').length`);
+    assert(headingCount === 0, `Expected 0 .panel-heading elements, got ${headingCount}`);
+    const trayCount = await exec(`return document.querySelector('#tray-photo-count')?.textContent?.trim() || ''`);
+    assert(trayCount === '9 photos', `Expected #tray-photo-count to be '9 photos', got ${JSON.stringify(trayCount)}`);
+    const badFontSizes = await exec(`
+      const allowed = new Set([10, 11, 12, 14, 16]);
+      const bad = [];
+      for (const el of document.querySelectorAll('*')) {
+        if (el.closest('.frame-hint-center')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const fs = parseFloat(getComputedStyle(el).fontSize);
+        if (!allowed.has(fs)) bad.push({ tag: el.tagName, cls: String(el.className || '').slice(0, 40), fs });
+      }
+      return bad.slice(0, 20);
+    `);
+    assert(badFontSizes.length === 0, `Unexpected computed font sizes outside {10,11,12,14,16}: ${JSON.stringify(badFontSizes)}`);
     await saveShot('webkit_editor.png');
   });
 

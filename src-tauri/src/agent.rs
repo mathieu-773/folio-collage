@@ -13,8 +13,8 @@
 //! project photoRefs / native folder scan metadata (captureDate, rating,
 //! dimensions), degrading to rating 0 / file-date when metadata is absent.
 
-use crate::export::{export_plan, render_plan_buffer, PlanFrame, RenderPlan};
-use crate::media::{decode_to_srgb, fallback_cache_dir, scan_folder_impl};
+use crate::export::{export_plan_sync, render_plan_buffer, PlanFrame, RenderPlan};
+use crate::media::{decode_to_srgb, fallback_cache_dir, scan_folder_impl, write_atomic};
 use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -22,8 +22,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use tauri::Emitter;
 
 pub const INSTRUCTIONS: &str = "Folio Collage is a desktop photo collage editor. Use folio_* tools to curate photos, pick layouts, and refine crops visually. Workflow: 1. folio_state — pages, frames, locks, live selection, QA warnings. 2. folio_photos/folio_contact with server-side filters (date, month, rating, orientation, unused_only); never inspect full-res photos. 3. Batch changes in one folio_edit (place, swap, crop, layout, clear, page_add) with look:true; smart-crop runs automatically on place. 4. Respect locked frames/pages. Use folio_look on one frame to see dimmed overflow before tweaking pan_x/pan_y (-1..1) and zoom (>=1); slack shows travel per axis. 5. Fix warnings before folio_export.";
@@ -135,19 +135,28 @@ fn ensure_ids(j: &mut Value) -> bool {
             }
         }
     }
+    let is_valid_photo_id = |cand: &str| {
+        cand.strip_prefix('p')
+            .map(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+            .unwrap_or(false)
+    };
     let mut map = j["agentIds"]["byInternalId"]["photos"].as_object().cloned().unwrap_or_default();
+    map.retain(|_, v| v.as_str().map(is_valid_photo_id).unwrap_or(false));
     let mut used: Vec<String> = map.values().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
     let mut next_photo = j["agentIds"]["nextPhoto"].as_u64().unwrap_or(1);
     if let Some(photos) = j["photoRefs"].as_array_mut() {
         for ph in photos.iter_mut() {
             let internal = s(ph, "id");
-            if let Some(remembered) = map.get(&internal).and_then(|v| v.as_str()).map(|x| x.to_string()) {
+            if let Some(remembered) = map
+                .get(&internal)
+                .and_then(|v| v.as_str())
+                .filter(|r| is_valid_photo_id(r))
+                .map(|x| x.to_string())
+            {
                 if s(ph, "agentId") != remembered { ph["agentId"] = json!(remembered); changed = true; }
             } else {
                 let existing = s(ph, "agentId");
-                let valid = existing.strip_prefix('p')
-                    .map(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit())).unwrap_or(false);
-                if valid && !used.contains(&existing) {
+                if is_valid_photo_id(&existing) && !used.contains(&existing) {
                     map.insert(internal, json!(existing.clone()));
                     used.push(existing);
                     changed = true;
@@ -162,7 +171,7 @@ fn ensure_ids(j: &mut Value) -> bool {
                     changed = true;
                 }
             }
-            if let Ok(n) = s(ph, "agentId")[1..].parse::<u64>() {
+            if let Some(n) = s(ph, "agentId").strip_prefix('p').and_then(|d| d.parse::<u64>().ok()) {
                 if next_photo <= n { next_photo = n + 1; changed = true; }
             }
         }
@@ -215,11 +224,7 @@ fn load_sidecar(project: &str, j: &mut Value) {
 }
 fn save_sidecar(project: &str, j: &Value) {
     let dest = sidecar_path(project);
-    if let Some(parent) = dest.parent() { let _ = std::fs::create_dir_all(parent); }
-    let tmp = dest.with_extension(format!("tmp-{}", std::process::id()));
-    if std::fs::write(&tmp, json!({ "agentIds": j["agentIds"] }).to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, &dest);
-    }
+    let _ = write_atomic(&dest, json!({ "agentIds": j["agentIds"] }).to_string().as_bytes());
 }
 fn pages(j: &Value) -> Vec<Value> { arr(j, "pages") }
 fn resolve_page_idx(j: &Value, id: Option<&str>) -> Result<usize, String> {
@@ -316,16 +321,21 @@ fn set_agent_crop(frame: &mut Value, canvas: &Value, photo: &Value,
     frame["image"]["coverLock"] = json!(true);
 }
 fn visible_window(frame: &Value, canvas: &Value, photo: &Value) -> (f64, f64, f64, f64) {
-    let frame_aspect = (f(frame, "w") * f(canvas, "widthMm"))
-        / (f(frame, "h") * f(canvas, "heightMm")).max(0.001);
-    let photo_aspect = f(photo, "width") / f(photo, "height").max(1.0);
-    let cover_w = if photo_aspect > frame_aspect { frame_aspect / photo_aspect } else { 1.0 };
-    let cover_h = if photo_aspect > frame_aspect { 1.0 } else { photo_aspect / frame_aspect };
-    let zoom = f(&frame["image"], "zoom").max(0.2);
-    let (w, h) = (cover_w / zoom, cover_h / zoom);
-    let cx = 0.5 - f(&frame["image"], "panX") * w;
-    let cy = 0.5 - f(&frame["image"], "panY") * h;
-    (cx - w / 2.0, cy - h / 2.0, w, h)
+    let g = geometry(frame, canvas, photo, None);
+    let img = &frame["image"];
+    let angle = (f(img, "rotation90") + f(img, "fineRotationDeg")).to_radians();
+    let (cos, sin) = (angle.cos(), angle.sin());
+    let bw = g.fw_mm / 2.0 * cos.abs() + g.fh_mm / 2.0 * sin.abs();
+    let bh = g.fw_mm / 2.0 * sin.abs() + g.fh_mm / 2.0 * cos.abs();
+    let ww = ((2.0 * bw) / g.display_w_mm.max(0.001)).clamp(0.001, 4.0);
+    let wh = ((2.0 * bh) / g.display_h_mm.max(0.001)).clamp(0.001, 4.0);
+    let (dx, dy) = (g.pan_x * g.fw_mm, g.pan_y * g.fh_mm);
+    let mut u = dx * cos + dy * sin;
+    let v = -dx * sin + dy * cos;
+    if b(img, "mirror") { u = -u; }
+    let cx = 0.5 - u / g.display_w_mm.max(0.001);
+    let cy = 0.5 - v / g.display_h_mm.max(0.001);
+    (cx - ww / 2.0, cy - wh / 2.0, ww, wh)
 }
 fn qa_warnings(j: &Value, dpi_threshold: f64) -> Vec<String> {
     let mut warnings = Vec::new();
@@ -362,10 +372,17 @@ fn qa_warnings(j: &Value, dpi_threshold: f64) -> Vec<String> {
             if loss >= 50 {
                 let frame_aspect = (f(&fr, "w") * f(canvas, "widthMm"))
                     / (f(&fr, "h") * f(canvas, "heightMm")).max(0.001);
-                let hint = if f(photo, "width") >= f(photo, "height") && frame_aspect < 1.0 {
-                    " — consider landscape slot"
-                } else if f(photo, "width") < f(photo, "height") && frame_aspect > 1.0 {
-                    " — consider portrait slot"
+                let rot_rad = (f(&fr["image"], "rotation90") + f(&fr["image"], "fineRotationDeg")).to_radians();
+                let swapped = rot_rad.sin().abs() > std::f64::consts::FRAC_1_SQRT_2;
+                let (eff_w, eff_h) = if swapped {
+                    (f(photo, "height"), f(photo, "width"))
+                } else {
+                    (f(photo, "width"), f(photo, "height"))
+                };
+                let hint = if eff_w >= eff_h && frame_aspect < 1.0 {
+                    " (consider landscape slot)"
+                } else if eff_w < eff_h && frame_aspect > 1.0 {
+                    " (consider portrait slot)"
                 } else { "" };
                 warnings.push(format!("{}/{}: {loss}% cropped{hint}", s(&pg, "agentId"), s(&fr, "agentId")));
             }
@@ -1224,6 +1241,17 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
 fn arg_str(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(|v| v.to_string())
 }
+fn format_page_export_path(out: &str, page_id: &str, multi: bool) -> String {
+    if !multi { return out.to_string(); }
+    let p = Path::new(out);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("export");
+    let ext = p.extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()).unwrap_or("jpg");
+    let filename = format!("{stem}-{page_id}.{ext}");
+    match p.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(filename).to_string_lossy().to_string(),
+        _ => filename,
+    }
+}
 fn export_pages(j: &Value, args: &Value) -> Result<Value, String> {
     let out = arg_str(args, "out").unwrap_or_else(|| "export.jpg".into());
     let page_ids: Vec<usize> = match arg_str(args, "page") {
@@ -1238,17 +1266,12 @@ fn export_pages(j: &Value, args: &Value) -> Result<Value, String> {
         let width = args.get("width").and_then(|v| v.as_f64())
             .map(|v| v as u32)
             .unwrap_or_else(|| (f(canvas, "widthMm") / 25.4 * dpi).round() as u32);
-        let out_path = if page_ids.len() > 1 {
-            match out.rfind('.') {
-                Some(dot) => format!("{}-{}{}", &out[..dot], s(pg, "agentId"), &out[dot..]),
-                None => format!("{}-{}", out, s(pg, "agentId")),
-            }
-        } else { out.clone() };
+        let out_path = format_page_export_path(&out, &s(pg, "agentId"), page_ids.len() > 1);
         let ext = Path::new(&out_path).extension().and_then(|e| e.to_str()).unwrap_or("jpg").to_lowercase();
         let format = match ext.as_str() { "jpg" => "jpeg", other => other };
         let plan = page_plan(j, pg, width);
         let (w, h) = (plan.width_px, plan.height_px);
-        export_plan(plan, out_path.clone(), format.to_string(), 92, dpi,
+        export_plan_sync(plan, out_path.clone(), format.to_string(), 92, dpi,
             f(canvas, "widthMm"), f(canvas, "heightMm"), None)?;
         exports.push(json!({ "out": out_path, "w": w, "h": h, "page": s(pg, "agentId"),
             "est_image_tokens": (w as u64 * h as u64) / 750 }));
@@ -1737,14 +1760,31 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
                 write2(&app2);
             });
         }
-        let serve = |listener: UnixListener, app: tauri::AppHandle, token: String, require_token: bool| {
+        const MAX_IPC_CONNS: usize = 16;
+        const MAX_IPC_LINE_BYTES: u64 = 4 * 1024 * 1024;
+        let active_conns = Arc::new(AtomicUsize::new(0));
+        let serve = |listener: UnixListener, app: tauri::AppHandle, token: String, require_token: bool, active_conns: Arc<AtomicUsize>| {
             for stream in listener.incoming() {
-                let Ok(stream) = stream else { continue };
+                let Ok(mut stream) = stream else { continue };
+                let timeout = Some(std::time::Duration::from_secs(10));
+                let _ = stream.set_read_timeout(timeout);
+                let _ = stream.set_write_timeout(timeout);
+                if active_conns.fetch_add(1, Ordering::AcqRel) >= MAX_IPC_CONNS {
+                    active_conns.fetch_sub(1, Ordering::AcqRel);
+                    let _ = writeln!(stream, "{}", json!({ "error": "server busy", "code": "busy" }));
+                    continue;
+                }
+                let conns_guard = active_conns.clone();
                 let app = app.clone();
                 let token = token.clone();
                 std::thread::spawn(move || {
+                    struct ConnGuard(Arc<AtomicUsize>);
+                    impl Drop for ConnGuard {
+                        fn drop(&mut self) { self.0.fetch_sub(1, Ordering::AcqRel); }
+                    }
+                    let _guard = ConnGuard(conns_guard);
                     let mut reader = BufReader::new(match stream.try_clone() {
-                        Ok(s) => s, Err(_) => return,
+                        Ok(s) => s.take(MAX_IPC_LINE_BYTES), Err(_) => return,
                     });
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 { return; }
@@ -1785,9 +1825,10 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
         if let Some(extra) = extra_listener {
             let app2 = app.clone();
             let token2 = token.clone();
-            std::thread::spawn(move || serve(extra, app2, token2, false));
+            let conns2 = active_conns.clone();
+            std::thread::spawn(move || serve(extra, app2, token2, false, conns2));
         }
-        serve(listener, app, token, true);
+        serve(listener, app, token, true, active_conns);
     });
 }
 use tauri::Manager as _;
@@ -2118,5 +2159,44 @@ mod tests {
         let matched = list.iter().find(|p| s(p, "path") == first.absolute_path).unwrap();
         assert_eq!(s(matched, "id"), "p1");
         assert_eq!(s(matched, "internalId"), "existing-1");
+    }
+    #[test]
+    fn ensure_ids_repairs_malformed_remembered_photo_ids() {
+        let mut j = json!({
+            "version": 1, "title": "T", "pages": [], "activePageId": "",
+            "agentIds": { "nextPhoto": 1, "byInternalId": { "photos": { "a": "é", "b": "" } } },
+            "photoRefs": [
+                { "id": "a", "filename": "a.jpg" },
+                { "id": "b", "filename": "b.jpg" }
+            ]
+        });
+        ensure_ids(&mut j);
+        assert_eq!(s(&j["photoRefs"][0], "agentId"), "p1");
+        assert_eq!(s(&j["photoRefs"][1], "agentId"), "p2");
+    }
+    #[test]
+    fn format_page_export_path_handles_dotted_directories() {
+        assert_eq!(
+            format_page_export_path("/tmp/my.dir/export", "pg1", true),
+            "/tmp/my.dir/export-pg1.jpg"
+        );
+        assert_eq!(
+            format_page_export_path("/tmp/my.dir/export.png", "pg2", true),
+            "/tmp/my.dir/export-pg2.png"
+        );
+        assert_eq!(
+            format_page_export_path("/tmp/my.dir/export", "pg1", false),
+            "/tmp/my.dir/export"
+        );
+    }
+    #[test]
+    fn visible_window_accounts_for_rotation() {
+        let canvas = json!({ "widthMm": 200.0, "heightMm": 100.0 });
+        let frame = json!({ "w": 0.5, "h": 1.0, "image": { "zoom": 1.0, "panX": 0.0, "panY": 0.0, "rotation90": 90.0, "fineRotationDeg": 0.0 } });
+        let photo = json!({ "width": 2000.0, "height": 1000.0 });
+        let (_, _, ww, wh) = visible_window(&frame, &canvas, &photo);
+        // Rotated 90 deg inside a square frame: width axis spans 1000px vs 2000px photo width -> ww=0.5, wh=1.0
+        assert!((ww - 0.5).abs() < 0.02, "ww={ww}");
+        assert!((wh - 1.0).abs() < 0.02, "wh={wh}");
     }
 }

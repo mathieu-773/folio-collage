@@ -1,23 +1,46 @@
-use crate::media::{data_dir, ext_of};
+use crate::media::{data_dir, ext_of, unique_tmp_path, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+const MAX_ZIP_ENTRIES: usize = 5_000;
+const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+
 // ---------- Generic file & autosave commands ----------
 
-#[tauri::command]
-pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
-    let dest = PathBuf::from(&path);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+/// Restrict generic text IPC to JSON files (`.json` / `.folio.json`).
+fn validate_json_path(path: &str) -> Result<PathBuf, String> {
+    let dest = PathBuf::from(path);
+    let is_json = dest
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("json"))
+        .unwrap_or(false);
+    if !is_json {
+        return Err(format!("Only .json project files are allowed: {path}"));
     }
-    std::fs::write(&dest, contents).map_err(|e| e.to_string())
+    Ok(dest)
 }
 
 #[tauri::command]
-pub fn read_text_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+pub async fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dest = validate_json_path(&path)?;
+        write_atomic(&dest, contents.as_bytes())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_text_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = validate_json_path(&path)?;
+        std::fs::read_to_string(&src).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn autosave_path(app: &tauri::AppHandle) -> PathBuf {
@@ -25,17 +48,20 @@ fn autosave_path(app: &tauri::AppHandle) -> PathBuf {
 }
 
 #[tauri::command]
-pub fn autosave_write(app: tauri::AppHandle, contents: String) -> Result<(), String> {
+pub async fn autosave_write(app: tauri::AppHandle, contents: String) -> Result<(), String> {
     let dest = autosave_path(&app);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&dest, contents).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || write_atomic(&dest, contents.as_bytes()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn autosave_read(app: tauri::AppHandle) -> Option<String> {
-    std::fs::read_to_string(autosave_path(&app)).ok()
+pub async fn autosave_read(app: tauri::AppHandle) -> Option<String> {
+    let src = autosave_path(&app);
+    tauri::async_runtime::spawn_blocking(move || std::fs::read_to_string(src).ok())
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
@@ -47,18 +73,7 @@ pub fn autosave_clear(app: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
-
 // ---------- Project storage + bundle export/import ----------
-//
-// Stored projects live as one JSON file per project under
-// app-data/projects/<sanitized-id>.json. The record shape is owned by the
-// frontend (StoredProjectRecord in src/api/client.ts); Rust treats it as
-// opaque JSON apart from reading `id` for the filename.
-//
-// A bundle (.folio.zip) is a zip holding project.json at the root plus the
-// original image files under images/. Inside the bundled project.json the
-// photo paths are relative (images/<photoId>-<filename>); the client
-// rewrites them back to absolute paths after import extracts the zip.
 
 fn projects_dir(app: &tauri::AppHandle) -> PathBuf {
     data_dir(app).join("projects")
@@ -88,7 +103,6 @@ pub struct ProjectListEntry {
 
 #[tauri::command]
 pub async fn projects_list(app: tauri::AppHandle) -> Result<Vec<ProjectListEntry>, String> {
-    // Reading/parsing every project record must not block the UI thread.
     tauri::async_runtime::spawn_blocking(move || projects_list_blocking(&app))
         .await
         .map_err(|e| e.to_string())?
@@ -98,39 +112,54 @@ fn projects_list_blocking(app: &tauri::AppHandle) -> Result<Vec<ProjectListEntry
     let dir = projects_dir(app);
     let mut entries = Vec::new();
     let Ok(read) = std::fs::read_dir(&dir) else {
-        return Ok(entries); // no projects dir yet = no projects
+        return Ok(entries);
     };
     for entry in read.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        // Skip unreadable/corrupt files instead of failing the whole list.
-        let Ok(bytes) = entry.metadata().map(|m| m.len()) else { continue };
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let Ok(record) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let bytes = match entry.metadata() {
+            Ok(m) => m.len(),
+            Err(e) => {
+                eprintln!("warn: cannot stat project file {}: {e}", path.display());
+                continue;
+            }
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("warn: unreadable project file {} (preserved on disk): {e}", path.display());
+                continue;
+            }
+        };
+        let record = match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("warn: corrupt project JSON {} (preserved on disk): {e}", path.display());
+                continue;
+            }
+        };
         entries.push(ProjectListEntry { record, bytes });
     }
     Ok(entries)
 }
 
 #[tauri::command]
-pub fn project_write(app: tauri::AppHandle, record: serde_json::Value) -> Result<(), String> {
-    let id = record
-        .get("id")
-        .and_then(|v| v.as_str())
-        .ok_or("Project record has no string id")?;
+pub async fn project_write(app: tauri::AppHandle, record: serde_json::Value) -> Result<(), String> {
     let dir = projects_dir(&app);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let dest = dir.join(format!("{}.json", sanitize_project_id(id)?));
-    let text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
-    // Write-then-rename so a crash mid-write can't truncate the project.
-    let tmp = dir.join(format!(".{}.json.tmp-{}", sanitize_project_id(id)?, std::process::id()));
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &dest).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = record
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or("Project record has no string id")?;
+        let safe_id = sanitize_project_id(id)?;
+        let dest = dir.join(format!("{safe_id}.json"));
+        let text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
+        write_atomic(&dest, text.as_bytes())
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -166,8 +195,7 @@ fn is_safe_entry_name(name: &str) -> bool {
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
-#[tauri::command]
-pub fn export_project_bundle(
+fn export_project_bundle_sync(
     out_path: String,
     project_json: String,
     files: Vec<BundleFile>,
@@ -178,14 +206,12 @@ pub fn export_project_bundle(
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
     }
-    // Build next to the destination, then rename over it.
-    let tmp = PathBuf::from(format!("{}.tmp-{}", dest.display(), std::process::id()));
+    let tmp = unique_tmp_path(&dest);
     let result = (|| -> Result<(usize, usize), String> {
         let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
         let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
         let deflated = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
-        // Originals (JPEG/HEIC/…) are already compressed; store them as-is.
         let stored = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
         zip.start_file("project.json", deflated).map_err(|e| e.to_string())?;
@@ -198,8 +224,6 @@ pub fn export_project_bundle(
                 skipped += 1;
                 continue;
             }
-            // Skip missing/unreadable originals; the bundled project.json
-            // still references them, so they show up as missing on import.
             let Ok(mut src) = std::fs::File::open(&f.source_path) else {
                 skipped += 1;
                 continue;
@@ -208,12 +232,17 @@ pub fn export_project_bundle(
             std::io::copy(&mut src, &mut zip).map_err(|e| e.to_string())?;
             included += 1;
         }
-        zip.finish().map_err(|e| e.to_string())?;
+        let mut inner = zip.finish().map_err(|e| e.to_string())?;
+        inner.flush().map_err(|e| e.to_string())?;
+        inner.get_ref().sync_all().map_err(|e| e.to_string())?;
         Ok((included, skipped))
     })();
     match result {
         Ok((included_count, skipped_count)) => {
-            std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, &dest).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                e.to_string()
+            })?;
             Ok(BundleExportResult { saved_path: out_path, included_count, skipped_count })
         }
         Err(e) => {
@@ -223,6 +252,19 @@ pub fn export_project_bundle(
     }
 }
 
+#[tauri::command]
+pub async fn export_project_bundle(
+    out_path: String,
+    project_json: String,
+    files: Vec<BundleFile>,
+) -> Result<BundleExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        export_project_bundle_sync(out_path, project_json, files)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleImportResult {
@@ -230,9 +272,34 @@ pub struct BundleImportResult {
     pub base_dir: Option<String>,
 }
 
-fn import_zip_bundle(imports: &Path, path: &Path) -> Result<BundleImportResult, String> {
+fn import_zip_bundle_with_limits(
+    imports: &Path,
+    path: &Path,
+    max_entries: usize,
+    max_total_bytes: u64,
+) -> Result<BundleImportResult, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Not a valid zip bundle: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("Not a valid zip bundle: {e}"))?;
+
+    if archive.len() > max_entries {
+        return Err(format!(
+            "Bundle has too many entries ({}, max {max_entries})",
+            archive.len()
+        ));
+    }
+    let mut declared_total: u64 = 0;
+    for i in 0..archive.len() {
+        let entry = archive.by_index_raw(i).map_err(|e| e.to_string())?;
+        declared_total = declared_total
+            .checked_add(entry.size())
+            .ok_or("Bundle declared uncompressed size overflow")?;
+        if declared_total > max_total_bytes {
+            return Err(format!(
+                "Bundle exceeds maximum uncompressed size ({declared_total} bytes > {max_total_bytes})"
+            ));
+        }
+    }
 
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -246,17 +313,17 @@ fn import_zip_bundle(imports: &Path, path: &Path) -> Result<BundleImportResult, 
     }
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
 
-    let extract = |archive: &mut zip::ZipArchive<std::fs::File>| -> Result<PathBuf, String> {
-        // Candidate project.json locations, shallowest first.
+    // Everything after creating `base` runs inside this closure so ANY error
+    // (including a late read_to_string failure) removes the temp directory.
+    let run = (|| -> Result<BundleImportResult, String> {
         let mut candidates: Vec<PathBuf> = Vec::new();
+        let mut extracted_total: u64 = 0;
         for i in 0..archive.len() {
-            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-            // Zip-slip guard: enclosed_name rejects absolute paths and `..`.
+            let entry = archive.by_index(i).map_err(|e| e.to_string())?;
             let Some(enclosed) = entry.enclosed_name() else { continue };
             if entry.is_dir() {
                 continue;
             }
-            // Never materialise symlinks from an untrusted bundle.
             if let Some(mode) = entry.unix_mode() {
                 if mode & 0o170000 == 0o120000 {
                     continue;
@@ -269,62 +336,75 @@ fn import_zip_bundle(imports: &Path, path: &Path) -> Result<BundleImportResult, 
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
+            let remaining = max_total_bytes.saturating_sub(extracted_total);
+            let mut limited = entry.take(remaining.saturating_add(1));
             let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            let written = std::io::copy(&mut limited, &mut out).map_err(|e| e.to_string())?;
+            extracted_total = extracted_total
+                .checked_add(written)
+                .ok_or("Bundle extracted size overflow")?;
+            if extracted_total > max_total_bytes {
+                return Err(format!(
+                    "Bundle exceeds maximum uncompressed size ({extracted_total} bytes > {max_total_bytes})"
+                ));
+            }
             if enclosed.file_name().and_then(|n| n.to_str()) == Some("project.json") {
                 candidates.push(enclosed);
             }
         }
         candidates.sort_by_key(|p| p.components().count());
-        candidates
+        let project_rel = candidates
             .into_iter()
             .next()
-            .ok_or_else(|| "Bundle contains no project.json".to_string())
-    };
+            .ok_or_else(|| "Bundle contains no project.json".to_string())?;
+        let project_path = base.join(&project_rel);
+        let project_json = std::fs::read_to_string(&project_path).map_err(|e| e.to_string())?;
+        let base_dir = project_path
+            .parent()
+            .map(|p| p.to_string_lossy().to_string());
+        Ok(BundleImportResult { project_json, base_dir })
+    })();
 
-    match extract(&mut archive) {
-        Ok(project_rel) => {
-            let project_path = base.join(&project_rel);
-            let project_json = std::fs::read_to_string(&project_path).map_err(|e| e.to_string())?;
-            // Relative photo paths in project.json resolve against the
-            // directory that holds it (the bundle root for our exports).
-            let base_dir = project_path
-                .parent()
-                .map(|p| p.to_string_lossy().to_string());
-            Ok(BundleImportResult { project_json, base_dir })
-        }
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&base);
-            Err(e)
-        }
+    if run.is_err() {
+        let _ = std::fs::remove_dir_all(&base);
     }
+    run
+}
+
+fn import_zip_bundle(imports: &Path, path: &Path) -> Result<BundleImportResult, String> {
+    import_zip_bundle_with_limits(imports, path, MAX_ZIP_ENTRIES, MAX_ZIP_UNCOMPRESSED_BYTES)
 }
 
 #[tauri::command]
-pub fn import_project_bundle(app: tauri::AppHandle, path: String) -> Result<BundleImportResult, String> {
-    let p = PathBuf::from(&path);
-    let is_zip_ext = ext_of(&p) == "zip";
-    let has_zip_magic = std::fs::File::open(&p)
-        .and_then(|mut f| {
-            let mut magic = [0u8; 4];
-            f.read_exact(&mut magic).map(|_| magic)
-        })
-        .map(|m| &m == b"PK\x03\x04")
-        .unwrap_or(false);
-    if is_zip_ext || has_zip_magic {
-        import_zip_bundle(&data_dir(&app).join("imports"), &p)
-    } else {
-        // Plain JSON (stored record or legacy ProjectFile). base_dir lets
-        // the client resolve any relative images/ paths next to the file.
-        let project_json = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-        let base_dir = p
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .map(|d| d.to_string_lossy().to_string());
-        Ok(BundleImportResult { project_json, base_dir })
-    }
+pub async fn import_project_bundle(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<BundleImportResult, String> {
+    let imports = data_dir(&app).join("imports");
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&path);
+        let is_zip_ext = ext_of(&p) == "zip";
+        let has_zip_magic = std::fs::File::open(&p)
+            .and_then(|mut f| {
+                let mut magic = [0u8; 4];
+                f.read_exact(&mut magic).map(|_| magic)
+            })
+            .map(|m| &m == b"PK\x03\x04")
+            .unwrap_or(false);
+        if is_zip_ext || has_zip_magic {
+            import_zip_bundle(&imports, &p)
+        } else {
+            let project_json = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+            let base_dir = p
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(|d| d.to_string_lossy().to_string());
+            Ok(BundleImportResult { project_json, base_dir })
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
-
 
 #[cfg(test)]
 mod project_bundle_tests {
@@ -349,13 +429,21 @@ mod project_bundle_tests {
     }
 
     #[test]
+    fn validate_json_path_rejects_non_json() {
+        assert!(validate_json_path("/tmp/foo.folio.json").is_ok());
+        assert!(validate_json_path("/tmp/foo.JSON").is_ok());
+        assert!(validate_json_path("/etc/passwd").is_err());
+        assert!(validate_json_path("/home/user/.bashrc").is_err());
+    }
+
+    #[test]
     fn bundle_export_import_roundtrip_skips_missing() {
         let dir = temp_dir("roundtrip");
         let source = dir.join("photo one.jpg");
         std::fs::write(&source, b"fake-jpeg-bytes").unwrap();
         let out = dir.join("My Project.folio.zip");
         let project_json = r#"{"id":"p1","title":"My Project"}"#.to_string();
-        let res = export_project_bundle(
+        let res = export_project_bundle_sync(
             out.to_string_lossy().to_string(),
             project_json.clone(),
             vec![
@@ -407,4 +495,29 @@ mod project_bundle_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn bundle_import_enforces_limits_and_cleans_up_on_late_error() {
+        let dir = temp_dir("limits");
+        let bundle = dir.join("big.folio.zip");
+        {
+            let file = std::fs::File::create(&bundle).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("project.json", options).unwrap();
+            zip.write_all(&[0xff, 0xfe, 0xfd]).unwrap(); // invalid UTF-8 triggers late read_to_string error
+            zip.start_file("a.jpg", options).unwrap();
+            zip.write_all(b"0123456789").unwrap();
+            zip.finish().unwrap();
+        }
+        let imports = dir.join("imports");
+        assert!(import_zip_bundle_with_limits(&imports, &bundle, 1, 1024).is_err());
+        assert!(import_zip_bundle_with_limits(&imports, &bundle, 10, 5).is_err());
+        // Invalid UTF-8 in project.json must fail AND leave imports/ empty (no leaked dir).
+        assert!(import_zip_bundle_with_limits(&imports, &bundle, 10, 1024).is_err());
+        let remaining: Vec<_> = std::fs::read_dir(&imports)
+            .map(|r| r.flatten().collect())
+            .unwrap_or_default();
+        assert!(remaining.is_empty(), "expected cleanup of extraction dir, found {remaining:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

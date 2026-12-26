@@ -10,6 +10,8 @@ set -euo pipefail
 umask 022
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(grep -m1 '^version[[:space:]]*=' "$ROOT/src-tauri/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
+[ -n "$VERSION" ] || { echo "ERROR: could not read version from src-tauri/Cargo.toml" >&2; exit 1; }
 OUT="${1:-/tmp/folio-pkg}"
 if [ -n "${FOLIO_BIN:-}" ]; then
   BIN="$FOLIO_BIN"
@@ -90,7 +92,7 @@ DESKTOP
 
 cat > "$STAGE/deb/DEBIAN/control" <<CONTROL
 Package: folio
-Version: 0.1.0
+Version: $VERSION
 Section: graphics
 Priority: optional
 Architecture: amd64
@@ -130,7 +132,7 @@ chmod 755 "$STAGE/deb/usr/bin/folio" \
           "$STAGE/tar/folio/smart/libonnxruntime.so"
 
 # --- build --------------------------------------------------------------
-DEB_OUT="$OUT/folio_0.1.0_amd64.deb"
+DEB_OUT="$OUT/folio_${VERSION}_amd64.deb"
 TAR_OUT="$OUT/folio-linux-x86_64.tar.xz"
 rm -f "$DEB_OUT" "$TAR_OUT"
 dpkg-deb -Zxz -z9 --root-owner-group --build "$STAGE/deb" "$DEB_OUT" >/dev/null

@@ -213,7 +213,12 @@ pub fn render_plan_buffer(plan: &RenderPlan) -> Result<RgbaImage, String> {
 
 pub fn render_plan(plan: &RenderPlan, out_path: &Path) -> Result<(), String> {
     let canvas = render_plan_buffer(plan)?;
-    canvas.save(out_path).map_err(|e| e.to_string())
+    let fmt = image::ImageFormat::from_path(out_path).unwrap_or(image::ImageFormat::Png);
+    let mut bytes = Vec::new();
+    canvas
+        .write_to(&mut std::io::Cursor::new(&mut bytes), fmt)
+        .map_err(|e| e.to_string())?;
+    crate::media::write_atomic(out_path, &bytes)
 }
 
 fn srgb_icc() -> Option<Vec<u8>> {
@@ -578,8 +583,7 @@ pub struct ExportResult {
     pub height_px: u32,
 }
 
-#[tauri::command]
-pub fn export_plan(
+pub fn export_plan_sync(
     plan: RenderPlan,
     out_path: String,
     format: String,
@@ -599,16 +603,39 @@ pub fn export_plan(
         page_height_mm,
         chroma_subsampling.as_deref(),
     )?;
-    let dest = PathBuf::from(&out_path);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+    crate::media::write_atomic(Path::new(&out_path), &bytes)?;
     Ok(ExportResult {
         saved_path: out_path,
         width_px: img.width(),
         height_px: img.height(),
     })
+}
+
+#[tauri::command]
+pub async fn export_plan(
+    plan: RenderPlan,
+    out_path: String,
+    format: String,
+    quality: u8,
+    dpi: f64,
+    page_width_mm: f64,
+    page_height_mm: f64,
+    chroma_subsampling: Option<String>,
+) -> Result<ExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        export_plan_sync(
+            plan,
+            out_path,
+            format,
+            quality,
+            dpi,
+            page_width_mm,
+            page_height_mm,
+            chroma_subsampling,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Deserialize)]
@@ -630,7 +657,7 @@ pub struct BatchResult {
 }
 
 #[tauri::command]
-pub fn export_batch(
+pub async fn export_batch(
     plans: Vec<BatchPage>,
     out_path: String,
     format: String,
@@ -640,39 +667,61 @@ pub fn export_batch(
     page_height_mm: f64,
     chroma_subsampling: Option<String>,
 ) -> Result<BatchResult, String> {
-    let dest = PathBuf::from(&out_path);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let file = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let ext = format_ext(&format);
-    for (i, page) in plans.iter().enumerate() {
-        let img = render_plan_buffer(&page.plan)?;
-        let pw = page.page_width_mm.unwrap_or(page_width_mm);
-        let ph = page.page_height_mm.unwrap_or(page_height_mm);
-        let bytes = encode_export(
-            &img,
-            &format,
-            quality,
-            dpi,
-            pw,
-            ph,
-            chroma_subsampling.as_deref(),
-        )?;
-        let entry = format!("{:02}-{}.{}", i + 1, sanitize_name(&page.name), ext);
-        zip.start_file(entry, options).map_err(|e| e.to_string())?;
-        zip.write_all(&bytes).map_err(|e| e.to_string())?;
-    }
-    zip.finish().map_err(|e| e.to_string())?;
-    Ok(BatchResult { saved_path: out_path, page_count: plans.len() })
+    tauri::async_runtime::spawn_blocking(move || {
+        let dest = PathBuf::from(&out_path);
+        if let Some(parent) = dest.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        let tmp = crate::media::unique_tmp_path(&dest);
+        let build = (|| -> Result<(), String> {
+            let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            let ext = format_ext(&format);
+            for (i, page) in plans.iter().enumerate() {
+                let img = render_plan_buffer(&page.plan)?;
+                let pw = page.page_width_mm.unwrap_or(page_width_mm);
+                let ph = page.page_height_mm.unwrap_or(page_height_mm);
+                let bytes = encode_export(
+                    &img,
+                    &format,
+                    quality,
+                    dpi,
+                    pw,
+                    ph,
+                    chroma_subsampling.as_deref(),
+                )?;
+                let entry = format!("{:02}-{}.{}", i + 1, sanitize_name(&page.name), ext);
+                zip.start_file(entry, options).map_err(|e| e.to_string())?;
+                zip.write_all(&bytes).map_err(|e| e.to_string())?;
+            }
+            let mut inner = zip.finish().map_err(|e| e.to_string())?;
+            inner.flush().map_err(|e| e.to_string())?;
+            inner.get_ref().sync_all().map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if let Err(e) = build {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+        Ok(BatchResult { saved_path: out_path, page_count: plans.len() })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn export_render_plan(plan: RenderPlan, out_path: String) -> Result<(), String> {
-    render_plan(&plan, Path::new(&out_path))
+pub async fn export_render_plan(plan: RenderPlan, out_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || render_plan(&plan, Path::new(&out_path)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 

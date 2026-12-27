@@ -34,7 +34,7 @@
 
 /* Outgoing page during the D5 page transition: exact paper copy sliding
    away beneath the incoming sheet. Never interactive. */
-.page-transition-outgoing {
+.collage-paper.page-transition-outgoing {
   position: absolute;
   z-index: 0;
   pointer-events: none;

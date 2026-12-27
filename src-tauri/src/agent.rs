@@ -89,11 +89,37 @@ pub fn revision_of(project: &Value) -> String {
     format!("r{hash:016x}")
 }
 fn conflict_error(j: &Value, base_rev: &str, selection: Value, dpi_threshold: f64) -> String {
+    conflict_error_current(j, base_rev, &revision_of(j), selection, dpi_threshold, false)
+}
+/// `current` is authoritative (live: the frontend's own revision, which
+/// Rust cannot recompute exactly — ensure_ids mutates the snapshot and
+/// JS/Rust number/undefined canonicalization differ). `sync_bug` marks
+/// expected == snapshot revision yet frontend disagreed: retrying state
+/// cannot fix that, so say so instead of advising a retry.
+fn conflict_error_current(j: &Value, base_rev: &str, current: &str, selection: Value,
+                          dpi_threshold: f64, sync_bug: bool) -> String {
+    let mut state = state_of(j, selection, dpi_threshold);
+    state["revision"] = json!(current);
+    let error = if sync_bug {
+        format!("CONFLICT: internal live-sync mismatch: edit base_rev {base_rev} matched the                  synced snapshot but the Folio window reports current revision {current};                  re-running state will not fix this — please report it (workaround: --headless)")
+    } else {
+        format!("CONFLICT: edit base_rev {base_rev} but project is {current} (re-run state and retry)")
+    };
     format!("CONFLICT_JSON:{}", json!({
-        "error": format!("CONFLICT: edit base_rev {base_rev} but project is {} (re-run state and retry)", revision_of(j)),
-        "code": "conflict",
-        "state": state_of(j, selection, dpi_threshold),
+        "error": error, "code": "conflict",
+        "expected": base_rev, "current": current, "state": state,
     }))
+}
+/// Frontend ack for a revision mismatch carries structured
+/// {code, expected, current}; fall back to parsing the message.
+fn ack_revision_mismatch(ack: &Value) -> Option<(String, String)> {
+    let e = ack.get("error").and_then(|v| v.as_str())?;
+    if ack.get("code").and_then(|v| v.as_str()) == Some("revision_mismatch")
+        || e.contains("revision mismatch") {
+        let expected = ack.get("expected").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let current = ack.get("current").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        Some((expected, current))
+    } else { None }
 }
 
 // ---------- stable short IDs (persisted, never renumbered) ----------
@@ -1433,6 +1459,7 @@ pub struct AgentLive {
     allow_edits: bool,
     dpi_threshold: f64,
     project_path: Option<String>,
+    revision: Option<String>,
     title: String,
     pending: HashMap<String, mpsc::Sender<Value>>,
 }
@@ -1440,7 +1467,7 @@ pub struct AgentState(pub Mutex<AgentLive>);
 impl AgentState {
     pub fn new() -> Self {
         AgentState(Mutex::new(AgentLive { snapshot: None, selection: Value::Null,
-            allow_edits: false, dpi_threshold: 150.0, project_path: None,
+            allow_edits: false, dpi_threshold: 150.0, project_path: None, revision: None,
             title: String::new(), pending: HashMap::new() }))
     }
 }
@@ -1562,10 +1589,13 @@ fn dispatch(verb: &str, args: &Value) -> Result<Value, String> {
 /// Frontend sync: snapshot + selection + permission gate.
 #[tauri::command]
 pub fn agent_sync(state: tauri::State<'_, AgentState>, snapshot: Value, selection: Value,
-                  allow_edits: bool, dpi_threshold: f64, project_path: Option<String>) {
+                  allow_edits: bool, dpi_threshold: f64, project_path: Option<String>,
+                  revision: Option<String>) {
     let mut live = lock_live(&state);
     live.title = s(&snapshot, "title");
     live.snapshot = Some(snapshot);
+    // Frontend revision is authoritative for live optimistic concurrency.
+    live.revision = revision.filter(|r| !r.is_empty());
     live.selection = selection;
     live.allow_edits = allow_edits;
     if dpi_threshold > 0.0 { live.dpi_threshold = dpi_threshold; }
@@ -1601,10 +1631,10 @@ fn wait_ack(app: &tauri::AppHandle, state: &AgentState, event: &str, payload: Va
 fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Value)
     -> Result<Value, (String, String)> {
     let err = |code: &str, msg: String| Err((code.to_string(), msg));
-    let (snapshot, selection, allow_edits, dpi_threshold, project_path) = {
+    let (snapshot, selection, allow_edits, dpi_threshold, project_path, live_revision) = {
         let live = lock_live(state);
         (live.snapshot.clone(), live.selection.clone(), live.allow_edits,
-         live.dpi_threshold, live.project_path.clone())
+         live.dpi_threshold, live.project_path.clone(), live.revision.clone())
     };
     let Some(mut snapshot) = snapshot else {
         return err("not_ready", "Folio window is still loading (retry in a moment)".into());
@@ -1617,7 +1647,13 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
                 "live Folio serves a different project (omit the path for live, or --headless for the file)".into());
         }
     }
+    let snapshot_revision = revision_of(&snapshot);
     ensure_ids(&mut snapshot);
+    // Live revision: frontend-authoritative when synced; snapshot hash
+    // only as fallback for older frontends. ensure_ids above mutates
+    // the snapshot, so revision_of(&snapshot) can never match the
+    // frontend's agentRevision() — that was the always-CONFLICT bug.
+    let current_revision = live_revision.clone().unwrap_or_else(|| snapshot_revision.clone());
     let mutating = matches!(verb, "edit" | "export" | "undo");
     if mutating && !allow_edits {
         return err("permission_denied",
@@ -1625,18 +1661,20 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
     }
     match verb {
         "state" | "photos" | "contact" | "look" | "export" => {
-            verb_on_project(verb, &snapshot, args, selection, dpi_threshold)
-                .map_err(|e| ("error".into(), e))
+            let mut result = verb_on_project(verb, &snapshot, args, selection, dpi_threshold)
+                .map_err(|e| ("error".into(), e))?;
+            if verb == "state" { result["revision"] = json!(current_revision); }
+            Ok(result)
         }
         "edit" => {
             if let Some(expected) = arg_str(args, "base_rev").or_else(|| arg_str(args, "expect_revision")) {
-                if expected != revision_of(&snapshot) {
-                    return Err(("conflict".into(),
-                        conflict_error(&snapshot, &expected, selection.clone(), dpi_threshold)));
+                if expected != current_revision {
+                    return Err(("conflict".into(), conflict_error_current(
+                        &snapshot, &expected, &current_revision, selection.clone(), dpi_threshold, false)));
                 }
             }
             let ops = args.get("ops").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-            let base_revision = revision_of(&snapshot);
+            let base_revision = current_revision.clone();
             // Layout/auto run in the frontend (exact shared TS templates);
             // everything else runs here and is applied as one transaction.
             let needs_frontend = ops.iter().any(|o| matches!(s(o, "op").as_str(), "layout" | "auto"));
@@ -1644,11 +1682,17 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
                 let ack = wait_ack(app, state, "agent-edit-request",
                     json!({ "ops": ops, "baseRevision": base_revision }))
                     .map_err(|e| ("error".into(), e))?;
+                if let Some((_, frontend_current)) = ack_revision_mismatch(&ack) {
+                    let current = if frontend_current.is_empty() { current_revision.clone() } else { frontend_current };
+                    // base matched the synced snapshot revision, so a
+                    // frontend mismatch here is a sync bug, not staleness.
+                    let sync_bug = base_revision == snapshot_revision && live_revision.is_none()
+                        || current != current_revision && base_revision == current_revision
+                           && snapshot_revision != current_revision && live_revision.is_none();
+                    return Err(("conflict".into(), conflict_error_current(
+                        &snapshot, &base_revision, &current, selection.clone(), dpi_threshold, sync_bug)));
+                }
                 if let Some(e) = ack.get("error").and_then(|v| v.as_str()) {
-                    if e.contains("revision mismatch") {
-                        return Err(("conflict".into(),
-                            conflict_error(&snapshot, &base_revision, selection.clone(), dpi_threshold)));
-                    }
                     return err("error", e.to_string());
                 }
                 ack.get("project").cloned().ok_or(("error".into(), "frontend returned no project".into()))?
@@ -1658,12 +1702,14 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
                 let ack = wait_ack(app, state, "agent-apply",
                     json!({ "project": work, "baseRevision": base_revision }))
                     .map_err(|e| ("error".into(), e))?;
+                if let Some((_, frontend_current)) = ack_revision_mismatch(&ack) {
+                    let current = if frontend_current.is_empty() { current_revision.clone() } else { frontend_current };
+                    let sync_bug = live_revision.is_none() && base_revision == snapshot_revision;
+                    return Err(("conflict".into(), conflict_error_current(
+                        &snapshot, &base_revision, &current, selection.clone(), dpi_threshold, sync_bug)));
+                }
                 if let Some(e) = ack.get("error").and_then(|v| v.as_str()) {
-                    if e.contains("revision mismatch") {
-                        return Err(("conflict".into(),
-                            conflict_error(&snapshot, &base_revision, selection.clone(), dpi_threshold)));
-                    }
-                    return err("revision_mismatch", e.to_string());
+                    return err("error", e.to_string());
                 }
                 ack.get("project").cloned().unwrap_or(work)
             };
@@ -1671,7 +1717,7 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
             ensure_ids(&mut updated);
             {
                 let mut live = lock_live(state);
-                live.snapshot = Some(updated.clone());
+                live.snapshot = Some(updated.clone()); live.revision = None;
             }
             let mut result = state_of(&updated, selection, dpi_threshold);
             result["applied"] = json!(ops.len());
@@ -1694,7 +1740,7 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
             }
             let mut updated = ack.get("project").cloned().unwrap_or(snapshot);
             ensure_ids(&mut updated);
-            { lock_live(state).snapshot = Some(updated.clone()); }
+            { let mut live = lock_live(state); live.snapshot = Some(updated.clone()); live.revision = None; }
             let mut result = state_of(&updated, selection, dpi_threshold);
             result["undone"] = json!(true);
             result["live"] = json!(true);
@@ -2115,6 +2161,28 @@ mod tests {
             json!({ "op": "place", "frame": "f1", "photo": "p99" }),
         ]).is_err());
         assert_eq!(j, before);
+    }
+    #[test]
+    fn live_revision_mismatch_class_regression() {
+        // Regression: ensure_ids mutates the snapshot (agentIds/agentId),
+        // so revision_of(snapshot) != frontend agentRevision(). Live
+        // edits must use the frontend revision, and the conflict error
+        // must show the frontend's actual current, never the same rev
+        // on both sides.
+        let mut snapshot = demo_project();
+        let frontend_rev = revision_of(&snapshot);
+        ensure_ids(&mut snapshot);
+        assert_ne!(frontend_rev, revision_of(&snapshot),
+            "ensure_ids mutation is the mismatch class");
+        let err = conflict_error_current(&snapshot, &frontend_rev, "rfrontendcurrent",
+            Value::Null, 150.0, true);
+        assert!(err.contains("rfrontendcurrent"), "{err}");
+        assert!(err.contains("internal live-sync mismatch"), "{err}");
+        assert!(!err.contains("re-run state and retry"), "{err}");
+        let ack = json!({ "error": "revision mismatch", "code": "revision_mismatch",
+            "expected": frontend_rev, "current": "rfrontendcurrent" });
+        assert_eq!(ack_revision_mismatch(&ack),
+            Some((frontend_rev.clone(), "rfrontendcurrent".to_string())));
     }
     #[test]
     fn instructions_about_120_words() {

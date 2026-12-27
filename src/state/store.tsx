@@ -1180,6 +1180,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             allowEdits: settings.allowAgentEdits,
             dpiThreshold: settings.dpiWarnThreshold,
             projectPath: currentProjectPath,
+            revision: agentRevision(),
           });
         } catch { /* older backend / not ready */ }
       })();
@@ -1187,7 +1188,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => window.clearTimeout(t);
   }, [pagesWithActive, activePageId, doc, photos, smartDetections, agentIds,
     selectedFrame, settings.allowAgentEdits, settings.dpiWarnThreshold,
-    currentProjectPath, sourceFolders]);
+    currentProjectPath, sourceFolders, agentRevision]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -1220,17 +1221,20 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           activePageId: raw.activePageId as string | undefined,
         };
       };
-      const checkRevision = (base: unknown): string | null => {
+      const checkRevision = (base: unknown):
+        { error: string; code: string; expected: string; current: string } | null => {
         if (typeof base !== 'string' || !agentLiveRef.current) return null;
         const current = agentLiveRef.current.revision();
-        return base === current ? null
-          : `revision mismatch: project changed in Folio since the agent read it (expected ${base}, now ${current}); re-run state and retry`;
+        return base === current ? null : {
+          error: `revision mismatch: project changed in Folio since the agent read it (expected ${base}, now ${current}); re-run state and retry`,
+          code: 'revision_mismatch', expected: base, current,
+        };
       };
       const subs = await Promise.all([
         listen<Record<string, unknown>>('agent-apply', (event) => {
           const { id, project, baseRevision } = event.payload;
           const stale = checkRevision(baseRevision);
-          if (stale) { ack(String(id), { error: stale }); return; }
+          if (stale) { ack(String(id), stale); return; }
           const next = toProject(project as Record<string, unknown>);
           agentLiveRef.current?.apply(next);
           ack(String(id), { ok: true, project });
@@ -1238,7 +1242,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         listen<Record<string, unknown>>('agent-edit-request', (event) => {
           const { id, ops, baseRevision } = event.payload;
           const stale = checkRevision(baseRevision);
-          if (stale) { ack(String(id), { error: stale }); return; }
+          if (stale) { ack(String(id), stale); return; }
           const live = agentLiveRef.current;
           if (!live) { ack(String(id), { error: 'Folio not ready' }); return; }
           void (async () => {

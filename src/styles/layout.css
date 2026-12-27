@@ -236,6 +236,13 @@
   transition: width var(--t-fast), background var(--t-fast);
 }
 
+/* Tray zone active: that same outside divider turns blue — the single
+   visible right side of the zone ring, outside the scrollbar. */
+.media-panel.zone-active + .panel-resizer::before {
+  width: 2px;
+  background: var(--accent);
+}
+
 .panel-resizer:hover::before {
   width: 3px;
   background: var(--accent);
@@ -245,6 +252,10 @@
   width: 4px;
   background: var(--accent);
 }
+
+/* Same single line thickens on hover/drag, zone-active or not. */
+.media-panel.zone-active + .panel-resizer:hover::before { width: 3px; }
+.media-panel.zone-active + .panel-resizer.active::before { width: 4px; }
 
 /* Right Panel — Inspector */
 .inspector-panel {

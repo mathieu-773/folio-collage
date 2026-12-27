@@ -20,18 +20,26 @@ function Toggle({ id, checked, onClick, label }: {
   );
 }
 
-function Row({ title, subtitle, children }: {
-  title: string; subtitle?: string; children: React.ReactNode;
+function Row({ title, subtitle, badge, plain, children }: {
+  title: string; subtitle?: string; badge?: string; plain?: boolean;
+  children: React.ReactNode;
 }) {
   return (
-    <div className="settings-row">
+    <div className={`settings-row ${plain ? '' : 'settings-card'}`}>
       <div className="settings-row-text">
-        <div className="settings-row-title">{title}</div>
+        <div className="settings-row-title">
+          {title}
+          {badge && <span className="settings-kbd-badge">{badge}</span>}
+        </div>
         {subtitle && <div className="settings-row-subtitle">{subtitle}</div>}
       </div>
       {children}
     </div>
   );
+}
+
+function GroupCard({ children }: { children: React.ReactNode }) {
+  return <div className="settings-card settings-group">{children}</div>;
 }
 
 function Stepper({ value, min, max, step, unit, disabled, onChange, label }: {
@@ -109,7 +117,7 @@ export const SettingsModal: React.FC = () => {
 
         <div className="modal-body settings-body">
           <Section title="General">
-            <Row title="Appearance">
+            <Row title="Appearance" subtitle="Dark or light interface">
               <div className="segmented">
                 <button id="settings-theme-dark"
                   className={`seg-btn ${settings.theme === 'dark' ? 'active' : ''}`}
@@ -119,7 +127,7 @@ export const SettingsModal: React.FC = () => {
                   onClick={() => updateSettings({ theme: 'light' })}>Light</button>
               </div>
             </Row>
-            <Row title="Units">
+            <Row title="Measurement units" subtitle="Units for page and frame sizes">
               <div className="segmented">
                 {(['mm', 'cm', 'in', 'px'] as Unit[]).map((u) => (
                   <button key={u}
@@ -131,77 +139,79 @@ export const SettingsModal: React.FC = () => {
           </Section>
 
           <Section title="Canvas & Print">
-            <Row title="Low-DPI warnings" subtitle="Flag frames below the print resolution thresholds">
+            <GroupCard>
+            <Row plain title="Low-DPI warnings" subtitle="Flag frames that fall below print resolution thresholds">
               <Toggle id="settings-toggle-dpi" label="Low-DPI warnings"
                 checked={settings.showDpiWarnings}
                 onClick={() => updateSettings({ showDpiWarnings: !settings.showDpiWarnings })} />
             </Row>
             <div className={`settings-nested ${settings.showDpiWarnings ? '' : 'dim'}`}>
-              <Row title="Warning below">
+              <Row plain title="Warning below">
                 <Stepper label="DPI warning threshold" value={settings.dpiWarnThreshold}
                   min={72} max={250} step={5} unit="DPI" disabled={!settings.showDpiWarnings}
                   onChange={(v) => updateSettings({ dpiWarnThreshold: v })} />
               </Row>
-              <Row title="Info below">
+              <Row plain title="Info below">
                 <Stepper label="DPI info threshold" value={settings.dpiInfoThreshold}
                   min={100} max={300} step={5} unit="DPI" disabled={!settings.showDpiWarnings}
                   onChange={(v) => updateSettings({ dpiInfoThreshold: v })} />
               </Row>
             </div>
-            <Row title="Magnetic snapping" subtitle="Snap frames to edges, centers, and neighbors">
+            </GroupCard>
+            <GroupCard>
+            <Row plain title="Magnetic snapping" subtitle="Snap frames to margins, centers, and neighbors">
               <Toggle label="Magnetic snapping" checked={settings.snapEnabled}
                 onClick={() => updateSettings({ snapEnabled: !settings.snapEnabled })} />
             </Row>
             <div className={`settings-nested ${settings.snapEnabled ? '' : 'dim'}`}>
-              <Row title="Snap threshold">
+              <Row plain title="Snap threshold">
                 <Stepper label="Snap threshold" value={settings.snapThresholdPx}
                   min={2} max={16} step={1} unit="px" disabled={!settings.snapEnabled}
                   onChange={(v) => updateSettings({ snapThresholdPx: v })} />
               </Row>
             </div>
-            <Row title="Cover-Lock new photos" subtitle="Fill the frame with no empty corners">
+            </GroupCard>
+            <Row title="Cover-Lock new photos" subtitle="Prevent empty corners when dropping or resizing">
               <Toggle label="Cover-Lock new photos" checked={settings.defaultCoverLock}
                 onClick={() => updateSettings({ defaultCoverLock: !settings.defaultCoverLock })} />
             </Row>
-            <Row title="Rule-of-thirds grid" subtitle="Show the grid in crop mode">
+            <Row title="Rule-of-thirds grid" subtitle="Show composition guides while cropping">
               <Toggle label="Rule-of-thirds grid" checked={settings.showRuleOfThirds}
                 onClick={() => updateSettings({ showRuleOfThirds: !settings.showRuleOfThirds })} />
             </Row>
           </Section>
 
           <Section title="Smart">
-            <Row title="Smart crop" subtitle="Faces first, then subject, else center">
+            <Row title="Smart crop" subtitle="Prioritize faces, then the main subject, then center">
               <Toggle id="settings-toggle-smart-crop" label="Smart crop"
                 checked={settings.smartCropEnabled}
                 onClick={() => updateSettings({ smartCropEnabled: !settings.smartCropEnabled })} />
             </Row>
-            <Row title="Smart Compose uses stars" subtitle="Star ratings weight hero size">
+            <Row title="Weight hero slots by star rating" subtitle="Give higher-rated photos larger frames in Smart Compose">
               <Toggle id="settings-toggle-smart-compose-stars" label="Smart Compose uses stars"
                 checked={settings.smartComposeUseStars}
                 onClick={() => updateSettings({ smartComposeUseStars: !settings.smartComposeUseStars })} />
             </Row>
-            <Row title="Smart crop debug overlay" subtitle="Subject boxes and eyes; click to pin">
-              <Toggle id="settings-toggle-smart-debug" label="Smart crop debug overlay"
-                checked={settings.smartDebugOverlay}
-                onClick={() => updateSettings({ smartDebugOverlay: !settings.smartDebugOverlay })} />
-            </Row>
           </Section>
 
           <Section title="Developer">
-            <Row title="Allow Agent Edits"
-              subtitle="External agents via CLI/MCP may edit this live project; read-only commands always work. Agent batches undo as one step.">
+            <Row title="Allow live agent edits"
+              subtitle="Let external CLI/MCP agents edit the open project. Read-only commands always work, and edits batch into a single Ctrl+Z undo step.">
               <Toggle id="settings-toggle-agent-edits" label="Allow Agent Edits"
                 checked={settings.allowAgentEdits}
                 onClick={() => updateSettings({ allowAgentEdits: !settings.allowAgentEdits })} />
             </Row>
-            <Row title="Debug view" subtitle="Agent frame/photo IDs plus the smart-crop overlay">
-              <span className="settings-kbd"><kbd>Alt</kbd>+<kbd>I</kbd></span>
+            <Row title="Debug overlay" badge="Alt + I"
+              subtitle="Show agent frame/photo IDs alongside smart-crop detection boxes and eye markers.">
+              <Toggle id="settings-toggle-smart-debug" label="Debug overlay"
+                checked={settings.smartDebugOverlay}
+                onClick={() => updateSettings({ smartDebugOverlay: !settings.smartDebugOverlay })} />
             </Row>
             <Row title="Preview & thumbnail cache" subtitle={cacheLabel}>
               <button className="btn btn-sm" disabled={clearing || cacheBytes === 0}
                 onClick={() => void handleClearCache()}>
                 <Trash2 size={13} />
-                {clearing ? 'Clearing…' : 'Clear'}
+                {clearing ? 'Clearing…' : 'Clear Cache'}
               </button>
             </Row>
           </Section>

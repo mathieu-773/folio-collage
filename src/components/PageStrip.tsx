@@ -145,7 +145,6 @@ export const PageStrip: React.FC = () => {
           {pages.length > 1 && (
             <button
               className="btn btn-ghost btn-icon btn-sm"
-              style={{ width: 22, height: 22, padding: 0 }}
               title="Previous page"
               disabled={activeIdx === 0}
               onClick={() => switchPage(pages[activeIdx - 1].id)}
@@ -190,7 +189,6 @@ export const PageStrip: React.FC = () => {
           {pages.length > 1 && (
             <button
               className="btn btn-ghost btn-icon btn-sm"
-              style={{ width: 22, height: 22, padding: 0 }}
               title="Next page"
               disabled={activeIdx === pages.length - 1}
               onClick={() => switchPage(pages[activeIdx + 1].id)}
@@ -203,7 +201,7 @@ export const PageStrip: React.FC = () => {
           <button
             id="btn-add-page"
             className="btn btn-ghost btn-sm"
-            style={{ height: 24, padding: '0 8px', fontSize: 'var(--text-label)' }}
+            style={{ padding: '0 8px', fontSize: 'var(--text-label)' }}
             onClick={addPage}
             title="Add page (same canvas & layout, empty)"
           >
@@ -213,7 +211,7 @@ export const PageStrip: React.FC = () => {
           <button
             id="btn-toggle-page-strip"
             className="btn btn-ghost btn-sm"
-            style={{ height: 24, padding: '0 8px', fontSize: 'var(--text-label)' }}
+            style={{ padding: '0 8px', fontSize: 'var(--text-label)' }}
             onClick={() => setExpanded(true)}
             title="Expand pages overview"
           >
@@ -237,7 +235,7 @@ export const PageStrip: React.FC = () => {
         <button
           id="btn-toggle-page-strip"
           className="btn btn-ghost btn-sm"
-          style={{ height: 20, padding: '0 6px', fontSize: 'var(--text-label)' }}
+          style={{ padding: '0 6px', fontSize: 'var(--text-label)' }}
           onClick={() => setExpanded(false)}
           title="Collapse pages overview"
         >

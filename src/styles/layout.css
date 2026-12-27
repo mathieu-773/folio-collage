@@ -47,7 +47,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: var(--control-md);
+  height: var(--control-h);
   padding: 0 10px 0 2px;
   margin-right: 4px;
   border: none;
@@ -59,7 +59,7 @@
 
 .brand-icon {
   width: 30px;
-  height: var(--control-md);
+  height: var(--control-h);
   display: block;
   flex: none;
 }
@@ -80,7 +80,7 @@
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  height: var(--control-md);
+  height: var(--control-h);
   padding: 0 14px;
   line-height: 1.2;
   font-size: var(--text-title);
@@ -114,7 +114,7 @@
 .undo-group {
   display: inline-flex;
   align-items: center;
-  height: var(--control-md);
+  height: var(--control-h);
   padding: 2px;
   gap: 2px;
   background: var(--bg-control);
@@ -124,7 +124,7 @@
 }
 .undo-group .btn-ghost {
   width: 30px;
-  height: 26px;
+  height: calc(var(--control-h) - 6px);
   border-radius: var(--radius-md);
   color: var(--text-primary);
 }
@@ -136,7 +136,7 @@
   background: var(--bg-control);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  height: var(--control-md);
+  height: var(--control-h);
   width: 34px;
   border-radius: var(--radius-lg);
 }
@@ -149,12 +149,12 @@
   color: var(--accent);
 }
 .topbar-center .btn {
-  height: var(--control-md);
+  height: var(--control-h);
   padding: 0 13px;
   border-radius: var(--radius-lg);
 }
 .topbar .btn-primary {
-  height: var(--control-md);
+  height: var(--control-h);
   border-radius: var(--radius-lg);
 }
 
@@ -463,7 +463,7 @@
 
 /* Compact single-row page bar (default for single-page or collapsed view) */
 .page-strip-compact {
-  height: var(--control-md);
+  height: var(--control-h);
   flex-shrink: 0;
   display: flex;
   align-items: center;

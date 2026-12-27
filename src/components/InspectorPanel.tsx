@@ -317,7 +317,6 @@ const PageSetupSection: React.FC<{
         <span className="mono">{canvas.gutterMm.toFixed(1)} mm</span>
         <button
           className="btn btn-ghost btn-sm btn-icon"
-          style={{ width: 20, height: 20 }}
           title={canvas.linkMargins ? 'Unlink outer margin' : 'Link gutter & outer margin'}
           onClick={() =>
             onUpdate(
@@ -983,7 +982,7 @@ export const InspectorPanel: React.FC = () => {
                     <button
                       id="inspector-btn-lock-multi"
                       className={`btn btn-sm ${!anyUnlocked ? 'lock-active' : 'btn-ghost'}`}
-                      style={{ height: 22, padding: '0 6px' }}
+                      style={{ padding: '0 6px' }}
                       onClick={toggleSelectedFramesLock}
                       title="Toggle lock on all selected frames (P)"
                     >
@@ -1003,7 +1002,7 @@ export const InspectorPanel: React.FC = () => {
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            style={{ height: 18, padding: '0 4px', fontSize: 'var(--text-micro)' }}
+                            style={{ padding: '0 4px', fontSize: 'var(--text-micro)' }}
                             onClick={() =>
                               updateSelectedFrames(
                                 (f) => ({ ...f, cornerRadiusMm: 0 }),
@@ -1102,7 +1101,7 @@ export const InspectorPanel: React.FC = () => {
                   <button
                     id="inspector-btn-lock"
                     className={`btn btn-sm ${selectedFrame.locked ? 'lock-active' : 'btn-ghost'}`}
-                    style={{ height: 22, padding: '0 6px' }}
+                    style={{ padding: '0 6px' }}
                     onClick={() => toggleFrameLock(selectedFrame.id)}
                     title={selectedFrame.locked ? 'Unlock frame (P)' : 'Lock frame (P)'}
                   >
@@ -1111,7 +1110,7 @@ export const InspectorPanel: React.FC = () => {
                   </button>
                   <button
                     className={`btn btn-sm ${selectedFrame.image?.mirror ? 'active' : 'btn-ghost'}`}
-                    style={{ height: 22, padding: '0 6px' }}
+                    style={{ padding: '0 6px' }}
                     disabled={!selectedFrame.image}
                     onClick={() => toggleMirrorPhoto(selectedFrame.id)}
                     title="Mirror photo horizontally (B). Flip frame orientation is in the right-click menu (W)."

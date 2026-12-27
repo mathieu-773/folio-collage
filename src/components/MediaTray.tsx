@@ -873,7 +873,7 @@ export const MediaTray: React.FC = () => {
                 flexShrink: 1,
                 display: 'inline-flex',
                 alignItems: 'center',
-                height: 26,
+                height: 'var(--control-h)',
                 lineHeight: 1,
                 transform: 'translateY(1px)',
                 fontSize: 'var(--text-micro)',
@@ -896,7 +896,7 @@ export const MediaTray: React.FC = () => {
             <button
               id="btn-tray-select-mode"
               className="btn btn-sm btn-ghost"
-              style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+              style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
               title="Select multiple photos for batch actions"
               onClick={enterPhotoSelectionMode}
             >
@@ -919,7 +919,7 @@ export const MediaTray: React.FC = () => {
             <button
               id="btn-cancel-scan"
               className="btn btn-sm btn-ghost"
-              style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+              style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
               disabled={scanProgress.cancelled}
               onClick={cancelFolderScan}
             >
@@ -958,7 +958,6 @@ export const MediaTray: React.FC = () => {
               id="btn-dismiss-scan-errors"
               type="button"
               className="btn btn-ghost btn-icon btn-sm"
-              style={{ width: 20, height: 20 }}
               aria-label="Dismiss not-imported files warning"
               onClick={() => {
                 setScanErrorsOpen(false);
@@ -1058,7 +1057,7 @@ export const MediaTray: React.FC = () => {
               <select
                 id="filter-year-select"
                 className="select"
-                style={{ height: 25, fontSize: 'var(--text-label)' }}
+                style={{ fontSize: 'var(--text-label)' }}
                 value={filters.year}
                 onChange={(e) => updateFilters({ year: e.target.value })}
               >
@@ -1075,7 +1074,7 @@ export const MediaTray: React.FC = () => {
               <select
                 id="filter-month-select"
                 className="select"
-                style={{ height: 25, fontSize: 'var(--text-label)' }}
+                style={{ fontSize: 'var(--text-label)' }}
                 value={filters.month}
                 onChange={(e) => updateFilters({ month: e.target.value })}
               >
@@ -1095,7 +1094,7 @@ export const MediaTray: React.FC = () => {
               <input
                 type="date"
                 className="input"
-                style={{ height: 25, fontSize: 'var(--text-label)' }}
+                style={{ fontSize: 'var(--text-label)' }}
                 value={filters.dateFrom}
                 onChange={(e) => updateFilters({ dateFrom: e.target.value })}
               />
@@ -1105,7 +1104,7 @@ export const MediaTray: React.FC = () => {
               <input
                 type="date"
                 className="input"
-                style={{ height: 25, fontSize: 'var(--text-label)' }}
+                style={{ fontSize: 'var(--text-label)' }}
                 value={filters.dateTo}
                 onChange={(e) => updateFilters({ dateTo: e.target.value })}
               />
@@ -1130,7 +1129,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-auto-arrange"
             className="btn btn-sm btn-primary"
-            style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+            style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Auto-arrange selected photos into a draft layout"
             disabled={selectedPhotoIds.length === 0}
             onClick={() => {
@@ -1146,7 +1145,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-remove-selected"
             className="btn btn-sm btn-danger"
-            style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+            style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Remove selected photos from library (Del)"
             disabled={selectedPhotoIds.length === 0}
             onClick={() => requestDeletePhotos(selectedPhotoIds)}
@@ -1157,7 +1156,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-clear-selection"
             className="btn btn-sm btn-ghost"
-            style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+            style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Leave selection mode (Esc)"
             onClick={exitPhotoSelectionMode}
           >

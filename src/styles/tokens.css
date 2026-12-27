@@ -79,12 +79,12 @@
   --radius-lg: 11px;
   --radius-full: 999px;
 
-  /* Canonical control scale: three heights only.
-     sm = filters/segmented/chips, md = standard buttons/inputs,
-     lg = tray search/import. Fonts: --text-* scale above. */
-  --control-sm: 26px;
-  --control-md: 30px;
-  --control-lg: 34px;
+  /* ONE canonical control height for every rectangular button, input,
+     select, chip and segmented/stepper container. Only widths vary.
+     Inner segments of a grouped container inset by its padding+border
+     so the container itself is exactly --control-h. Circular glyphs
+     (colour swatches, toggle pills, clear-x) are not controls. */
+  --control-h: 30px;
 
   /* Dimensions */
   --topbar-height: 48px;

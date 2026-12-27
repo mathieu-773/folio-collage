@@ -5,7 +5,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: var(--control-md);
+  height: var(--control-h);
   padding: 0 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
@@ -93,19 +93,18 @@
 }
 
 .btn-icon {
-  width: var(--control-md);
+  width: var(--control-h);
   padding: 0;
 }
 
 .btn-sm {
-  height: var(--control-sm);
   padding: 0 11px;
   font-size: var(--text-label);
   gap: 4px;
 }
 
 .btn-sm.btn-icon {
-  width: var(--control-md);
+  width: var(--control-h);
   padding: 0;
 }
 
@@ -135,7 +134,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: var(--control-sm);
+  height: calc(var(--control-h) - 6px);
   padding: 0 10px;
   border: none;
   border-radius: var(--radius-md);
@@ -159,7 +158,7 @@
 /* Inputs & Selects */
 .input,
 .select {
-  height: var(--control-md);
+  height: var(--control-h);
   padding: 0 10px;
   line-height: 1.2;
   border-radius: var(--radius-md);
@@ -220,7 +219,7 @@ input[type='number']::-webkit-outer-spin-button {
 
 .input-with-icon .input {
   width: 100%;
-  height: var(--control-md);
+  height: var(--control-h);
   padding-left: 30px;
   padding-right: 26px;
   border-radius: var(--radius-md);
@@ -340,7 +339,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 .tray-search .input {
   width: 100%;
-  height: var(--control-md);
+  height: var(--control-h);
   background: var(--bg-input);
   padding-left: 30px;
   padding-right: 26px;
@@ -356,7 +355,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 .tray-import-btn {
   width: 100%;
-  height: var(--control-md);
+  height: var(--control-h);
   padding: 0 12px;
   border-radius: var(--radius-md);
   font-size: var(--text-body);
@@ -387,7 +386,7 @@ input[type='number']::-webkit-outer-spin-button {
 .tray-controls-row .select {
   flex: 1;
   min-width: 0;
-  height: var(--control-sm);
+  height: var(--control-h);
   font-size: var(--text-label);
 }
 
@@ -453,7 +452,8 @@ input[type='number']::-webkit-outer-spin-button {
   justify-content: center;
   gap: 4px;
   line-height: 1;
-  padding: 5px 8px;
+  height: var(--control-h);
+  padding: 0 8px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border-default);
   background: var(--bg-input);
@@ -997,7 +997,7 @@ input[type='number']::-webkit-outer-spin-button {
   background: var(--bg-control);
   border-color: transparent;
   border-radius: var(--radius-md);
-  padding: 3px;
+  padding: 2px;
 }
 #inspector-panel .seg-btn {
   border-radius: var(--radius-sm);
@@ -1723,7 +1723,7 @@ input[type='number']::-webkit-outer-spin-button {
   justify-content: center;
   gap: 4px;
   line-height: 1;
-  height: var(--control-sm);
+  height: var(--control-h);
   padding: 0 4px;
   font-size: var(--text-label);
   font-weight: 500;
@@ -1857,7 +1857,7 @@ button { line-height: 1; }
 }
 .picker-brand-icon {
   width: 36px;
-  height: var(--control-lg);
+  height: var(--control-h);
   border-radius: var(--radius-md);
   object-fit: contain;
   flex: none;
@@ -1874,7 +1874,7 @@ button { line-height: 1; }
   letter-spacing: -0.01em;
 }
 .picker-side-btn {
-  height: var(--control-md);
+  height: var(--control-h);
   justify-content: flex-start;
   padding: 0 12px;
   font-size: var(--text-body);
@@ -1927,7 +1927,7 @@ button { line-height: 1; }
   max-width: 460px;
 }
 .picker-search .input {
-  height: var(--control-md);
+  height: var(--control-h);
   font-size: var(--text-body);
   border-radius: var(--radius-md);
 }
@@ -2172,7 +2172,7 @@ button { line-height: 1; }
   left: 50%;
   bottom: 10px;
   min-width: 104px;
-  height: var(--control-sm);
+  height: var(--control-h);
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-floating);
   opacity: 0;
@@ -2247,7 +2247,7 @@ button { line-height: 1; }
   overflow-wrap: anywhere;
 }
 .picker-rename-input {
-  height: var(--control-md);
+  height: var(--control-h);
   font-size: var(--text-title);
   font-weight: 600;
 }
@@ -2283,7 +2283,7 @@ button { line-height: 1; }
   margin-top: 4px;
 }
 .picker-inspector-actions .btn {
-  height: var(--control-md);
+  height: var(--control-h);
   justify-content: flex-start;
   padding: 0 12px;
 }
@@ -2467,7 +2467,7 @@ button { line-height: 1; }
   align-items: center;
   justify-content: center;
   width: 36px;
-  height: var(--control-lg);
+  height: var(--control-h);
   border: none;
   border-radius: 999px;
   background: rgba(20, 22, 28, 0.72);
@@ -2509,8 +2509,8 @@ button { line-height: 1; }
 }
 .tpl-range-reset {
   flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
+  width: var(--control-h);
+  height: var(--control-h);
   padding: 0;
 }
 .dual-range::before {
@@ -2647,13 +2647,13 @@ button { line-height: 1; }
 .settings-nested.dim, .settings-stepper.dim { opacity: 0.45; }
 .settings-stepper {
   display: inline-flex; align-items: center; gap: 2px;
-  height: var(--control-md);
+  height: var(--control-h);
   background: var(--bg-search);
   border: 1px solid var(--border-subtle);
   border-radius: 9px; padding: 2px; flex-shrink: 0;
 }
 .settings-stepper button {
-  width: 26px; height: 24px; display: grid; place-items: center;
+  width: 26px; height: calc(var(--control-h) - 6px); display: grid; place-items: center;
   border: none; border-radius: 7px; background: transparent;
   color: var(--text-secondary); cursor: pointer;
 }
@@ -2675,8 +2675,8 @@ button { line-height: 1; }
 }
 .settings-modal .toggle-switch.on { background: var(--accent); }
 .settings-modal .toggle-switch.on::after { transform: translateX(20px); }
-.settings-modal .segmented { border-radius: 9px; padding: 3px; background: var(--bg-search); }
-.settings-modal .seg-btn { height: var(--control-sm); padding: 0 14px; border-radius: 7px; font-size: var(--text-body); }
+.settings-modal .segmented { border-radius: 9px; padding: 2px; background: var(--bg-search); }
+.settings-modal .seg-btn { height: calc(var(--control-h) - 6px); padding: 0 14px; border-radius: 7px; font-size: var(--text-body); }
 .settings-modal .seg-btn.active { background: var(--bg-control-hover); }
 .settings-kbd-badge {
   padding: 3px 8px; border-radius: 6px;

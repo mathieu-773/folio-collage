@@ -545,6 +545,9 @@ export interface StoredProjectRecord {
   title: string;
   createdAt: string;
   modifiedAt: string;
+  /** Attribution for the disk watcher: 'gui'/'agent-live' = this app
+   * process, 'agent' = headless CLI/MCP. Absent on older records. */
+  lastWriter?: 'gui' | 'agent-live' | 'agent';
   state: StoredProjectState;
 }
 

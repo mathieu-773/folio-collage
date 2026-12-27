@@ -28,6 +28,14 @@ import {
 } from '@shared/templates';
 import { ensureAgentIds, executeAgentOps, type AgentOp } from '@shared/agent';
 import { canonicalJson } from '@shared/canonical';
+import {
+  classifyDiskChange,
+  diskChangeLabel,
+  editorSignature,
+  normalizeProjectTitle,
+  recordSignature,
+  type ProjectWriter,
+} from '@shared/projectWatch';
 import type {
   AgentIdState,
   AppSettings,
@@ -150,31 +158,6 @@ function sortProjectEntries(entries: ProjectListEntry[]): ProjectListEntry[] {
   );
 }
 
-function editorSignature(snap: Omit<EditorSnapshot, 'historyPast'>): string {
-  return canonicalJson({
-    t: snap.title,
-    p: snap.pages,
-    a: snap.activePageId,
-    ph: snap.photos,
-    ai: snap.agentIds ?? {},
-    sf: snap.sourceFolders,
-  });
-}
-
-/** Signature of a stored record as the editor would load it, for
- * detecting external (headless agent / other process) edits. */
-function recordSignature(record: StoredProjectRecord): string {
-  const title = record.title.trim() ? record.title : 'Untitled project';
-  const pages = record.state.pages?.length ? withProjectTitle(record.state.pages, title) : [];
-  return editorSignature({
-    title, pages,
-    activePageId: pages.some((pg) => pg.id === record.state.activePageId)
-      ? record.state.activePageId : (pages[0]?.id ?? ''),
-    photos: record.state.photos ?? [],
-    sourceFolders: record.state.sourceFolders ?? [],
-    agentIds: record.state.agentIds ?? {},
-  });
-}
 
 function withProjectTitle(pages: CollagePage[], title: string): CollagePage[] {
   return pages.map((pg) =>
@@ -539,6 +522,19 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const lastPersistedRef = useRef<{ projectId: string; signature: string } | null>(null);
   const lastWatchedStatRef = useRef<{ projectId: string; stamp: string } | null>(null);
   const flushInFlightRef = useRef<Promise<void> | null>(null);
+  // Signatures of records this process wrote (ring per project), so the
+  // disk watcher recognises its own autosaves even when it read the
+  // previous save while a newer one was landing.
+  const ownSignaturesRef = useRef<Map<string, string[]>>(new Map());
+  const rememberOwnSignature = useCallback((projectId: string, signature: string) => {
+    const ring = ownSignaturesRef.current.get(projectId) ?? [];
+    if (!ring.includes(signature)) {
+      ownSignaturesRef.current.set(projectId, [...ring.slice(-7), signature]);
+    }
+  }, []);
+  // Set by live agent edits; consumed by the next autosave so the record
+  // is attributed to the agent, not mistaken for an external change.
+  const pendingWriterRef = useRef<ProjectWriter | null>(null);
   const latestEditorRef = useRef<EditorSnapshot | null>(null);
 
   const setCurrentProjectId = useCallback((id: string | null) => {
@@ -1089,6 +1085,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       agentIds: next.agentIds, history: nextHistory,
       pageHistories: new Map(), selectedFrameIds: [...selectedFrameIds],
     };
+    pendingWriterRef.current = 'agent-live';
     setAgentUndoStack((prev) => [...prev.slice(-49),
       { before, after, seq: editSeqRef.current, label }]);
     setAgentRedoStack([]);
@@ -1477,7 +1474,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!snap) return;
     const currentId = currentProjectIdRef.current;
     if (!currentId && snap.historyPast === 0 && snap.pages.length <= 1) return;
-    const title = snap.title.trim() ? snap.title : 'Untitled project';
+    const title = normalizeProjectTitle(snap.title);
     const signature = editorSignature({ ...snap, title });
     if (
       lastPersistedRef.current?.signature === signature &&
@@ -1494,6 +1491,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       title,
       createdAt: existing?.createdAt ?? now,
       modifiedAt: now,
+      lastWriter: pendingWriterRef.current ?? 'gui',
       state: {
         pages: snap.pages,
         activePageId: snap.activePageId,
@@ -1507,6 +1505,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // Claim the signature before awaiting so a concurrent flush-before-switch
     // does not double-write; restored on failure so the next edit retries.
     lastPersistedRef.current = { projectId: record.id, signature };
+    // Register as own before the write lands: the watcher may read this
+    // exact content (or the previous save) at any point during the write.
+    rememberOwnSignature(record.id, signature);
     const writePromise = writeProjectRecordApi(record);
     flushInFlightRef.current = writePromise;
     try {
@@ -1519,12 +1520,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } finally {
       if (flushInFlightRef.current === writePromise) flushInFlightRef.current = null;
     }
+    pendingWriterRef.current = null;
     upsertProjectEntry(record);
     if (legacyAutosavePendingRef.current) clearAutosave();
     if (!existing && currentProjectIdRef.current === null && projectSessionRef.current === session) {
       setCurrentProjectId(record.id);
     }
-  }, [clearAutosave, setCurrentProjectId, upsertProjectEntry]);
+  }, [clearAutosave, rememberOwnSignature, setCurrentProjectId, upsertProjectEntry]);
 
   useEffect(() => {
     if (!bootDoneRef.current || suppressAutosaveRef.current) return;
@@ -1598,16 +1600,22 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (id === currentProjectIdRef.current) {
         await refreshProjects();
         const disk = projectsRef.current.find((e) => e.record.id === id)?.record;
-        if (!disk || recordSignature(disk) === lastPersistedRef.current?.signature) {
+        const snap = latestEditorRef.current;
+        const change = disk
+          ? classifyDiskChange({
+              diskSignature: recordSignature(disk),
+              lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
+              localSignature: snap ? editorSignature(snap) : null,
+              ownSignatures: ownSignaturesRef.current.get(id) ?? [],
+              lastWriter: disk.lastWriter,
+            })
+          : null;
+        if (!disk || change?.kind === 'own') {
           setPickerOpen(false);
           return true;
         }
-        const snap = latestEditorRef.current;
-        const localSig = snap
-          ? editorSignature({ ...snap, title: snap.title.trim() ? snap.title : 'Untitled project' })
-          : null;
-        if (localSig !== lastPersistedRef.current?.signature) {
-          pushToast('Project changed on disk, but you have unsaved edits here. Not reloading.', 'error');
+        if (change?.kind === 'external' && change.dirty) {
+          pushToast(`${diskChangeLabel(change.writer)}, but you have unsaved edits here. Not reloading.`, 'error');
           setPickerOpen(false);
           return false;
         }
@@ -1653,6 +1661,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSourceFolders(nextFolders);
       setCurrentProjectPath(null);
       setCurrentProjectId(id);
+      rememberOwnSignature(id, recordSignature(record));
       lastPersistedRef.current = {
         projectId: id,
         signature: editorSignature({
@@ -1679,7 +1688,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       return true;
     },
-    [abortActiveScan, flushAutosave, pushToast, refreshProjects, replaceProject, setCurrentProjectId, setPickerOpen]
+    [abortActiveScan, flushAutosave, pushToast, refreshProjects, rememberOwnSignature, replaceProject, setCurrentProjectId, setPickerOpen]
   );
 
   // Watch the active stored record for external edits (headless agent
@@ -1695,6 +1704,11 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const id = currentProjectIdRef.current;
       if (!id || busy || !bootDoneRef.current || document.hidden || flushInFlightRef.current !== null) return;
       busy = true;
+      // Capture persisted state up front: if an autosave starts or lands
+      // while we stat/read, this poll's disk snapshot may be the previous
+      // save compared against the new signature — abort and let the next
+      // poll judge the settled state instead of toasting our own write.
+      const persistedAtStart = lastPersistedRef.current?.signature ?? null;
       void (async () => {
         try {
           const st = await statProjectRecordApi(id);
@@ -1703,19 +1717,37 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (lastWatchedStatRef.current?.projectId === id && lastWatchedStatRef.current.stamp === stamp) return;
           const entry = await readProjectRecordApi(id);
           if (currentProjectIdRef.current !== id) return;
-          lastWatchedStatRef.current = { projectId: id, stamp };
+          if (
+            flushInFlightRef.current !== null ||
+            (lastPersistedRef.current?.signature ?? null) !== persistedAtStart
+          ) return;
           const disk = entry?.record;
           if (!disk) return;
-          if (recordSignature(disk) === lastPersistedRef.current?.signature) return;
+          lastWatchedStatRef.current = { projectId: id, stamp };
           const snap = latestEditorRef.current;
-          const localSig = snap
-            ? editorSignature({ ...snap, title: snap.title.trim() ? snap.title : 'Untitled project' })
-            : null;
-          if (localSig === lastPersistedRef.current?.signature) {
-            if (await openProject(id)) pushToast('Reloaded external project changes', 'success');
+          const change = classifyDiskChange({
+            diskSignature: recordSignature(disk),
+            lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
+            localSignature: snap ? editorSignature(snap) : null,
+            ownSignatures: ownSignaturesRef.current.get(id) ?? [],
+            lastWriter: disk.lastWriter,
+          });
+          if (change.kind === 'own') return;
+          if (!change.dirty) {
+            if (await openProject(id)) {
+              pushToast(
+                change.writer === 'agent'
+                  ? 'Reloaded agent project changes'
+                  : 'Reloaded external project changes',
+                'success'
+              );
+            }
           } else if (externalWarnedRef.current !== disk.modifiedAt) {
             externalWarnedRef.current = disk.modifiedAt;
-            pushToast('Project changed on disk; unsaved edits here were kept, not reloaded.', 'error');
+            pushToast(
+              `${diskChangeLabel(change.writer)}; unsaved edits here were kept, not reloaded.`,
+              'error'
+            );
           }
         } catch { /* best-effort watch */ } finally { busy = false; }
       })();
@@ -1745,6 +1777,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       title,
       createdAt: now,
       modifiedAt: now,
+      lastWriter: 'gui',
       state: { pages: [page], activePageId: page.id, photos: nextPhotos, sourceFolders: nextFolders },
     };
     try {
@@ -1818,6 +1851,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         title,
         createdAt: now,
         modifiedAt: now,
+        lastWriter: 'gui',
         state: {
           pages: [page],
           activePageId: page.id,
@@ -1878,6 +1912,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       copy.title = `${entry.record.title.trim() || 'Untitled project'} copy`;
       copy.createdAt = now;
       copy.modifiedAt = now;
+      copy.lastWriter = 'gui';
       copy.state.pages = withProjectTitle(copy.state.pages ?? [], copy.title);
       try {
         await writeProjectRecordApi(copy);
@@ -1961,6 +1996,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...entry.record,
           title,
           modifiedAt: now,
+          lastWriter: 'gui',
           state: {
             pages: nextPages,
             activePageId: snap.activePageId,
@@ -1981,11 +2017,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           projectId: id,
           signature: editorSignature({ ...snap, pages: nextPages, title }),
         };
+        rememberOwnSignature(id, lastPersistedRef.current.signature);
       } else {
         record = {
           ...entry.record,
           title,
           modifiedAt: now,
+          lastWriter: 'gui',
           state: {
             ...entry.record.state,
             pages: withProjectTitle(entry.record.state.pages ?? [], title),
@@ -2033,6 +2071,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             title: snap.title.trim() ? snap.title : 'Untitled project',
             createdAt: now,
             modifiedAt: now,
+            lastWriter: 'gui',
             state: {
               pages: snap.pages,
               activePageId: snap.activePageId,

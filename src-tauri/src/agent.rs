@@ -611,6 +611,7 @@ fn serialize_for_write(j: &Value, wrapper: &StoredWrapper) -> Value {
             let mut record = raw.clone();
             record["title"] = flat.get("title").cloned().unwrap_or(json!("Untitled"));
             record["modifiedAt"] = json!(iso_now());
+            record["lastWriter"] = json!("agent");
             let mut state = raw.get("state").cloned().unwrap_or(json!({}));
             state["pages"] = flat["pages"].clone();
             state["activePageId"] = flat["activePageId"].clone();
@@ -2861,6 +2862,7 @@ mod tests {
         assert_eq!(written["id"], "project-abc");
         assert_eq!(written["createdAt"], "2026-01-01T00:00:00.000Z");
         assert_ne!(written["modifiedAt"], "2026-01-01T00:00:00.000Z");
+        assert_eq!(written["lastWriter"], "agent");
         assert!(written.get("pages").is_none(), "must not flatten: {written}");
         assert_eq!(written["state"]["pages"].as_array().unwrap().len(),
             record["state"]["pages"].as_array().unwrap().len() + 1);

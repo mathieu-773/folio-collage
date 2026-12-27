@@ -206,3 +206,27 @@ A typical edit-and-verify turn costs \~1.5k tokens; assembling and polishing a 1
 8. **No SQLite:** Folio has no SQLite schema; photo filters use only
    existing fields (captureDate, rating, dimensions/orientation,
    usage). Speculative index features are later work.
+
+## 10. Rough-edge fixes (2026-12-27)
+
+1. **Live revision is frontend-authoritative.** The frontend syncs its
+   own `agentRevision()` with the snapshot; `state` returns it and
+   `edit` checks `base_rev` against it. (Rust cannot recompute it:
+   `ensure_ids` mutates the snapshot before hashing.) Conflict errors
+   carry structured `expected`/`current` with the frontend's actual
+   current revision; a mismatch against a just-synced snapshot is
+   reported as an internal live-sync bug, not "retry state".
+2. **Stored records keep their shape.** Headless edit/undo on an
+   app-data record (`{id,title,createdAt,modifiedAt,state}`) preserves
+   the wrapper (modifiedAt bumped); `.folio.json` is the flat export
+   format and stays flat.
+3. **External edits reload live.** The GUI watches the active stored
+   record; a clean editor reloads external changes automatically,
+   a dirty editor keeps its edits and warns. Same-project reopen
+   follows the same rule.
+4. **Discoverability:** MCP instructions name the Allow Agent Edits
+   gate; `folio_layouts` is an MCP tool; `state.warnings` is always
+   present (`[]` when none) and frame `locked/pan/zoom/slack/why`
+   are always present (`false`/`null` when unset); `folio_photos`
+   fields map file=filename, date=captureDate, ar=aspectRatio,
+   w/h=width/height, paginated by limit (default 100) + offset.

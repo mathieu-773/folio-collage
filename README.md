@@ -99,8 +99,18 @@ folio agent edit p.folio.json '[{"op":"place","frame":"f1","photo":"p3"}]' --out
 folio agent look p.folio.json --frame f1 --out frame.jpg   # dimmed overflow
 folio agent export p.folio.json --out final.jpg
 folio agent undo p.folio.json
-folio mcp                                # MCP stdio (folio_state/photos/contact/look/edit/export/undo/guide)
+folio mcp                                # MCP stdio (folio_state/photos/contact/look/edit/export/undo/layouts/guide)
 folio mcp --inline-images                # base64 images instead of paths
+```
+
+MCP client setup (copy-paste):
+
+```bash
+opencode mcp add folio --global -- /usr/bin/folio mcp   # OpenCode
+```
+
+```json
+{ "mcpServers": { "folio": { "command": "folio", "args": ["mcp"] } } }
 ```
 
 With the app open, verbs auto-discover the live window over a Unix
@@ -111,6 +121,11 @@ Agent crop is cover-fit only (`pan_x/pan_y` in [-1,1], `zoom >= 1`) —
 note this intentionally overrides the GUI's full crop freedom for agent
 edits. Headless edits are atomic with snapshots in `.folio-snapshots/`;
 photo IDs live in a `.folio-agent/` sidecar, `.folio.json` stays clean.
+Headless edit also accepts an app-data stored record
+(`projects/project-*.json`) and preserves its wrapper shape
+(id/createdAt kept, modifiedAt bumped); the live window reloads such
+external edits automatically when the GUI editor has no unsaved edits,
+and keeps GUI edits (with a warning) when it does.
 The Node prototype in `tools/agent-cli/` mirrors the surface (exact
 templates headless; sharp rendering can differ from the Rust binary's
 native HEIC/ICC pipeline — prefer the binary for export parity).

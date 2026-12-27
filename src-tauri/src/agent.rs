@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use tauri::Emitter;
 
-pub const INSTRUCTIONS: &str = "Folio Collage is a desktop photo collage editor. Use folio_* tools to curate photos, pick layouts, and refine crops visually. Workflow: 1. folio_state — pages, frames, locks, live selection, QA warnings. 2. folio_photos/folio_contact with server-side filters (date, month, rating, orientation, unused_only); never inspect full-res photos. 3. Batch changes in one folio_edit (place, swap, crop, layout, clear, page_add) with look:true; smart-crop runs automatically on place. 4. Respect locked frames/pages. Use folio_look on one frame to see dimmed overflow before tweaking pan_x/pan_y (-1..1) and zoom (>=1); slack shows travel per axis. 5. Fix warnings before folio_export.";
+pub const INSTRUCTIONS: &str = "Folio Collage is a desktop photo collage editor. Use folio_* tools to curate photos, pick layouts, and refine crops visually. Live edits/exports need the user to enable Settings > Allow Agent Edits first (default off); read-only tools work without it. Workflow: 1. folio_state — pages, frames, locks, live selection, QA warnings (always present, possibly empty). 2. folio_layouts for template ids. 3. folio_photos/folio_contact with server-side filters (date, month, rating, orientation, unused_only; limit/offset paginate, default limit 100); never inspect full-res photos. 4. Batch changes in one folio_edit (place, swap, crop, layout, clear, page_add) with look:true and base_rev from state; smart-crop runs automatically on place. 5. Respect locked frames/pages. Use folio_look on one frame to see dimmed overflow before tweaking pan_x/pan_y (-1..1) and zoom (>=1); slack shows travel per axis. 6. Fix warnings before folio_export.";
 
 const GUIDE_FULL: &str = "Folio Collage agent interface — loop: state -> contact -> edit -> look -> edit -> export
   folio agent state [project]                 pages/frames/photos pg1 f1 p1, pan/zoom/slack, locks, selection, warnings, revision
@@ -41,7 +41,7 @@ const GUIDE_FULL: &str = "Folio Collage agent interface — loop: state -> conta
     page_add {template?,name?}   (locked frames/pages refuse; batch is all-or-nothing)
   folio agent export [project] [--page pg1] --out f.jpg  clean full-res render (all pages if no --page)
   folio agent undo [project]                  snapshot restore (headless) / one live batch
-  folio mcp                                   MCP stdio server (folio_state/photos/contact/look/edit/export/undo/guide)
+  folio mcp                                   MCP stdio server (folio_state/photos/contact/look/edit/export/undo/layouts/guide)
 Live: with the Folio app open, verbs auto-discover its socket under
 $XDG_RUNTIME_DIR/folio/ (per-instance discovery file + token; mutating
 verbs need Settings > Allow Agent Edits). --headless forces file mode,
@@ -458,12 +458,16 @@ pub fn state_of(j: &Value, selection: Value, dpi_threshold: f64) -> Value {
                 "frames": arr(&pg["document"], "frames").iter().map(|fr| {
                     let photo = if fr["image"].is_null() { None }
                         else { photo_by_internal(j, &s(&fr["image"], "photoId")) };
+                    // Consistent shape: locked/pan/zoom/slack/why always
+                    // present (false/null when unset or frame empty).
                     let mut base = json!({
                         "id": s(fr, "agentId"),
                         "at": [r3(f(fr, "x")), r3(f(fr, "y")), r3(f(fr, "w")), r3(f(fr, "h"))],
                         "photo": photo.map(|p| s(p, "agentId")),
+                        "locked": b(fr, "locked"),
+                        "pan": Value::Null, "zoom": Value::Null,
+                        "slack": Value::Null, "why": Value::Null,
                     });
-                    if b(fr, "locked") { base["locked"] = json!(true); }
                     if let Some(photo) = photo {
                         let (px, py, zoom, sx, sy, _) = agent_crop(fr, canvas, photo);
                         base["pan"] = json!([px, py]);
@@ -474,12 +478,12 @@ pub fn state_of(j: &Value, selection: Value, dpi_threshold: f64) -> Value {
                     base
                 }).collect::<Vec<_>>(),
             });
-            if b(pg, "locked") { page["locked"] = json!(true); }
+            page["locked"] = json!(b(pg, "locked"));
             page
         }).collect::<Vec<_>>(),
         "photos": arr(j, "photoRefs").len(),
     });
-    if !warnings.is_empty() { out["warnings"] = json!(warnings); }
+    out["warnings"] = json!(warnings); // always present, possibly []
     out
 }
 
@@ -2034,7 +2038,7 @@ fn mcp_tools() -> Value {
     json!([
         { "name": "folio_state", "description": "Compact project state: pages pgN, frames fN (page-scoped), photos pN, locks, live selection, normalized pan [-1,1]/zoom>=1, slack, smart reason, QA warnings, revision. Omit project when Folio is open live.",
           "inputSchema": { "type": "object", "properties": { "project": { "type": "string" } } } },
-        { "name": "folio_photos", "description": "Filtered candidate photos (server-side filters). Pass dir and/or project; project-only lists the library with stable pN ids.",
+        { "name": "folio_photos", "description": "Filtered candidate photos (server-side filters). Pass dir and/or project; project-only lists the library with stable pN ids. Fields map to project PhotoItem as file=filename, date=captureDate (YYYY-MM-DD), ar=aspectRatio, w/h=width/height. Paginate with limit (default 100) + offset; response carries total.",
           "inputSchema": { "type": "object", "properties": photos_props } },
         { "name": "folio_contact", "description": "Labelled contact sheet image (<=1024px wide) of filtered candidates — view it to choose photos. Returns a file path (inline:true for base64 image content).",
           "inputSchema": { "type": "object", "properties": contact_props, "required": ["out"] } },
@@ -2046,6 +2050,8 @@ fn mcp_tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "page": { "type": "string" }, "out": { "type": "string" } }, "required": ["out"] } },
         { "name": "folio_undo", "description": "Undo the last headless edit batch (snapshot restore) or live agent batch.",
           "inputSchema": { "type": "object", "properties": { "project": { "type": "string" } } } },
+        { "name": "folio_layouts", "description": "Layout template ids + frame counts and auto modes, for layout{template} / page_add{template} ops.",
+          "inputSchema": { "type": "object", "properties": {} } },
         { "name": "folio_guide", "description": "The condensed agent manual (~120 words).",
           "inputSchema": { "type": "object", "properties": {} } },
     ])
@@ -2263,6 +2269,19 @@ mod tests {
         assert_eq!(restored["state"]["pages"].as_array().unwrap().len(),
             record["state"]["pages"].as_array().unwrap().len());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn mcp_layouts_tool_and_state_shape() {
+        let tools = mcp_tools();
+        assert!(tools.as_array().unwrap().iter().any(|t| t["name"] == "folio_layouts"));
+        assert!(INSTRUCTIONS.contains("Allow Agent Edits"));
+        let mut j = demo_project(); ensure_ids(&mut j);
+        let state = state_of(&j, Value::Null, 150.0);
+        assert!(state["warnings"].is_array());
+        let frame = &state["pages"][0]["frames"][0];
+        for key in ["locked", "pan", "zoom", "slack", "why"] {
+            assert!(frame.get(key).is_some(), "missing {key}");
+        }
     }
     #[test]
     fn instructions_about_120_words() {

@@ -37,6 +37,7 @@ import {
   type ProjectWriter,
 } from '@shared/projectWatch';
 import { applyCanvasPatch, applyProjectSetupToPages, diffPageSetup, normalizeProjectSetup } from '@shared/pageSetup';
+import { reflowFramesForSpacing } from '@shared/spacingReflow';
 import type {
   AgentIdState,
   AppSettings,
@@ -2628,21 +2629,24 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const sizeChanged = prev.canvas.widthMm !== nextCanvas.widthMm
       || prev.canvas.heightMm !== nextCanvas.heightMm;
     let nextFrames = prev.frames;
-    if (spacingChanged && prev.activeTemplateId && prev.activeTemplateId !== 'overlap-stack') {
-      const tpl = LAYOUT_TEMPLATES.find((t) => t.id === prev.activeTemplateId);
-      if (tpl) {
-        const slots = buildTemplateSlots(tpl, nextCanvas, ui.autoAdaptTemplates);
-        if (slots.length === prev.frames.length) {
-          nextFrames = prev.frames.map((f, idx) => {
-            const sl = slots[idx];
-            const updated: Frame = { ...f, x: sl.x, y: sl.y, w: sl.w, h: sl.h };
-            const ph = updated.image ? photosById[updated.image.photoId] : undefined;
-            return ph && updated.image ? clampFrameImage(updated, nextCanvas, ph.width, ph.height) : updated;
-          });
-        }
-      }
-    } else if (sizeChanged) {
-      nextFrames = prev.frames.map((f) => {
+    if (spacingChanged && prev.activeTemplateId !== 'overlap-stack') {
+      // Template pages re-solve from template slots; every other placed
+      // layout (Smart Compose, manual, template with frames added/removed)
+      // re-solves its existing geometry for the new gutter/margin —
+      // previously those pages silently kept the old spacing.
+      const tpl = prev.activeTemplateId
+        ? LAYOUT_TEMPLATES.find((t) => t.id === prev.activeTemplateId) : undefined;
+      const slots = tpl ? buildTemplateSlots(tpl, nextCanvas, ui.autoAdaptTemplates) : null;
+      const solved = slots && slots.length === prev.frames.length
+        ? prev.frames.map((f, idx) => ({ ...f, x: slots[idx].x, y: slots[idx].y, w: slots[idx].w, h: slots[idx].h }))
+        : reflowFramesForSpacing(prev.frames, prev.canvas, nextCanvas);
+      nextFrames = solved.map((updated) => {
+        const ph = updated.image ? photosById[updated.image.photoId] : undefined;
+        return ph && updated.image ? clampFrameImage(updated, nextCanvas, ph.width, ph.height) : updated;
+      });
+    }
+    if (sizeChanged) {
+      nextFrames = nextFrames.map((f) => {
         const ph = f.image ? photosById[f.image.photoId] : undefined;
         return ph && f.image ? clampFrameImage(f, nextCanvas, ph.width, ph.height) : f;
       });

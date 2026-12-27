@@ -280,6 +280,94 @@ fn apply_setup_patch(canvas: &Value, patch: &Value) -> Value {
     }
     out
 }
+
+// Gutter/margin re-solve for placed frames (mirrors shared/spacingReflow.ts):
+// guillotine partition, split ratios preserved, new gutter/margin exact,
+// images/crops untouched. No-split layouts fall back to content-box affine.
+fn reflow_spacing(pg: &mut Value, prev: &Value, next: &Value) {
+    if f(prev, "gutterMm") == f(next, "gutterMm")
+        && f(prev, "outerMarginMm") == f(next, "outerMarginMm") { return; }
+    if s(&pg["document"], "activeTemplateId") == "overlap-stack" { return; }
+    let frames = arr(&pg["document"], "frames");
+    if frames.is_empty() { return; }
+    let rects: Vec<(f64,f64,f64,f64)> = frames.iter()
+        .map(|fr| (f(fr,"x"), f(fr,"y"), f(fr,"w"), f(fr,"h"))).collect();
+    let content = |c: &Value| {
+        let mx = f(c,"outerMarginMm") / f(c,"widthMm").max(0.001);
+        let my = f(c,"outerMarginMm") / f(c,"heightMm").max(0.001);
+        (mx, my, (1.0-2.0*mx).max(0.01), (1.0-2.0*my).max(0.01))
+    };
+    let gx = f(next,"gutterMm") / f(next,"widthMm").max(0.001);
+    let gy = f(next,"gutterMm") / f(next,"heightMm").max(0.001);
+    let mut out = rects.clone();
+    fn solve(idxs: &[usize], rects: &[(f64,f64,f64,f64)],
+             old: (f64,f64,f64,f64), new: (f64,f64,f64,f64),
+             gx: f64, gy: f64, out: &mut [(f64,f64,f64,f64)]) {
+        let affine = |i: usize, out: &mut [(f64,f64,f64,f64)]| {
+            let (x,y,w,h) = rects[i];
+            out[i] = (new.0 + (x-old.0)/old.2*new.2, new.1 + (y-old.1)/old.3*new.3,
+                      w/old.2*new.2, h/old.3*new.3);
+        };
+        if idxs.len() == 1 { affine(idxs[0], out); return; }
+        // widest full-span corridor per axis
+        let find = |axis: usize| -> Option<(f64,f64,Vec<usize>,Vec<usize>)> {
+            let mut sorted: Vec<usize> = idxs.to_vec();
+            sorted.sort_by(|&a,&b| {
+                let (sa,sb) = if axis==0 {(rects[a].0,rects[b].0)} else {(rects[a].1,rects[b].1)};
+                sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let mut best: Option<(f64,f64,Vec<usize>,Vec<usize>)> = None;
+            let mut max_end = f64::NEG_INFINITY;
+            for i in 0..sorted.len()-1 {
+                let r = rects[sorted[i]];
+                max_end = max_end.max(if axis==0 {r.0+r.2} else {r.1+r.3});
+                let n = rects[sorted[i+1]];
+                let next_start = if axis==0 {n.0} else {n.1};
+                if next_start > max_end + 1e-6
+                    && best.as_ref().map(|b| next_start-max_end > b.1-b.0).unwrap_or(true) {
+                    best = Some((max_end, next_start, sorted[..=i].to_vec(), sorted[i+1..].to_vec()));
+                }
+            }
+            best
+        };
+        let sx = find(0); let sy = find(1);
+        let score_x = sx.as_ref().map(|s| (s.1-s.0)/old.2).unwrap_or(-1.0);
+        let score_y = sy.as_ref().map(|s| (s.1-s.0)/old.3).unwrap_or(-1.0);
+        if score_x < 0.0 && score_y < 0.0 {
+            for &i in idxs { affine(i, out); }
+            return;
+        }
+        if score_x >= score_y {
+            let (gs, ge, first, second) = sx.unwrap();
+            let old_first_w = gs - old.0;
+            let old_second_w = old.0 + old.2 - ge;
+            let avail = (new.2 - gx).max(0.01);
+            let first_w = avail * old_first_w / (old_first_w + old_second_w).max(1e-6);
+            solve(&first, rects, (old.0,old.1,old_first_w,old.3),
+                  (new.0,new.1,first_w,new.3), gx, gy, out);
+            solve(&second, rects, (ge,old.1,old_second_w,old.3),
+                  (new.0+first_w+gx,new.1,avail-first_w,new.3), gx, gy, out);
+        } else {
+            let (gs, ge, first, second) = sy.unwrap();
+            let old_first_h = gs - old.1;
+            let old_second_h = old.1 + old.3 - ge;
+            let avail = (new.3 - gy).max(0.01);
+            let first_h = avail * old_first_h / (old_first_h + old_second_h).max(1e-6);
+            solve(&first, rects, (old.0,old.1,old.2,old_first_h),
+                  (new.0,new.1,new.2,first_h), gx, gy, out);
+            solve(&second, rects, (old.0,ge,old.2,old_second_h),
+                  (new.0,new.1+first_h+gy,new.2,avail-first_h), gx, gy, out);
+        }
+    }
+    let idxs: Vec<usize> = (0..rects.len()).collect();
+    solve(&idxs, &rects, content(prev), content(next), gx, gy, &mut out);
+    if let Some(frames) = pg["document"]["frames"].as_array_mut() {
+        for (fr, (x,y,w,h)) in frames.iter_mut().zip(out.iter()) {
+            fr["x"] = json!(r3(*x)); fr["y"] = json!(r3(*y));
+            fr["w"] = json!(r3(*w)); fr["h"] = json!(r3(*h));
+        }
+    }
+}
 fn ensure_ids(j: &mut Value) -> bool {
     // Decision 2026-12-26: pgN/fN deterministic by order, recomputed,
     // never persisted in .folio.json; pN monotonic via sidecar/session.
@@ -1472,7 +1560,10 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
                         }
                         if scope == "apply_all" { pg["pageSetupOverride"] = Value::Null; }
                         let ov = pg["pageSetupOverride"].clone();
-                        pg["document"]["canvas"] = resolve_setup(&next_setup, &ov);
+                        let canvas = resolve_setup(&next_setup, &ov);
+                        let prev_canvas = pg["document"]["canvas"].clone();
+                        reflow_spacing(pg, &prev_canvas, &canvas);
+                        pg["document"]["canvas"] = canvas;
                     }
                 }
                 j["pageSetup"] = next_setup;
@@ -1486,10 +1577,15 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
             guard_unlocked(&pg, None)?;
             if scope == "reset" {
                 j["pages"][pg_idx]["pageSetupOverride"] = Value::Null;
-                j["pages"][pg_idx]["document"]["canvas"] = j["pageSetup"].clone();
+                let canvas = j["pageSetup"].clone();
+                let prev_canvas = pg["document"]["canvas"].clone();
+                reflow_spacing(&mut j["pages"][pg_idx], &prev_canvas, &canvas);
+                j["pages"][pg_idx]["document"]["canvas"] = canvas;
             } else {
                 let canvas = apply_setup_patch(&pg["document"]["canvas"], &validate_setup_patch(op.get("set"))?);
                 let ov = diff_setup(&j["pageSetup"].clone(), &canvas);
+                let prev_canvas = pg["document"]["canvas"].clone();
+                reflow_spacing(&mut j["pages"][pg_idx], &prev_canvas, &canvas);
                 j["pages"][pg_idx]["document"]["canvas"] = canvas;
                 j["pages"][pg_idx]["pageSetupOverride"] = ov;
             }
@@ -3473,5 +3569,36 @@ mod tests {
         assert_eq!(j["pages"][1]["document"]["canvas"]["gutterMm"], 0);
         assert_eq!(j["pages"][2]["document"]["canvas"]["dpi"], 300);
         assert!(validate_op(&json!({"op":"page_setup","scope":"project","set":{"widthMm":1}}), 0).is_err());
+    }
+    #[test]
+    fn page_setup_gutter_reflows_placed_frames_locked_unchanged() {
+        // Two placed frames, no template (smart-compose shape), 320x180,
+        // margin 8, gutter 4. Gutter -> 16 must move/shrink frames.
+        let mut j = demo_project();
+        let canvas = json!({"id":"c","name":"x","widthMm":320,"heightMm":180,"dpi":300,
+            "backgroundColor":"#222","gutterMm":4,"outerMarginMm":8,"linkMargins":true});
+        let mx = 8.0/320.0; let gx = 4.0/320.0; let w = (1.0-2.0*mx-gx)/2.0;
+        let frames = json!([
+            {"id":"f1","x":mx,"y":8.0/180.0,"w":w,"h":1.0-16.0/180.0,"zIndex":1,
+             "image":{"photoId":"ph1","panX":0.1,"panY":0,"zoom":1.4}},
+            {"id":"f2","x":mx+w+gx,"y":8.0/180.0,"w":w,"h":1.0-16.0/180.0,"zIndex":2,
+             "image":{"photoId":"ph2","panX":0,"panY":0,"zoom":1}}]);
+        j["pages"][0]["document"]["canvas"] = canvas.clone();
+        j["pages"][0]["document"]["frames"] = frames.clone();
+        j["pages"][0]["document"]["activeTemplateId"] = Value::Null;
+        let mut locked = j["pages"][0].clone();
+        locked["id"] = json!("page-locked"); locked["locked"] = json!(true);
+        j["pages"].as_array_mut().unwrap().push(locked);
+        j["pageSetup"] = canvas;
+        edit_project(&mut j, &[json!({"op":"page_setup","scope":"project","set":{"gutterMm":16}})]).unwrap();
+        let fr = &j["pages"][0]["document"]["frames"];
+        let gap = f(&fr[1],"x") - (f(&fr[0],"x") + f(&fr[0],"w"));
+        assert!((gap - 16.0/320.0).abs() < 0.002, "gap {gap}");
+        assert!(f(&fr[0],"w") < w, "frame absorbs wider gutter");
+        assert_eq!(fr[0]["image"]["photoId"], "ph1");
+        assert_eq!(fr[0]["image"]["panX"], 0.1);
+        let lf = &j["pages"][1]["document"]["frames"];
+        assert_eq!(f(&lf[0],"w"), f(&frames[0],"w"));
+        assert_eq!(j["pages"][1]["document"]["canvas"]["gutterMm"], 4);
     }
 }

@@ -6,6 +6,7 @@ import { clamp, computeImageTransform } from './geometry';
 import { generateBspLayout, generateHarmoniousRatioLayout, generateSmartPhotoLayout } from './layouts';
 import { LAYOUT_TEMPLATES, applyLayoutPreservingPhotos, buildTemplateSlots, createFrameId, slotsToFrames } from './templates';
 import { applyCanvasPatch, diffPageSetup, normalizeProjectSetup, resolvePageSetup } from './pageSetup';
+import { reflowFramesForSpacing } from './spacingReflow';
 import type { AgentIdState, CanvasConfig, CollagePage, Frame, PhotoItem } from './types';
 
 export type AgentOp = Record<string, unknown> & { op: string };
@@ -150,13 +151,17 @@ function reflowSetup(pg: CollagePage, canvas: CanvasConfig): void {
   const prev = pg.document.canvas;
   pg.document.canvas = canvas;
   const spacing = prev.gutterMm !== canvas.gutterMm || prev.outerMarginMm !== canvas.outerMarginMm;
-  if (spacing && pg.document.activeTemplateId && pg.document.activeTemplateId !== 'overlap-stack') {
-    const tpl = LAYOUT_TEMPLATES.find((t) => t.id === pg.document.activeTemplateId);
-    if (tpl) {
-      const slots = buildTemplateSlots(tpl, canvas);
-      if (slots.length === pg.document.frames.length) {
-        pg.document.frames.forEach((f, i) => { f.x = slots[i].x; f.y = slots[i].y; f.w = slots[i].w; f.h = slots[i].h; });
-      }
+  if (spacing && pg.document.activeTemplateId !== 'overlap-stack') {
+    const tpl = pg.document.activeTemplateId
+      ? LAYOUT_TEMPLATES.find((t) => t.id === pg.document.activeTemplateId) : undefined;
+    const slots = tpl ? buildTemplateSlots(tpl, canvas) : null;
+    if (slots && slots.length === pg.document.frames.length) {
+      pg.document.frames.forEach((f, i) => { f.x = slots[i].x; f.y = slots[i].y; f.w = slots[i].w; f.h = slots[i].h; });
+    } else {
+      // Placed non-template layout: re-solve existing geometry so the
+      // new gutter/margin actually applies (photos/crops preserved).
+      const solved = reflowFramesForSpacing(pg.document.frames, prev, canvas);
+      pg.document.frames.forEach((f, i) => { f.x = solved[i].x; f.y = solved[i].y; f.w = solved[i].w; f.h = solved[i].h; });
     }
   }
 }

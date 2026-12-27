@@ -8,7 +8,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
 // ---------- Shared atomic file helpers ----------
@@ -958,6 +958,29 @@ fn read_meta_cache(cache: &Path, id: &str, file_size: u64, mtime: (i64, u32)) ->
     }
 }
 
+fn read_meta_cache_latest(cache: &Path, id: &str) -> Option<CachedMeta> {
+    let text = std::fs::read_to_string(meta_cache_path(cache, id)).ok()?;
+    let m: CachedMeta = serde_json::from_str(&text).ok()?;
+    if m.v == META_CACHE_VERSION && m.width > 0 && m.height > 0 && !m.hash.is_empty() {
+        Some(m)
+    } else {
+        None
+    }
+}
+
+fn cache_image_present(path: &Path) -> bool {
+    std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+}
+
+/// Advance a cache image's mtime past a source whose bytes did not change
+/// (touch/copy/restore-mtime), so later opens stay on the zero-decode path.
+fn touch_cache_file(path: &Path, when: Option<SystemTime>) {
+    let when = when.unwrap_or_else(SystemTime::now);
+    if let Ok(file) = std::fs::File::open(path) {
+        let _ = file.set_modified(when);
+    }
+}
+
 fn write_meta_cache(cache: &Path, id: &str, m: &CachedMeta) {
     if let Ok(text) = serde_json::to_string(m) {
         if let Err(e) = write_atomic(&meta_cache_path(cache, id), text.as_bytes()) {
@@ -1111,11 +1134,12 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
     inspect_photo_mode(path, base_folder, cache, false).map(|(item, _)| item)
 }
 
-/// `metadata_only` (Rescan Library): unchanged files (size+mtime match
-/// the meta cache, thumbs fresh) refresh EXIF/stars/dates from headers
-/// only — no pixel decode, hash/thumb/smart detections untouched.
-/// A changed file (size/mtime differ, dims differ, cache missing)
-/// falls through to the full inspect for that photo only.
+/// `metadata_only` (Rescan Library): cached files refresh EXIF/stars/
+/// dates from headers only — no pixel decode, hash/thumb/smart detections
+/// untouched. This covers unchanged size+mtime, plus a pure mtime change
+/// where the bytes still match the cached fingerprint. A genuinely
+/// changed file (different bytes, dims, or missing cache) falls through
+/// to the full inspect for that photo only.
 fn inspect_photo_mode(
     path: &Path,
     base_folder: Option<&Path>,
@@ -1137,8 +1161,21 @@ fn inspect_photo_mode(
     let preview = cache.join(format!("{id}-preview.jpg"));
     let cache_ok = cache_fresh(&thumb, &abs) && cache_fresh(&preview, &abs);
 
-    if metadata_only && cache_ok {
-        if let Some(m) = read_meta_cache(cache, &id, file_size, mtime) {
+    if metadata_only && cache_image_present(&thumb) && cache_image_present(&preview) {
+        let fresh = if cache_ok {
+            read_meta_cache(cache, &id, file_size, mtime)
+        } else {
+            None
+        };
+        let (maybe_meta, stale_mtime) = if fresh.is_some() {
+            (fresh, false)
+        } else {
+            let same_bytes = read_meta_cache_latest(cache, &id)
+                .filter(|m| m.file_size == file_size
+                    && file_fast_fingerprint(&abs, file_size) == m.hash);
+            (same_bytes, true)
+        };
+        if let Some(m) = maybe_meta {
             // Header dims must still agree; a same-size/mtime swap with
             // different dimensions is a changed photo, inspect fully.
             let dims_ok = header_info(&abs).map(|(w, h, _)| w == m.width && h == m.height).unwrap_or(true);
@@ -1151,7 +1188,7 @@ fn inspect_photo_mode(
                         (d, src.to_string())
                     }
                 };
-                if rating != m.rating || capture_date != m.capture_date {
+                if stale_mtime || rating != m.rating || capture_date != m.capture_date {
                     write_meta_cache(cache, &id, &CachedMeta {
                         v: META_CACHE_VERSION,
                         file_size,
@@ -1166,6 +1203,11 @@ fn inspect_photo_mode(
                         color_space: m.color_space.clone(),
                         hash: m.hash.clone(),
                     });
+                    if stale_mtime {
+                        let when = meta.modified().ok();
+                        touch_cache_file(&thumb, when);
+                        touch_cache_file(&preview, when);
+                    }
                 }
                 let ratio = m.width as f64 / m.height as f64;
                 return Ok((PhotoItem {
@@ -2388,6 +2430,37 @@ mod media_tests {
         assert_ne!(hashes_before["c.jpg"], by_name(&rescan2, "c.jpg").hash);
         assert_eq!(hashes_before["a.jpg"], by_name(&rescan2, "a.jpg").hash);
         assert_eq!(hashes_before["b.jpg"], by_name(&rescan2, "b.jpg").hash);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pure mtime change (touch, copy, restored timestamp) with identical
+    /// bytes must not decode: Rescan refreshes the cached timestamp and
+    /// advances cache image mtimes so later opens stay zero-decode.
+    #[cfg(unix)]
+    #[test]
+    fn metadata_rescan_touch_only_no_decode_and_keeps_cache_fresh() {
+        let dir = temp_dir("rescan-touch");
+        let photos = dir.join("photos");
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&photos).unwrap();
+        let path = photos.join("a.jpg");
+        std::fs::write(&path, jpeg_with_rating([255, 0, 0], 3)).unwrap();
+        let first = scan_folder_impl(photos.to_str().unwrap(), true, &cache).unwrap();
+        assert_eq!(first.full_decodes, 1);
+        let p = first.photos[0].clone();
+        let thumb = cache.join(format!("{}-thumb.jpg", p.id));
+        let thumb_bytes = std::fs::read(&thumb).unwrap();
+        let (s, ns) = file_mtime_pair(&std::fs::metadata(&path).unwrap());
+        restore_mtime(&path, (s + 5, ns));
+
+        let rescan = scan_folder_metadata_impl(photos.to_str().unwrap(), true, &cache).unwrap();
+        assert_eq!(rescan.full_decodes, 0, "pure mtime change must not decode");
+        assert_eq!(rescan.metadata_refreshes, 1);
+        assert_eq!(rescan.photos[0].hash, p.hash);
+        assert_eq!(std::fs::read(&thumb).unwrap(), thumb_bytes);
+        assert!(cache_fresh(&thumb, &path), "rescan stamps cache mtime past source");
+        let normal = scan_folder_impl(photos.to_str().unwrap(), true, &cache).unwrap();
+        assert_eq!(normal.full_decodes, 0, "warm scan stays zero-decode");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

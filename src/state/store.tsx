@@ -27,6 +27,7 @@ import {
   slotsToFrames,
 } from '@shared/templates';
 import { ensureAgentIds, executeAgentOps, type AgentOp } from '@shared/agent';
+import { canonicalJson } from '@shared/canonical';
 import type {
   AgentIdState,
   AppSettings,
@@ -147,7 +148,7 @@ function sortProjectEntries(entries: ProjectListEntry[]): ProjectListEntry[] {
 }
 
 function editorSignature(snap: Omit<EditorSnapshot, 'historyPast'>): string {
-  return JSON.stringify({
+  return canonicalJson({
     t: snap.title,
     p: snap.pages,
     a: snap.activePageId,
@@ -1142,15 +1143,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...ph,
       ...(smartDetections[ph.id] ? { smartDetections: smartDetections[ph.id] } : {}),
     }));
-    const canonical = (v: unknown): string => {
-      if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-      if (v && typeof v === 'object')
-        return `{${Object.keys(v as Record<string, unknown>)
-          .filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort()
-          .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(',')}}`;
-      return JSON.stringify(v) ?? 'null';
-    };
-    const text = `${canonical(pagesWithActive)}|${canonical(photoRefs)}|${canonical(agentIds)}`;
+    const text = `${canonicalJson(pagesWithActive)}|${canonicalJson(photoRefs)}|${canonicalJson(agentIds)}`;
     let hash = 0xcbf29ce484222325n;
     for (const byte of new TextEncoder().encode(text)) {
       hash ^= BigInt(byte);
@@ -2185,7 +2178,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const changedIds = nextPhotos
         .filter((p) => {
           const prev = prevById.get(p.id);
-          return prev && prev.hash && p.hash && prev.hash !== p.hash;
+          return prev && prev.hash !== p.hash;
         })
         .map((p) => p.id);
       if (changedIds.length > 0) {
@@ -2230,8 +2223,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Rescan source folders in append mode, metadata only: EXIF/stars/
   // dates refresh from file headers, placements/used state survive,
   // and unchanged photos keep thumbs + smart detections (no decode,
-  // no ML). Only a file whose size/mtime changed gets a full inspect,
-  // and setLibrary evicts smart detections for hash-changed photos.
+  // no ML). A file whose bytes changed gets a full inspect; a pure
+  // mtime/touch change still skips decode. setLibrary evicts smart
+  // detections for hash-changed photos.
   const reindexLibrary = useCallback(async (): Promise<boolean> => {
     if (sourceFolders.length === 0) { pushToast('No source folders to rescan', 'info'); return false; }
     let ok = true;

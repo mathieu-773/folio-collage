@@ -693,7 +693,7 @@ fn orientation_of(w: f64, h: f64) -> &'static str {
     let ar = w / h.max(1.0);
     if ar > 1.08 { "landscape" } else if ar < 1.0 / 1.08 { "portrait" } else { "square" }
 }
-fn candidate_photos(dir: Option<&str>, project: Option<&Value>) -> Result<(Vec<Value>, &'static str), String> {
+fn candidate_photos(dir: Option<&str>, project: Option<&Value>, recursive: bool) -> Result<(Vec<Value>, &'static str), String> {
     if dir.is_none() {
         let j = project.ok_or("missing folder or --project (folio agent photos <dir> [--project <file>] | folio agent photos --project <file>)")?;
         let list = arr(j, "photoRefs").iter().map(|p| json!({
@@ -707,7 +707,7 @@ fn candidate_photos(dir: Option<&str>, project: Option<&Value>) -> Result<(Vec<V
         return Ok((list, "project"));
     }
     let dir = dir.unwrap();
-    let scan = scan_folder_impl(dir, true, &fallback_cache_dir())
+    let scan = scan_folder_impl(dir, recursive, &fallback_cache_dir())
         .map_err(|e| format!("cannot scan {dir}: {e} (check the folder path)"))?;
     let by_path: HashMap<String, (String, String)> = project
         .map(|j| {
@@ -1405,6 +1405,50 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
 fn is_int_in(v: &Value, lo: i64, hi: i64) -> bool {
     v.as_i64().map(|n| n >= lo && n <= hi).unwrap_or(false)
 }
+/// Calendar check for YYYY-MM-DD filters (byte-oriented so non-ASCII input
+/// cannot panic or mis-index).
+fn valid_ymd(v: &str) -> bool {
+    let b = v.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' { return false; }
+    if !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return false;
+    }
+    let num = |range: std::ops::Range<usize>| -> u32 {
+        b[range].iter().fold(0u32, |n, c| n * 10 + (*c - b'0') as u32)
+    };
+    let (y, m, d) = (num(0..4), num(5..7), num(8..10));
+    if !(1..=12).contains(&m) || d == 0 { return false; }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let max_day = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if leap { 29 } else { 28 },
+        _ => return false,
+    };
+    d <= max_day
+}
+
+/// YYYY-MM or MM with a real month (01-12).
+fn valid_month(v: &str) -> bool {
+    let b = v.as_bytes();
+    match b.len() {
+        7 => {
+            if b[4] != b'-'
+                || !b.iter().enumerate().all(|(i, c)| i == 4 || c.is_ascii_digit()) {
+                return false;
+            }
+            let m = (b[5] - b'0') as u32 * 10 + (b[6] - b'0') as u32;
+            (1..=12).contains(&m)
+        }
+        2 => {
+            if !b.iter().all(|c| c.is_ascii_digit()) { return false; }
+            let m = (b[0] - b'0') as u32 * 10 + (b[1] - b'0') as u32;
+            (1..=12).contains(&m)
+        }
+        _ => false,
+    }
+}
+
 fn validate_op(op: &Value, idx: usize) -> Result<(), String> {
     let bad = |m: String| invalid(format!("ops[{idx}]: {m}"));
     let obj = op.as_object().ok_or_else(|| bad("op must be an object".into()))?;
@@ -1471,6 +1515,17 @@ fn validate_op(op: &Value, idx: usize) -> Result<(), String> {
                 return Err(bad(format!("unknown field \"set.{k}\" (allowed: pan, zoom)")));
             }
         }
+        if let Some(pan) = set.get("pan") {
+            let ok = pan.as_array().map(|a| a.len() == 2
+                && a.iter().all(|n| n.as_f64().map(|x| (-2.0..=2.0).contains(&x)).unwrap_or(false)))
+                .unwrap_or(false);
+            if !ok { return Err(bad("\"set.pan\" must be [dx, dy] numbers in [-2, 2]".into())); }
+        }
+        if let Some(zoom) = set.get("zoom") {
+            if !zoom.as_f64().map(|n| (1.0..=8.0).contains(&n)).unwrap_or(false) {
+                return Err(bad("\"set.zoom\" must be a number in [1, 8]".into()));
+            }
+        }
     }
     if let Some(v) = obj.get("smart") {
         if !v.is_boolean() { return Err(bad("\"smart\" must be a boolean".into())); }
@@ -1504,8 +1559,8 @@ fn validate_args(verb: &str, args: &Value) -> Result<(), String> {
         "unused_only","limit","offset"];
     let (allowed, required): (Vec<&str>, &[&str]) = match verb {
         "state" => (vec!["project","page_offset","page_limit","headless","live"], &[]),
-        "photos" => ([&["dir","project","headless","live"][..], filters].concat(), &[]),
-        "contact" => ([&["dir","project","out","inline","headless","live"][..], filters].concat(), &["out"]),
+        "photos" => ([&["dir","project","recursive","headless","live"][..], filters].concat(), &[]),
+        "contact" => ([&["dir","project","recursive","out","inline","headless","live"][..], filters].concat(), &["out"]),
         "look" => (vec!["project","page","frame","out","inline","width","headless","live"], &["out"]),
         "edit" => (vec!["project","ops","look","page","out","base_rev","expect_revision",
             "inline","headless","live"], &["ops"]),
@@ -1540,7 +1595,7 @@ fn validate_args(verb: &str, args: &Value) -> Result<(), String> {
             }
         }
     }
-    for k in ["headless","live","inline","look","unused_only"] {
+    for k in ["headless","live","inline","look","unused_only","recursive"] {
         if let Some(v) = obj.get(k) {
             if !v.is_boolean() { return Err(invalid(format!("\"{k}\" must be a boolean"))); }
         }
@@ -1583,17 +1638,13 @@ fn validate_args(verb: &str, args: &Value) -> Result<(), String> {
     }
     for k in ["date_from", "date_to"] {
         if let Some(v) = obj.get(k).and_then(|x| x.as_str()) {
-            let ok = v.len() == 10 && v.as_bytes()[4] == b'-' && v.as_bytes()[7] == b'-'
-                && v.chars().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
-            if !ok { return Err(invalid(format!("\"{k}\" must be YYYY-MM-DD"))); }
+            if !valid_ymd(v) { return Err(invalid(format!("\"{k}\" must be a valid YYYY-MM-DD"))); }
         }
     }
     if let Some(v) = obj.get("month").and_then(|x| x.as_str()) {
-        let ok = (v.len() == 7 && v.as_bytes()[4] == b'-'
-            && v.chars().enumerate().all(|(i, c)| i == 4 || c.is_ascii_digit()))
-            || (v.len() == 2 && v.chars().all(|c| c.is_ascii_digit())
-                && v.parse::<u32>().map(|m| (1..=12).contains(&m)).unwrap_or(false));
-        if !ok { return Err(invalid("\"month\" must be YYYY-MM or MM (01-12)")); }
+        if !valid_month(v) {
+            return Err(invalid("\"month\" must be YYYY-MM or MM (01-12)"));
+        }
     }
     if let Some(v) = obj.get("orientation") {
         if !matches!(v.as_str(), Some("landscape") | Some("portrait") | Some("square")) {
@@ -1675,7 +1726,8 @@ fn verb_on_project(verb: &str, j: &Value, args: &Value, selection: Value, dpi_th
                 .map(|v| (v as usize).clamp(1, MAX_STATE_PAGES)).unwrap_or(MAX_STATE_PAGES))),
         "photos" | "contact" => {
             let dir = arg_str(args, "dir");
-            let (list, scope) = candidate_photos(dir.as_deref(), Some(j))?;
+            let recursive = args.get("recursive").and_then(|v| v.as_bool()).unwrap_or(true);
+            let (list, scope) = candidate_photos(dir.as_deref(), Some(j), recursive)?;
             let default_limit = if verb == "contact" { 24 } else { 100 };
             let (page, total, offset, shown) = filter_photos(list, args, Some(j), default_limit)?;
             if verb == "photos" {
@@ -1723,7 +1775,8 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
         "layouts" => Ok(layouts_value()),
         "photos" | "contact" if arg_str(args, "project").is_none() && arg_str(args, "dir").is_some() => {
             let dir = arg_str(args, "dir").unwrap();
-            let (list, scope) = candidate_photos(Some(&dir), None)?;
+            let recursive = args.get("recursive").and_then(|v| v.as_bool()).unwrap_or(true);
+            let (list, scope) = candidate_photos(Some(&dir), None, recursive)?;
             let default_limit = if verb == "contact" { 24 } else { 100 };
             let (page, total, offset, shown) = filter_photos(list, args, None, default_limit)?;
             if verb == "photos" {
@@ -2259,8 +2312,10 @@ fn parse_cli(argv: &[String]) -> (String, Value) {
                 args[norm] = json!(true);
             } else {
                 let value = inline.or_else(|| { i += 1; argv.get(i).cloned() }).unwrap_or_default();
-                if let Ok(n) = value.parse::<f64>() {
-                    if matches!(norm.as_str(), "limit" | "offset" | "min_rating" | "width") {
+                if matches!(norm.as_str(),
+                    "limit" | "offset" | "min_rating" | "width" | "page_offset" | "page_limit")
+                {
+                    if let Ok(n) = value.parse::<i64>() {
                         args[norm] = json!(n);
                         i += 1;
                         continue;
@@ -2428,13 +2483,17 @@ fn mcp_tools() -> Value {
         tool("folio_photos",
             "Filtered candidate photos (server-side filters). Pass dir and/or project; project-only lists the library with stable pN ids. Fields map to project PhotoItem as file=filename, date=captureDate (YYYY-MM-DD), ar=aspectRatio, w/h=width/height. Paginate with limit (default 100, max 500) + offset; response carries total.",
             tool_schema(merge(filter_props(MAX_PHOTOS_LIMIT as i64), json!({
-                "dir": prop_string("Folder to scan for candidates"), "project": project,
+                "dir": prop_string("Folder to scan for candidates"),
+                "recursive": prop_bool("Scan folder recursively (default true)"),
+                "project": project,
                 "headless": headless, "live": live })), &[]),
             annotations(true, false, true)),
         tool("folio_contact",
             "Labelled contact sheet image (<=1024px wide, max 48 photos) of filtered candidates — view it to choose photos. Returns a file path (inline:true for capped base64 image content).",
             tool_schema(merge(filter_props(MAX_CONTACT_LIMIT as i64), json!({
-                "dir": prop_string("Folder to scan for candidates"), "project": project,
+                "dir": prop_string("Folder to scan for candidates"),
+                "recursive": prop_bool("Scan folder recursively (default true)"),
+                "project": project,
                 "out": out, "inline": inline, "headless": headless, "live": live })), &["out"]),
             annotations(false, false, true)),
         tool("folio_look",
@@ -2494,32 +2553,46 @@ pub fn run_mcp_with(inline_default: bool) -> i32 {
         let _ = stdout.flush();
     };
     loop {
-        // Bounded line read: one message can never exhaust memory.
-        let mut line = String::new();
-        let n = match reader.by_ref().take(MAX_MCP_LINE_BYTES + 1).read_line(&mut line) {
+        // Bounded byte read: one message can never exhaust memory, and
+        // invalid UTF-8 / a split multibyte sequence is reported as a
+        // JSON-RPC parse error instead of killing the transport loop.
+        let mut raw: Vec<u8> = Vec::new();
+        let n = match reader.by_ref().take(MAX_MCP_LINE_BYTES + 1).read_until(b'\n', &mut raw) {
             Ok(0) => break, // EOF: exit promptly, per stdio transport rules
             Ok(n) => n,
             Err(_) => break,
         };
-        if n as u64 > MAX_MCP_LINE_BYTES && !line.ends_with('\n') {
-            // Drain the rest of the oversized line, then report.
-            let mut sink = String::new();
+        if n as u64 > MAX_MCP_LINE_BYTES && !raw.ends_with(b"\n") {
+            // Drain the rest of the oversized line without buffering it.
             loop {
-                sink.clear();
-                match reader.by_ref().take(64 * 1024).read_line(&mut sink) {
-                    Ok(0) => break,
-                    Ok(_) if sink.ends_with('\n') => break,
-                    Ok(_) => continue,
+                let (newline, len) = match reader.fill_buf() {
+                    Ok(bytes) if bytes.is_empty() => break,
+                    Ok(bytes) => (bytes.iter().position(|&b| b == b'\n'), bytes.len()),
                     Err(_) => break,
+                };
+                if let Some(pos) = newline {
+                    reader.consume(pos + 1);
+                    break;
                 }
+                reader.consume(len);
             }
             reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": Value::Null,
                 "error": { "code": -32600,
                     "message": format!("message exceeds {MAX_MCP_LINE_BYTES} bytes") } }));
             continue;
         }
-        if line.trim().is_empty() { continue; }
-        let msg: Value = match serde_json::from_str(line.trim()) {
+        if raw.iter().all(|b| b.is_ascii_whitespace()) { continue; }
+        let line = match std::str::from_utf8(&raw) {
+            Ok(s) => s.trim(),
+            Err(e) => {
+                reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": Value::Null,
+                    "error": { "code": -32700,
+                        "message": format!("parse error: invalid UTF-8 ({e})") } }));
+                continue;
+            }
+        };
+        if line.is_empty() { continue; }
+        let msg: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(e) => {
                 reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": Value::Null,
@@ -2538,12 +2611,14 @@ pub fn run_mcp_with(inline_default: bool) -> i32 {
         let is_notification = id.is_none();
         let method = s(&msg, "method");
         if method.is_empty() || msg.get("jsonrpc").and_then(|v| v.as_str()) != Some("2.0") {
-            if !is_notification {
-                reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
-                    "error": { "code": -32600, "message": "invalid request: expected JSON-RPC 2.0 with a method" } }));
-            }
+            reply(&mut stdout, json!({ "jsonrpc": "2.0",
+                "id": id.unwrap_or(Value::Null),
+                "error": { "code": -32600, "message": "invalid request: expected JSON-RPC 2.0 with a method" } }));
             continue;
         }
+        // JSON-RPC notifications never receive a response (and a
+        // notification-shaped tools/call must not execute side effects).
+        if is_notification { continue; }
         match method.as_str() {
             "initialize" => {
                 // Negotiate: echo the client's version only if supported,
@@ -2631,12 +2706,9 @@ pub fn run_mcp_with(inline_default: bool) -> i32 {
                     }
                 }
             }
-            _ if method.starts_with("notifications/") => {}
             _ => {
-                if !is_notification {
-                    reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
-                        "error": { "code": -32601, "message": format!("unknown method {method}") } }));
-                }
+                reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
+                    "error": { "code": -32601, "message": format!("unknown method {method}") } }));
             }
         }
     }
@@ -2701,7 +2773,7 @@ mod tests {
     fn filters_and_atomic_batch() {
         let mut j = demo_project();
         ensure_ids(&mut j);
-        let (list, _) = candidate_photos(None, Some(&j)).unwrap();
+        let (list, _) = candidate_photos(None, Some(&j), true).unwrap();
         let (page, total, _, _) = filter_photos(list,
             &json!({ "month": "2026-08", "min_rating": 4 }), Some(&j), 100).unwrap();
         assert_eq!(total, 1);
@@ -2801,6 +2873,37 @@ mod tests {
         assert_eq!(args["ops"].as_array().unwrap().len(), 1);
     }
     #[test]
+    fn parse_cli_integer_flags_pass_strict_validation() {
+        let photos: Vec<String> = ["photos", "dir", "--limit", "50", "--offset", "10",
+            "--min-rating", "3", "--recursive"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&photos);
+        assert_eq!(args["limit"], json!(50));
+        assert_eq!(args["offset"], json!(10));
+        assert_eq!(args["min_rating"], json!(3));
+        assert_eq!(args["recursive"], json!(true));
+        assert!(validate_args(&verb, &args).is_ok(), "{args}");
+
+        let state: Vec<String> = ["state", "proj.json", "--page-offset", "2",
+            "--page-limit", "5"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&state);
+        assert_eq!(args["page_offset"], json!(2));
+        assert_eq!(args["page_limit"], json!(5));
+        assert!(validate_args(&verb, &args).is_ok(), "{args}");
+
+        let look: Vec<String> = ["look", "proj.json", "--out", "x.jpg", "--width", "800"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&look);
+        assert_eq!(args["width"], json!(800));
+        assert!(validate_args(&verb, &args).is_ok(), "{args}");
+
+        let bad: Vec<String> = ["photos", "dir", "--limit", "2.5"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&bad);
+        assert!(validate_args(&verb, &args).is_err());
+    }
+    #[test]
     fn mcp_tools_exposes_base_rev_on_edit() {
         let tools = mcp_tools();
         let edit = tools.as_array().unwrap().iter().find(|t| t["name"] == "folio_edit").unwrap();
@@ -2820,7 +2923,7 @@ mod tests {
             }]
         });
         ensure_ids(&mut j);
-        let (list, scope) = candidate_photos(Some(sample_dir.to_str().unwrap()), Some(&j)).unwrap();
+        let (list, scope) = candidate_photos(Some(sample_dir.to_str().unwrap()), Some(&j), true).unwrap();
         assert_eq!(scope, "project+session");
         let matched = list.iter().find(|p| s(p, "path") == first.absolute_path).unwrap();
         assert_eq!(s(matched, "id"), "p1");
@@ -2887,7 +2990,15 @@ mod tests {
             ("edit", json!({ "ops": [{ "op": "explode" }] })),
             ("edit", json!({ "ops": [{ "op": "place", "frame": "f1" }] })),
             ("edit", json!({ "ops": [{ "op": "crop", "frame": "f1", "pan_x": 2 }] })),
+            ("edit", json!({ "ops": [{ "op": "crop", "frame": "f1", "set": { "pan": [3, 0] } }] })),
+            ("edit", json!({ "ops": [{ "op": "crop", "frame": "f1", "set": { "zoom": 0.5 } }] })),
+            ("edit", json!({ "ops": [{ "op": "crop", "frame": "f1", "set": { "pan": "x" } }] })),
             ("edit", json!({ "ops": [{ "op": "clear", "frame": "f1", "bogus": 1 }] })),
+            ("photos", json!({ "month": "2026-13" })),
+            ("photos", json!({ "month": "2026-00" })),
+            ("photos", json!({ "month": "13" })),
+            ("photos", json!({ "date_from": "2026-02-30" })),
+            ("photos", json!({ "date_to": "2026-13-01" })),
             ("guide", json!({ "project": "x" })),
             ("state", json!({ "headless": true, "live": true })),
         ] {
@@ -2901,8 +3012,11 @@ mod tests {
             ("state", json!({ "project": "p.json", "page_offset": 100, "page_limit": 50 })),
             ("look", json!({ "out": "x.jpg", "width": 4096, "headless": true })),
             ("export", json!({ "out": "x.jpg", "width": 4096 })),
+            ("photos", json!({ "limit": 10, "month": "02", "recursive": false })),
             ("contact", json!({ "out": "x.jpg", "limit": 48 })),
             ("edit", json!({ "ops": [{ "op": "place", "frame": "f1", "photo": "p1" }] })),
+            ("edit", json!({ "ops": [{ "op": "crop", "frame": "f1",
+                "set": { "pan": [0, 0], "zoom": 2 } }] })),
             ("guide", json!({})),
         ] {
             assert!(validate_args(verb, &args).is_ok(), "{verb} {args}");

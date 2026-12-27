@@ -507,9 +507,20 @@ export const CanvasWorkspace: React.FC = () => {
     pageJustSwitchedRef.current = true;
 
     const running = pageTransitionRef.current;
-    running.incoming?.cancel();
-    running.outgoing?.cancel();
+    // Detach before cancelling: cancel events are queued asynchronously,
+    // so an old oncancel must never clear the new transition's class.
+    if (running.incoming) {
+      running.incoming.oncancel = null;
+      running.incoming.onfinish = null;
+      running.incoming.cancel();
+    }
+    if (running.outgoing) {
+      running.outgoing.oncancel = null;
+      running.outgoing.onfinish = null;
+      running.outgoing.cancel();
+    }
     running.outgoingEl?.remove();
+    paper.classList.remove('page-transition-incoming');
     pageTransitionRef.current = { incoming: null, outgoing: null, outgoingEl: null };
     if (prefersReducedMotion()) return;
 
@@ -524,8 +535,9 @@ export const CanvasWorkspace: React.FC = () => {
     if (snapshot && snapshot.pageId === prev.id && paper.parentElement) {
       outgoingEl = snapshot.node;
       outgoingEl.removeAttribute('id');
-      outgoingEl.setAttribute('aria-hidden', 'true');
+      outgoingEl.classList.remove('page-transition-incoming');
       outgoingEl.classList.add('page-transition-outgoing');
+      outgoingEl.setAttribute('aria-hidden', 'true');
       // Centre the outgoing sheet where it sat, even if the incoming
       // page has a different format/size.
       const w = parseFloat(outgoingEl.style.width) || paper.offsetWidth;
@@ -571,10 +583,19 @@ export const CanvasWorkspace: React.FC = () => {
   // paper is being manipulated, not about to be switched away from.
   useLayoutEffect(() => {
     if (activeDrag || !paperRef.current) return;
-    paperSnapshotRef.current = {
-      pageId: activePageId,
-      node: paperRef.current.cloneNode(true) as HTMLElement,
-    };
+    const clone = paperRef.current.cloneNode(true) as HTMLElement;
+    // The snapshot effect runs after the transition effect, when the
+    // paper may already carry the transient will-change class. Strip it
+    // and make the clone inert so the next outgoing copy is clean and
+    // cannot expose duplicate focusable controls.
+    clone.removeAttribute('id');
+    clone.classList.remove('page-transition-incoming', 'page-transition-outgoing');
+    clone.setAttribute('aria-hidden', 'true');
+    clone.setAttribute('inert', '');
+    clone
+      .querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]')
+      .forEach((el) => el.setAttribute('tabindex', '-1'));
+    paperSnapshotRef.current = { pageId: activePageId, node: clone };
   }, [doc, activePageId, paperW, paperH, activeDrag]);
 
   useLayoutEffect(() => {

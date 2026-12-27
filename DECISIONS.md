@@ -79,7 +79,10 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   counts. Final pick (2026-12-27): **4b, lift above the plane,
   zoom-limited** — fan rises with deep shadow, scale .88 / 20px
   spread so it barely escapes the frame (top overflow only,
-  neighbour-safe); empty/single-page lift + tilt.
+  neighbour-safe); empty/single-page lift + tilt. The initial
+  auto-selected card stays stacked (no pre-fan); keyboard
+  navigation / click fans it, hover always fans unless already
+  fanned.
 - **Tray scroll never moves on drop.** Dropping a photo into the
   canvas must not scroll the media tray; he's working in that month.
 - **Agent interface (2026-12-26).** External agents via CLI/MCP, no

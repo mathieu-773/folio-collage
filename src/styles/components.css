@@ -1718,7 +1718,8 @@ button { line-height: 1; }
 }
 .picker-card:hover .picker-sheet,
 .picker-card:focus-visible .picker-sheet,
-.picker-card:focus-within .picker-sheet {
+.picker-card:focus-within .picker-sheet,
+.picker-card.user-selected .picker-sheet {
   opacity: 0;
 }
 .picker-page-preview {
@@ -1737,7 +1738,8 @@ button { line-height: 1; }
 }
 .picker-card.is-multi:hover .picker-card-page,
 .picker-card.is-multi:focus-visible .picker-card-page,
-.picker-card.is-multi:focus-within .picker-card-page {
+.picker-card.is-multi:focus-within .picker-card-page,
+.picker-card.is-multi.user-selected .picker-card-page {
   opacity: 1;
   box-shadow: 0 24px 42px rgba(0, 0, 0, 0.55);
   transform:
@@ -1749,7 +1751,8 @@ button { line-height: 1; }
 /* Empty / single-page: lift + tilt instead of sitting stuck */
 .picker-card.is-solo:hover .picker-card-page,
 .picker-card.is-solo:focus-visible .picker-card-page,
-.picker-card.is-solo:focus-within .picker-card-page {
+.picker-card.is-solo:focus-within .picker-card-page,
+.picker-card.is-solo.user-selected .picker-card-page {
   box-shadow: 0 24px 42px rgba(0, 0, 0, 0.55);
   transform: translateY(-8%) rotate(-2.5deg) scale(0.99);
 }
@@ -1771,7 +1774,10 @@ button { line-height: 1; }
   pointer-events: none;
 }
 
-/* Hover/focus fan (selected alone must not pre-fan): pages[1..4] join the front page in one
+/* Hover/focus/user-selected fan: the initial auto-select (.selected alone)
+   must not pre-fan; keyboard nav / click adds .user-selected and fans with
+   the same end state as hover, so hovering an already-fanned card is a
+   no-op, not a restart. Pages[1..4] join the front page in one
    centred fan (4b: 20px spread, 3.5deg steps, scale .88, lift -60%) */
 .picker-fan {
   position: absolute;
@@ -1793,7 +1799,8 @@ button { line-height: 1; }
 }
 .picker-card.is-multi:hover .picker-fan-page,
 .picker-card.is-multi:focus-visible .picker-fan-page,
-.picker-card.is-multi:focus-within .picker-fan-page {
+.picker-card.is-multi:focus-within .picker-fan-page,
+.picker-card.is-multi.user-selected .picker-fan-page {
   opacity: 1;
   box-shadow: 0 24px 42px rgba(0, 0, 0, 0.55);
   transform:

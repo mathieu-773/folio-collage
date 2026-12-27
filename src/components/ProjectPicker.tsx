@@ -118,6 +118,10 @@ export const ProjectPicker: React.FC = () => {
 
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Selection the user drove themselves (keyboard nav / click). Only this
+  // fans the card: the initial auto-select on open stays stacked
+  // (ring + Open pill only), hover always fans regardless.
+  const [userSelectedId, setUserSelectedId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -155,6 +159,7 @@ export const ProjectPicker: React.FC = () => {
         ? currentProjectId
         : (projects[0]?.record.id ?? null)
     );
+    setUserSelectedId(null);
     (document.activeElement as HTMLElement | null)?.blur?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickerOpen]);
@@ -204,6 +209,8 @@ export const ProjectPicker: React.FC = () => {
       const idx = filtered.findIndex((e) => e.record.id === selectedId);
       const next = Math.max(0, Math.min(filtered.length - 1, (idx < 0 ? 0 : idx) + delta));
       setSelectedId(filtered[next].record.id);
+      // Even when clamped to the same card: the user navigated, so fan it.
+      setUserSelectedId(filtered[next].record.id);
       setConfirmDelete(false);
     },
     [filtered, selectedId]
@@ -481,12 +488,13 @@ export const ProjectPicker: React.FC = () => {
                         if (el) cardRefs.current.set(record.id, el);
                         else cardRefs.current.delete(record.id);
                       }}
-                      className={`picker-card ${isSelected ? 'selected' : ''} ${isMulti ? 'is-multi' : 'is-solo'}`}
+                      className={`picker-card ${isSelected ? 'selected' : ''} ${isSelected && userSelectedId === record.id ? 'user-selected' : ''} ${isMulti ? 'is-multi' : 'is-solo'}`}
                       role="option"
                       aria-selected={isSelected}
                       aria-label={record.title || 'Untitled project'}
                       onClick={() => {
                         setSelectedId(record.id);
+                        setUserSelectedId(record.id);
                         setConfirmDelete(false);
                         setRenaming(false);
                       }}

@@ -38,6 +38,35 @@ export function useKeyboardShortcuts() {
       // While the picker is open it owns the keyboard (hjkl, /, Enter, Esc).
       if (ctx.pickerOpen) return;
 
+      // 1b. Tray quick-look owns the keyboard while open: Space/Esc close,
+      // Left/Right (h/l) step through tray order. Navigation moves the
+      // tray cursor only — selection is never touched.
+      if (ctx.quickLookPhotoId) {
+        e.preventDefault();
+        if (e.code === 'Space' || key === ' ') {
+          if (!e.repeat) ctx.setQuickLookPhotoId(null);
+          return;
+        }
+        if (key === 'Escape') {
+          ctx.setQuickLookPhotoId(null);
+          return;
+        }
+        const delta =
+          key === 'ArrowLeft' || lower === 'h' ? -1 :
+          key === 'ArrowRight' || lower === 'l' ? 1 : 0;
+        if (delta !== 0) {
+          const list = ctx.visibleTrayPhotoIds;
+          const curIdx = list.indexOf(ctx.quickLookPhotoId);
+          if (curIdx !== -1) {
+            const nextId = list[Math.max(0, Math.min(list.length - 1, curIdx + delta))];
+            ctx.setQuickLookPhotoId(nextId);
+            ctx.setFocusedPhotoId(nextId);
+            ctx.trayAnchorPhotoIdRef.current = nextId;
+          }
+        }
+        return;
+      }
+
       // 2. Ctrl/Cmd+1 / 2 / 3 switch focus zones even from editable inputs.
       if (mod && !e.shiftKey && !e.altKey && (key === '1' || key === '2' || key === '3')) {
         e.preventDefault();
@@ -322,11 +351,15 @@ export function useKeyboardShortcuts() {
         }
         if (e.code === 'Space' || key === ' ') {
           e.preventDefault();
+          if (e.repeat) return;
           const targetId = ctx.focusedPhotoId ?? list[0];
           if (targetId) {
             ctx.trayAnchorPhotoIdRef.current = targetId;
             ctx.setFocusedPhotoId(targetId);
-            ctx.markSelectedPhotoId(targetId);
+            // Plain Space = quick-look preview (no selection change);
+            // Shift+Space keeps the old deliberate-mark behaviour.
+            if (e.shiftKey) ctx.markSelectedPhotoId(targetId);
+            else ctx.setQuickLookPhotoId(targetId);
           }
           return;
         }

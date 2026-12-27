@@ -14,12 +14,14 @@ where you are.
 - **Tray Mode** — T focuses the media tray, h/j/k/l moves the highlight in
   the grid, Enter places the highlighted photo, Esc/T leaves.
   `/` jumps to fuzzy search from anywhere; Esc in search unfocuses it
-  (query kept) so hjkl works again.
+  (query kept) so hjkl works again. Space opens a fullscreen quick-look
+  preview of the highlighted photo (Space/Esc closes, Left/Right steps
+  through tray order; preview only, selection unchanged).
 - **Tray selection** — highlight and selection are separate. A plain click
   only moves the highlight (same as hjkl) and never opens selection UI.
   Selection UI (checkboxes + toolbar: Auto-Arrange / Remove / Done) appears
   via the tray's **Select** button (stays until Done/Esc), or automatically
-  on Ctrl/Cmd+click, Shift+click range, Ctrl+A, Shift+hjkl, or Space
+  on Ctrl/Cmd+click, Shift+click range, Ctrl+A, Shift+hjkl, or Shift+Space
   marking; auto-entered selection hides again at one photo or fewer.
   Enter/Delete act on the selected set only in selection mode, otherwise
   on the highlighted photo. Esc exits selection mode and clears it.

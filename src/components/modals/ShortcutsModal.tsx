@@ -19,7 +19,8 @@ const GROUPS = [
     rows: [
       ['h / j / k / l  or  Arrows', 'Move photo cursor'],
       ['Shift + hjkl / Arrows', 'Extend photo range selection'],
-      ['Space', 'Toggle photo selection'],
+      ['Space', 'Quick-look preview (Space/Esc closes, ←/→ steps)'],
+      ['Shift + Space', 'Toggle photo selection'],
       ['Ctrl + A', 'Select all visible photos'],
       ['Enter', 'Show frame hint keys (1–9, a–z) & place'],
       ['Del / Backspace', 'Remove selected photos (with warning)'],

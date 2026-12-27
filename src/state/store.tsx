@@ -376,6 +376,10 @@ interface CollageContextValue {
   exitPhotoSelectionMode: () => void;
   focusedPhotoId: string | null;
   setFocusedPhotoId: React.Dispatch<React.SetStateAction<string | null>>;
+  /** Tray quick-look (Space): fullscreen preview photo, null = closed.
+   *  Preview only — opening/navigating never changes selection. */
+  quickLookPhotoId: string | null;
+  setQuickLookPhotoId: React.Dispatch<React.SetStateAction<string | null>>;
   visibleTrayPhotoIds: string[];
   setVisibleTrayPhotoIds: React.Dispatch<React.SetStateAction<string[]>>;
   /** Tray photos actually in/near the viewport (virtual rows), for
@@ -585,7 +589,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setPhotoSelection((prev) => applyPhotoSelectionToggle(prev, id, focusedPhotoIdRef.current));
   }, []);
   const markSelectedPhotoId = useCallback((id: string) => {
-    // Space = deliberate marking: first mark enters explicit selection UI.
+    // Shift+Space = deliberate marking: first mark enters explicit selection UI.
+    // Plain Space is quick-look preview and never touches selection.
     setPhotoSelection((prev) =>
       prev.mode === 'none'
         ? { mode: 'explicit', ids: [id] }
@@ -599,6 +604,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setPhotoSelection(NO_PHOTO_SELECTION);
   }, []);
   const [focusedPhotoId, setFocusedPhotoId] = useState<string | null>(null);
+  const [quickLookPhotoId, setQuickLookPhotoId] = useState<string | null>(null);
   const [visibleTrayPhotoIds, setVisibleTrayPhotoIds] = useState<string[]>([]);
   const [viewportTrayPhotoIds, setViewportTrayPhotoIds] = useState<string[]>([]);
   const [pendingDeletePhotoIds, setPendingDeletePhotoIds] = useState<string[] | null>(null);
@@ -3633,6 +3639,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     exitPhotoSelectionMode,
     focusedPhotoId,
     setFocusedPhotoId,
+    quickLookPhotoId,
+    setQuickLookPhotoId,
     visibleTrayPhotoIds,
     setVisibleTrayPhotoIds,
     viewportTrayPhotoIds,

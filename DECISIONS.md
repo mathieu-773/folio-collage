@@ -141,3 +141,9 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   The 16:9 phone-ratio pack (4:3/3:4 slots, 0-2 padding frames)
   distributes heroes TR/CR/BC/CL/BR/C/TL via mirrored/flipped
   variants, ratios unchanged.
+- **Tray Space is quick-look, not selection (2026-12-27).** Space on
+  the highlighted tray photo opens a fullscreen preview (macOS Quick
+  Look / Nautilus Sushi style): Space/Esc closes, Left/Right steps
+  through tray order, minimal filename/date/stars/print-size meta.
+  Preview only — opening and navigating never change selection.
+  Deliberate marking moved to Shift+Space.

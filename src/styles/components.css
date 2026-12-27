@@ -317,9 +317,25 @@ input[type='number']::-webkit-outer-spin-button {
 
 .tray-filter-bar {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tray-filter-bar > .btn {
+  flex-shrink: 0;
+  padding: 0 7px;
+}
+
+#tray-photo-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#btn-tray-select-mode {
+  flex-shrink: 0;
 }
 
 .filter-drawer {

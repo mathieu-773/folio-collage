@@ -755,7 +755,7 @@ export const MediaTray: React.FC = () => {
               style={{
                 marginLeft: 'auto',
                 whiteSpace: 'nowrap',
-                flexShrink: 0,
+                flexShrink: 1,
                 display: 'inline-flex',
                 alignItems: 'center',
                 height: 26,
@@ -773,7 +773,7 @@ export const MediaTray: React.FC = () => {
             >
               {filteredPhotos.length < photos.length
                 ? `${filteredPhotos.length} of ${photos.length}`
-                : `${photos.length} photo${photos.length === 1 ? '' : 's'}`}
+                : `${photos.length}`}
             </span>
           )}
 

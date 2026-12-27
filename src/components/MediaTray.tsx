@@ -1,4 +1,5 @@
 import React, { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CalendarClock,
   Check,
@@ -8,7 +9,10 @@ import {
   FolderOpen,
   ImageOff,
   Plus,
+  RectangleHorizontal,
+  RectangleVertical,
   Search,
+  Square,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -44,6 +48,34 @@ function formatShortDate(iso: string): string {
   return `${y}-${m}-${day}`;
 }
 
+function formatDayMonth(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${d.getDate()} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]}`;
+}
+
+function formatHoverDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `${date} · ${time}`;
+}
+
+function aspectRatioLabel(w: number, h: number): string {
+  if (!w || !h) return '';
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  const g = gcd(w, h);
+  const rw = w / g; const rh = h / g;
+  return rw <= 32 && rh <= 32 ? `${rw}:${rh}` : `${(w / h).toFixed(2)}:1`;
+}
+
+function OrientationIcon({ type, size = 13 }: { type: OrientationType; size?: number }) {
+  if (type === 'portrait') return <RectangleVertical size={size} aria-label="Portrait" />;
+  if (type === 'square') return <Square size={size} aria-label="Square" />;
+  return <RectangleHorizontal size={size} aria-label="Landscape" />;
+}
+
 function monthKey(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Unknown Date';
@@ -72,13 +104,20 @@ export interface PhotoCardActions {
 }
 
 /** Memoized: tray scroll re-renders the tray, not every mounted card. */
-const PhotoCard = React.memo(function PhotoCard({ photo, usedCount, isSelected, isFocused, selectionMode, actionsRef }: {
-  photo: PhotoItem; usedCount: number; isSelected: boolean; isFocused: boolean;
+const PhotoCard = React.memo(function PhotoCard({ photo, usedCount, usedOn, isSelected, isFocused, selectionMode, actionsRef }: {
+  photo: PhotoItem; usedCount: number; usedOn: string; isSelected: boolean; isFocused: boolean;
   selectionMode: boolean; actionsRef: React.RefObject<PhotoCardActions>;
 }) {
 
 const isSpecialFormat =
-  photo.format === 'heic' || photo.format === 'heif' || photo.format === 'avif' || photo.format === 'png' || photo.format === 'webp';
+  photo.format === 'heic' || photo.format === 'heif' || photo.format === 'avif';
+const [hoverPos, setHoverPos] = useState<{ left: number; top: number } | null>(null);
+const hoverTimer = useRef<number | null>(null);
+const clearHover = () => {
+  if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+  hoverTimer.current = null;
+  setHoverPos(null);
+};
 return (
   <div
     key={photo.id}
@@ -88,16 +127,20 @@ return (
     data-used={usedCount > 0 ? 'true' : 'false'}
     data-selected={isSelected ? 'true' : 'false'}
     onClick={(e) => actionsRef.current.click(e, photo)}
-    onPointerDown={(e) => actionsRef.current.pointerDown(e, photo, isSelected)}
+    onPointerDown={(e) => { clearHover(); actionsRef.current.pointerDown(e, photo, isSelected); }}
     onDoubleClick={() => actionsRef.current.doubleClick(photo)}
     onContextMenu={(e) => actionsRef.current.contextMenu(e, photo)}
-    title={`${photo.filename}\n${photo.width}×${photo.height} px • ${photo.orientationType}${
-      photo.dateSource === 'file'
-        ? ' • Date from file mtime'
-        : photo.dateSource === 'filename'
-          ? ' • Date from filename (no EXIF date)'
-          : ''
-    }${photo.hasEmbeddedProfile ? ' • Color-managed sRGB' : ''}`}
+    aria-label={photo.filename}
+    onMouseEnter={(e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      hoverTimer.current = window.setTimeout(() => {
+        setHoverPos({
+          left: Math.min(rect.right + 10, window.innerWidth - 292),
+          top: Math.max(8, Math.min(rect.top, window.innerHeight - 168)),
+        });
+      }, 350);
+    }}
+    onMouseLeave={clearHover}
   >
     <div className="photo-thumb-wrap">
       {selectionMode && (
@@ -124,38 +167,18 @@ return (
         />
       )}
 
-      {isSpecialFormat && !photo.missing && (
-        <span className="photo-format-pill">{photo.format}</span>
-      )}
-
       {/* Required visual spec: semi-transparent white film + large centered checkmark when selected/used */}
       {usedCount > 0 && !photo.missing && (
         <div className="photo-used-overlay" aria-label={`Used ${usedCount} times`}>
           <div className="photo-used-check">
             <Check size={24} strokeWidth={3} />
+            <span className="photo-used-check-count" aria-label={`Used ${usedCount} times`}>{usedCount}</span>
           </div>
         </div>
       )}
-      {usedCount > 0 && (
-        <span className="photo-used-count">Used {usedCount}×</span>
-      )}
-    </div>
-
-    <div className="photo-meta">
-      <div className="photo-meta-row">
-        <span className="photo-filename">{photo.filename}</span>
-        {photo.rating > 0 ? (
-          <span key={photo.rating} className="photo-stars" title={`${photo.rating} stars`}>
-            <Star size={10} fill="currentColor" stroke="none" />
-            {photo.rating}
-          </span>
-        ) : (
-          <span style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>—</span>
-        )}
-      </div>
-      <div className="photo-meta-row">
-        <span className="photo-date">
-          {formatShortDate(photo.captureDate)}
+      <div className="photo-card-bottom">
+        <span className="photo-card-date">
+          {formatDayMonth(photo.captureDate)}
           {photo.dateSource !== 'exif' && (
             <span
               className="photo-date-fallback"
@@ -168,12 +191,40 @@ return (
               <CalendarClock size={10} />
             </span>
           )}
+          <OrientationIcon type={photo.orientationType} />
         </span>
-        <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
-          {photo.orientationType[0].toUpperCase()}
-        </span>
+        {photo.rating > 0 && (
+          <span key={photo.rating} className="photo-stars-pill" title={`${photo.rating} stars`}>
+            <Star size={11} fill="currentColor" stroke="none" />
+            {photo.rating}
+          </span>
+        )}
       </div>
     </div>
+    {hoverPos && createPortal(
+      <div className="photo-hover-card" style={{ left: hoverPos.left, top: hoverPos.top }} role="tooltip">
+        <div className="photo-hover-top">
+          <span className="photo-hover-date">{formatHoverDate(photo.captureDate)}</span>
+          {photo.rating > 0 && (
+            <span className="photo-hover-stars" aria-label={`${photo.rating} of 5 stars`}>
+              {Array.from({ length: 5 }, (_, i) => (
+                <Star key={i} size={13} fill={i < photo.rating ? 'currentColor' : 'none'} strokeWidth={1.8} className={i < photo.rating ? '' : 'off'} />
+              ))}
+            </span>
+          )}
+        </div>
+        <div className="photo-hover-filename">{photo.filename}</div>
+        <div className="photo-hover-meta">
+          <span>{photo.width}×{photo.height} ({aspectRatioLabel(photo.width, photo.height)})</span>
+          <OrientationIcon type={photo.orientationType} size={14} />
+          {isSpecialFormat && <span className="photo-hover-format">{photo.format}</span>}
+          {usedCount > 0 && (
+            <span className="photo-hover-used">Used{usedOn ? ` · ${usedOn}` : ` ${usedCount}×`}</span>
+          )}
+        </div>
+      </div>,
+      document.body,
+    )}
   </div>
 );
 });
@@ -181,6 +232,7 @@ return (
 export const MediaTray: React.FC = () => {
   const {
     photos,
+    pages,
     usageCounts,
     filters,
     updateFilters,
@@ -623,11 +675,26 @@ export const MediaTray: React.FC = () => {
       setContextMenu({ kind: 'photo', x: e.clientX, y: e.clientY, photoId: photo.id });
     },
   };
+  const usedOnByPhoto = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const pg of pages) {
+      for (const frame of pg.document.frames) {
+        const pid = frame.image?.photoId;
+        if (!pid) continue;
+        const names = map.get(pid) ?? [];
+        if (!names.includes(pg.name)) names.push(pg.name);
+        map.set(pid, names);
+      }
+    }
+    return map;
+  }, [pages]);
+
   const renderPhotoCard = (photo: PhotoItem) => (
     <PhotoCard
       key={photo.id}
       photo={photo}
       usedCount={usageCounts[photo.id] || 0}
+      usedOn={(usedOnByPhoto.get(photo.id) ?? []).join(', ')}
       isSelected={photoSelectionMode !== 'none' && selectedPhotoSet.has(photo.id)}
       isFocused={activeZone === 'tray' && focusedPhotoId === photo.id}
       selectionMode={photoSelectionMode !== 'none'}

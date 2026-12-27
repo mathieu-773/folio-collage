@@ -605,6 +605,7 @@ export const InspectorPanel: React.FC = () => {
                     </span>
                   </div>
                   <div className="tpl-range-row">
+                  <div className="dual-range-wrap">
                   <div
                     className="dual-range"
                     style={{
@@ -613,12 +614,18 @@ export const InspectorPanel: React.FC = () => {
                     }}
                   >
                     <span className="dual-range-ticks" aria-hidden="true">
-                      {Array.from({ length: tplCountCeil - tplCountFloor + 1 }, (_, i) => (
-                        <span
-                          key={tplCountFloor + i}
-                          style={{ left: `calc(7px + (100% - 14px) * ${(i / Math.max(1, tplCountCeil - tplCountFloor)).toFixed(4)})` }}
-                        />
-                      ))}
+                      {Array.from({ length: tplCountCeil - tplCountFloor + 1 }, (_, i) => {
+                        const value = tplCountFloor + i;
+                        const major = value === tplCountFloor || value === tplCountCeil || value % 5 === 0;
+                        const inRange = value >= tplRange.min && value <= tplRange.max;
+                        return (
+                          <span
+                            key={value}
+                            className={`${major ? 'major' : ''} ${inRange ? 'in-range' : ''}`}
+                            style={{ left: `calc(7px + (100% - 14px) * ${(i / Math.max(1, tplCountCeil - tplCountFloor)).toFixed(4)})` }}
+                          />
+                        );
+                      })}
                     </span>
                     <input
                       id="tpl-count-min"
@@ -658,6 +665,19 @@ export const InspectorPanel: React.FC = () => {
                         )
                       }
                     />
+                  </div>
+                  <div className="dual-range-labels" aria-hidden="true">
+                    {Array.from({ length: tplCountCeil - tplCountFloor + 1 }, (_, i) => tplCountFloor + i)
+                      .filter((v) => v === tplCountFloor || v === tplCountCeil || v % 5 === 0)
+                      .map((v) => (
+                        <span
+                          key={v}
+                          style={{ left: `calc(7px + (100% - 14px) * ${((v - tplCountFloor) / Math.max(1, tplCountCeil - tplCountFloor)).toFixed(4)})` }}
+                        >
+                          {v}
+                        </span>
+                      ))}
+                  </div>
                   </div>
                     <button
                       type="button"

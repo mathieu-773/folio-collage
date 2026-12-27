@@ -290,6 +290,7 @@ fn main() {
             media::relink_folder,
             media::get_cache_dir,
             media::clear_cache,
+            media::cache_size,
             projects::projects_list,
             projects::project_stat,
             projects::project_read,

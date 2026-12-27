@@ -26,7 +26,7 @@ export const TRAY_MIN_CARD_W = 108;
 export const TRAY_YEAR_H = 22;
 export const TRAY_GROUP_H = 29;
 export const TRAY_GROUP_BOTTOM_GAP = 6;
-export const TRAY_META_H = 38;
+export const TRAY_META_H = 0;
 
 /** Compute grid column count matching CSS `.tray-grid` (minmax(108px, 1fr), gap 8px, pad 10px). */
 export function computeTrayCols(containerWidth: number): number {
@@ -34,11 +34,11 @@ export function computeTrayCols(containerWidth: number): number {
   return Math.max(2, Math.floor((usable + TRAY_GAP) / (TRAY_MIN_CARD_W + TRAY_GAP)));
 }
 
-/** Estimate single row height (square 4:3-ish card thumb + metadata + gap). */
+/** Estimate single row height (4:3 card thumb with bottom overlay + gap). */
 export function computeCardRowHeight(containerWidth: number, cols: number): number {
   const usable = Math.max(TRAY_MIN_CARD_W * cols, containerWidth - TRAY_PAD_X * 2);
   const cardW = (usable - TRAY_GAP * (cols - 1)) / cols;
-  const thumbH = Math.round(cardW * 0.78);
+  const thumbH = Math.round(cardW * 0.75);
   return thumbH + TRAY_META_H + TRAY_GAP;
 }
 

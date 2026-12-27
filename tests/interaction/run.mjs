@@ -971,10 +971,10 @@ groups['shuffle-17-used'] = async (check) => {
   const used = await pg.evaluate(() =>
     [...document.querySelectorAll('.photo-card')].map((c) => ({
       id: c.dataset.photoId, used: c.dataset.used,
-      badge: c.querySelector('.photo-used-count')?.textContent ?? null })));
+      badge: c.querySelector('.photo-used-check-count')?.textContent ?? null })));
   const placedUsed = used.filter((u) => u.id !== 'ph18');
   check('used badges exact (1x placed, unused unmarked)',
-    placedUsed.every((u) => u.used === 'true' && u.badge === 'Used 1×')
+    placedUsed.every((u) => u.used === 'true' && u.badge === '1')
     && used.find((u) => u.id === 'ph18')?.used === 'false',
     JSON.stringify(used.slice(0, 3)));
   check('no page errors', errors.length === 0, errors.join(';'));

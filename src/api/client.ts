@@ -446,6 +446,11 @@ export async function relinkSingleFileApi(photoId: string, file: File): Promise<
   return data.photo;
 }
 
+export async function cacheSizeApi(): Promise<{ bytes: number } | null> {
+  if (isTauri) return invoke('cache_size');
+  return null;
+}
+
 export async function clearCacheApi(): Promise<{ clearedBytes: number }> {
   if (isTauri) return invoke('clear_cache');
   const res = await fetch('/api/media/cache/clear', { method: 'POST' });

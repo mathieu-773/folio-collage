@@ -2176,6 +2176,20 @@ fn dir_size(dir: &Path) -> u64 {
     total
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheSizeResult {
+    pub bytes: u64,
+}
+
+#[tauri::command]
+pub async fn cache_size(app: tauri::AppHandle) -> Result<CacheSizeResult, String> {
+    let dir = cache_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || Ok(CacheSizeResult { bytes: dir_size(&dir) }))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn clear_cache(app: tauri::AppHandle) -> Result<ClearCacheResult, String> {
     let dir = cache_dir(&app);

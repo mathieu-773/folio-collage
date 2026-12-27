@@ -58,3 +58,32 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
     binaries containing `127.0.0.1:8080`, missing
     `/fonts/InterVariable.woff2`, or bad permissions/payloads.
 
+- **Bundles: all changes since Mathieu's last pull.** Handovers are one
+  zip (bundle + patches + short summary) covering everything since the
+  base commit he actually has, base stated explicitly — never a bundle
+  whose prerequisite is a branch tip only the agent has. Only bundle
+  when he says; fixes accumulate first.
+- **Smart-crop ML runs adhoc on place, not over the whole tray.**
+  ~400 tray photos, ~50 used: precomputing all is mostly wasted
+  compute. Place with centre crop instantly, run ML in the background,
+  glide to the smart crop when done — the motion reads as "found the
+  best crop", not a loading glitch. Cache per photo so re-placing is
+  instant.
+- **Command palette (Ctrl+Shift+P) for rare actions.** Reindex
+  (rescan EXIF/stars into app data) and similar infrequent actions live
+  in the palette and context menus, not as permanent UI buttons —
+  no clutter for things used rarely.
+- **Picker fan: big consistent fan (C1).** The cleaned-up small
+  right-peek fan is too timid and inconsistent (empty/single-page
+  cards don't move). Mathieu prefers the wide C1 fan for all page
+  counts; lift-above-the-plane refinements (4/4b, zoom-limited
+  overflow) are being compared — final pick pending, not settled.
+- **Tray scroll never moves on drop.** Dropping a photo into the
+  canvas must not scroll the media tray; he's working in that month.
+- **Agent interface (2026-12-26).** External agents via CLI/MCP, no
+  embedded pane. Session-scoped short IDs, `.folio.json` stays clean;
+  `base_rev` optimistic concurrency; edit batches all-or-nothing;
+  image paths by default with an inline-images option for sandboxed
+  MCP clients; live-instance discovery via runtime dir. Crop pan
+  [-1,1] / zoom ≥1 is full compositional freedom within cover-fit —
+  no empty gaps, nothing practical excluded.

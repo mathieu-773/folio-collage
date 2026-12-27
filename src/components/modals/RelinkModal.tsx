@@ -4,7 +4,7 @@ import { relinkFolderApi, relinkSingleFileApi } from '../../api/client';
 import { useCollage } from '../../state/store';
 
 export const RelinkModal: React.FC = () => {
-  const { activeModal, setActiveModal, missingPhotos, updatePhotoItem, pushToast } = useCollage();
+  const { activeModal, setActiveModal, missingPhotos, updatePhotoItem, updatePhotoItems, pushToast } = useCollage();
   const [searchFolder, setSearchFolder] = useState('');
   const [busy, setBusy] = useState(false);
   const [singleTargetId, setSingleTargetId] = useState<string | null>(null);
@@ -20,7 +20,7 @@ export const RelinkModal: React.FC = () => {
         missingPhotos.map((p) => ({ id: p.id, filename: p.filename })),
         searchFolder.trim()
       );
-      for (const r of res.relinked) updatePhotoItem(r.item);
+      updatePhotoItems(res.relinked.map((r) => r.item));
       pushToast(`Relinked ${res.relinked.length} of ${missingPhotos.length} photo(s)`, 'success');
       if (res.relinked.length === missingPhotos.length) setActiveModal(null);
     } catch (err) {

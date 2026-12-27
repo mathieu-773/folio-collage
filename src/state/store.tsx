@@ -369,6 +369,7 @@ interface CollageContextValue {
   sourceFolders: Array<{ path: string; recursive: boolean }>;
   setLibrary: (photos: PhotoItem[], sourceFolders?: Array<{ path: string; recursive: boolean }>, append?: boolean) => void;
   updatePhotoItem: (photo: PhotoItem) => void;
+  updatePhotoItems: (items: PhotoItem[]) => void;
   missingPhotos: PhotoItem[];
   loadingLibrary: boolean;
   setLoadingLibrary: (v: boolean) => void;
@@ -1016,9 +1017,11 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   scheduleSmartScopeRef.current = scheduleSmartScope;
   useEffect(() => { scheduleSmartScope(); }, [photos, settings.smartCropEnabled, pagesWithActive, scheduleSmartScope]);
 
+  const smartAppliedRef = useRef<Map<string, string>>(new Map());
   const applySmartCrop = useCallback(
     (frameId: string) => {
       if (!settings.smartCropEnabled || !isTauri) return;
+      const seqAtStart = editSeqRef.current;
       const frame = doc.frames.find((f) => f.id === frameId);
       if (!frame?.image || frame.image.manualOverride) return;
       const photo = photosById[frame.image.photoId];
@@ -1038,6 +1041,14 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const solved = await smartSolve(det, aspect / (photo.width / Math.max(1, photo.height)), pins);
         if (!solved) return;
         const pz = windowToPanZoom(solved.window, photo.width / Math.max(1, photo.height), aspect);
+        // Undo/redo (or any newer edit) while solving: the restored
+        // document must stay exact, never patched by a stale solve.
+        if (editSeqRef.current !== seqAtStart) {
+          if (smartAppliedRef.current.get(frameId) === `${photoId}@${aspect.toFixed(3)}`) {
+            smartAppliedRef.current.delete(frameId);
+          }
+          return;
+        }
         draftDoc((prev) => ({
           ...prev,
           frames: prev.frames.map((f) => {
@@ -1058,7 +1069,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Apply smart crop whenever a frame gains a photo or its aspect
   // changes (place / auto-arrange / template / resize). Manual crop
   // override always wins.
-  const smartAppliedRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
     if (!settings.smartCropEnabled) return;
     for (const f of doc.frames) {
@@ -1093,6 +1103,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [doc.frames, applySmartCrop]
   );
 
+  // After undo/redo the restored crops are exact by definition: mark
+  // their smart-crop signatures applied so the effect does not re-solve
+  // (and mutate) the restored document.
+  const seedSmartApplied = useCallback((restored: CollageDocument) => {
+    for (const f of restored.frames) {
+      if (!f.image) continue;
+      const aspect = smartFrameAspect(f, restored.canvas);
+      smartAppliedRef.current.set(f.id, `${f.image.photoId}@${aspect.toFixed(3)}`);
+    }
+  }, []);
+
   // --- Agent interface (live IPC) -------------------------------------
   // One agent edit batch = one undo transaction across all pages.
   const agentSnapshot = useCallback((): AgentTxSnapshot => ({
@@ -1107,6 +1128,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }), [pagesWithActive, activePageId, projectPageSetup, photos, agentIds, history, selectedFrameIds]);
 
   const restoreAgentSnapshot = useCallback((snap: AgentTxSnapshot) => {
+    seedSmartApplied(snap.history.present);
     pageHistories.current = new Map(snap.pageHistories);
     setProjectPageSetup(snap.pageSetup);
     setPages(snap.pages);
@@ -1115,7 +1137,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setAgentIds(snap.agentIds);
     setHistory(snap.history);
     setSelectedFrameIdsRaw(snap.selectedFrameIds);
-  }, []);
+  }, [seedSmartApplied]);
 
   const applyAgentProject = useCallback((
     next: { pages: CollagePage[]; photos: PhotoItem[]; agentIds: AgentIdState; activePageId?: string; pageSetup?: CanvasConfig },
@@ -1149,6 +1171,29 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(`${label} applied (Ctrl+Z undoes the whole batch)`, 'success');
   }, [agentSnapshot, activePageId, doc, history, projectPageSetup, selectedFrameIds, pushToast]);
 
+  // Whole-project transaction for mutations that live outside the
+  // per-page document history (page add/delete/reorder/lock/rename,
+  // library photo removal, relink, project rename). Same snapshot
+  // stack + edit-seq interleave as agent batches: one Ctrl+Z reverts
+  // the whole action, normal edits before/after keep their own steps.
+  const applyProjectTx = useCallback((
+    label: string,
+    afterPartial: Partial<AgentTxSnapshot>
+  ) => {
+    const before = agentSnapshot();
+    const after: AgentTxSnapshot = { ...before, ...afterPartial };
+    setAgentUndoStack((prev) => [...prev.slice(-49),
+      { before, after, seq: editSeqRef.current, label }]);
+    setAgentRedoStack([]);
+    pageHistories.current = new Map(after.pageHistories);
+    setPages(after.pages);
+    setActivePageId(after.activePageId);
+    setPhotos(after.photos);
+    setAgentIds(after.agentIds);
+    setHistory(after.history);
+    setSelectedFrameIdsRaw(after.selectedFrameIds);
+  }, [agentSnapshot]);
+
   const agentUndoTop = agentUndoStack[agentUndoStack.length - 1];
   const agentRedoTop = agentRedoStack[agentRedoStack.length - 1];
 
@@ -1161,13 +1206,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
     if (guardPageLocked()) return;
-    if (history.past.length > 0) editSeqRef.current -= 1;
-    setHistory((prev) => {
-      const { state, undoneLabel } = undoHistory(prev);
-      if (undoneLabel) pushToast(`Undo: ${undoneLabel}`);
-      return state;
-    });
-  }, [agentUndoTop, restoreAgentSnapshot, pushToast, guardPageLocked, history.past.length]);
+    const { state, undoneLabel } = undoHistory(history);
+    if (!undoneLabel) return;
+    editSeqRef.current -= 1;
+    seedSmartApplied(state.present);
+    setHistory(state);
+    pushToast(`Undo: ${undoneLabel}`);
+  }, [agentUndoTop, restoreAgentSnapshot, pushToast, guardPageLocked, history, seedSmartApplied]);
 
   const redo = useCallback(() => {
     if (agentRedoTop && agentRedoTop.seq === editSeqRef.current) {
@@ -1178,13 +1223,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
     if (guardPageLocked()) return;
-    if (history.future.length > 0) editSeqRef.current += 1;
-    setHistory((prev) => {
-      const { state, redoneLabel } = redoHistory(prev);
-      if (redoneLabel) pushToast(`Redo: ${redoneLabel}`);
-      return state;
-    });
-  }, [agentRedoTop, restoreAgentSnapshot, pushToast, guardPageLocked, history.future.length]);
+    const { state, redoneLabel } = redoHistory(history);
+    if (!redoneLabel) return;
+    editSeqRef.current += 1;
+    seedSmartApplied(state.present);
+    setHistory(state);
+    pushToast(`Redo: ${redoneLabel}`);
+  }, [agentRedoTop, restoreAgentSnapshot, pushToast, guardPageLocked, history, seedSmartApplied]);
 
   // Live IPC sync + request handlers. Snapshot goes to Rust (socket
   // server); edit batches come back as events and apply as one
@@ -1425,12 +1470,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       canvas: { ...projectPageSetup },
       frames: doc.frames.map((f) => ({ ...f, id: createFrameId(), image: null, locked: false })),
     };
-    pageHistories.current.set(activePageId, history);
-    setPages([...pagesWithActive, { id, name: `Page ${pagesWithActive.length + 1}`, document: blank, pageSetupOverride: null }]);
-    setActivePageId(id);
-    setHistory(createHistoryState(blank));
+    const nextHistories = new Map(pageHistories.current);
+    nextHistories.set(activePageId, history);
+    applyProjectTx('Add page', {
+      pages: [...pagesWithActive, { id, name: `Page ${pagesWithActive.length + 1}`, document: blank, pageSetupOverride: null }],
+      activePageId: id,
+      history: createHistoryState(blank),
+      pageHistories: nextHistories,
+      selectedFrameIds: [],
+    });
     resetSelection();
-  }, [activePageId, doc, history, pagesWithActive, projectPageSetup, resetSelection]);
+  }, [activePageId, applyProjectTx, doc, history, pagesWithActive, projectPageSetup, resetSelection]);
 
   const duplicatePage = useCallback(
     (pageId: string) => {
@@ -1442,13 +1492,18 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const idx = pagesWithActive.findIndex((pg) => pg.id === pageId);
       const next = [...pagesWithActive];
       next.splice(idx + 1, 0, { id, name: `${src.name} copy`, document: copy, pageSetupOverride: src.pageSetupOverride ?? null });
-      pageHistories.current.set(activePageId, history);
-      setPages(next);
-      setActivePageId(id);
-      setHistory(createHistoryState(copy));
+      const nextHistories = new Map(pageHistories.current);
+      nextHistories.set(activePageId, history);
+      applyProjectTx(`Duplicate ${src.name}`, {
+        pages: next,
+        activePageId: id,
+        history: createHistoryState(copy),
+        pageHistories: nextHistories,
+        selectedFrameIds: [],
+      });
       resetSelection();
     },
-    [activePageId, history, pagesWithActive, resetSelection]
+    [activePageId, applyProjectTx, history, pagesWithActive, resetSelection]
   );
 
   const deletePage = useCallback(
@@ -1458,29 +1513,43 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pushToast('Page locked. Unlock it before deleting', 'warn');
         return;
       }
+      const deleted = pagesWithActive.find((pg) => pg.id === pageId);
       const next = pagesWithActive.filter((pg) => pg.id !== pageId);
-      pageHistories.current.delete(pageId);
-      setPages(next);
-      if (pageId === activePageId) {
-        setActivePageId(next[0].id);
-        setHistory(pageHistories.current.get(next[0].id) ?? createHistoryState(next[0].document));
-        resetSelection();
-      }
+      const nextHistories = new Map(pageHistories.current);
+      nextHistories.delete(pageId);
+      const deletingActive = pageId === activePageId;
+      applyProjectTx(`Delete ${deleted?.name ?? 'page'}`, {
+        pages: next,
+        activePageId: deletingActive ? next[0].id : activePageId,
+        history: deletingActive
+          ? (nextHistories.get(next[0].id) ?? createHistoryState(next[0].document))
+          : history,
+        pageHistories: nextHistories,
+        selectedFrameIds: deletingActive ? [] : selectedFrameIds,
+      });
+      if (deletingActive) resetSelection();
     },
-    [activePageId, pagesWithActive, resetSelection, pushToast]
+    [activePageId, applyProjectTx, history, pagesWithActive, resetSelection, pushToast, selectedFrameIds]
   );
 
   const renamePage = useCallback((pageId: string, name: string) => {
-    setPages((prev) => prev.map((pg) => (pg.id === pageId ? { ...pg, name } : pg)));
-  }, []);
+    const target = pagesWithActive.find((pg) => pg.id === pageId);
+    if (!target || target.name === name) return;
+    applyProjectTx(`Rename ${target.name}`, {
+      pages: pagesWithActive.map((pg) => (pg.id === pageId ? { ...pg, name } : pg)),
+    });
+  }, [applyProjectTx, pagesWithActive]);
 
   const togglePageLock = useCallback(
     (pageId: string) => {
       const target = pagesWithActive.find((pg) => pg.id === pageId);
-      setPages(pagesWithActive.map((pg) => (pg.id === pageId ? { ...pg, locked: !pg.locked } : pg)));
-      pushToast(target?.locked ? 'Page unlocked' : 'Page locked. Edits blocked', 'success');
+      if (!target) return;
+      applyProjectTx(target.locked ? `Unlock ${target.name}` : `Lock ${target.name}`, {
+        pages: pagesWithActive.map((pg) => (pg.id === pageId ? { ...pg, locked: !pg.locked } : pg)),
+      });
+      pushToast(target.locked ? 'Page unlocked' : 'Page locked. Edits blocked', 'success');
     },
-    [pagesWithActive, pushToast]
+    [applyProjectTx, pagesWithActive, pushToast]
   );
 
   const movePage = useCallback(
@@ -1490,9 +1559,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (idx < 0 || swap < 0 || swap >= pagesWithActive.length) return;
       const next = [...pagesWithActive];
       [next[idx], next[swap]] = [next[swap], next[idx]];
-      setPages(next);
+      applyProjectTx(`Move ${pagesWithActive[idx].name}`, { pages: next });
     },
-    [pagesWithActive]
+    [applyProjectTx, pagesWithActive]
   );
 
   const reorderPage = useCallback(
@@ -1504,9 +1573,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const next = [...pagesWithActive];
       const [moved] = next.splice(idx, 1);
       next.splice(target, 0, moved);
-      setPages(next);
+      applyProjectTx(`Reorder ${moved.name}`, { pages: next });
     },
-    [pagesWithActive]
+    [applyProjectTx, pagesWithActive]
   );
 
   // --- Stored projects -------------------------------------------------
@@ -2074,8 +2143,10 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           pushToast('Could not rename project', 'error');
           return false;
         }
-        setPages(nextPages);
-        setHistory((prev) => ({ ...prev, present: { ...prev.present, title } }));
+        applyProjectTx('Rename project', {
+          pages: nextPages,
+          history: pushHistory(history, { ...history.present, title }, 'Rename project'),
+        });
         lastPersistedRef.current = {
           projectId: id,
           signature: editorSignature({ ...snap, pages: nextPages, title }),
@@ -2102,7 +2173,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       upsertProjectEntry(record);
       return true;
     },
-    [flushAutosave, pushToast, upsertProjectEntry]
+    [applyProjectTx, flushAutosave, history, pushToast, upsertProjectEntry]
   );
 
   const exportProjectBundle = useCallback(
@@ -2453,9 +2524,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
   startFolderScanRef.current = startFolderScan;
 
+  const updatePhotoItems = useCallback((items: PhotoItem[]) => {
+    if (items.length === 0) return;
+    const byId = new Map(items.map((it) => [it.id, it]));
+    applyProjectTx(items.length === 1 ? 'Relink photo' : `Relink ${items.length} photos`, {
+      photos: photos.map((p) => byId.get(p.id) ?? p),
+    });
+  }, [applyProjectTx, photos]);
+
   const updatePhotoItem = useCallback((updated: PhotoItem) => {
-    setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-  }, []);
+    updatePhotoItems([updated]);
+  }, [updatePhotoItems]);
 
   const requestDeletePhotos = useCallback((ids: string[]) => {
     const unique = Array.from(new Set(ids)).filter((id) => Boolean(photosById[id]));
@@ -2471,50 +2550,39 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (photoIds: string[]) => {
       const targetSet = new Set(photoIds);
       if (targetSet.size === 0) return;
-
-      // Clear references on every inactive page (and invalidate its cached history).
-      setPages((prevPages) =>
-        prevPages.map((pg) => {
-          if (pg.id === activePageId) return pg;
-          let changed = false;
-          const nextFrames = pg.document.frames.map((f) => {
-            if (f.image?.photoId && targetSet.has(f.image.photoId)) {
-              changed = true;
-              return { ...f, image: null };
-            }
-            return f;
-          });
-          if (!changed) return pg;
-          pageHistories.current.delete(pg.id);
-          return { ...pg, document: { ...pg.document, frames: nextFrames } };
-        })
-      );
-
-      // Clear references on active page (push undo step if any frame was affected).
-      const activeAffected = doc.frames.some(
-        (f) => f.image?.photoId && targetSet.has(f.image.photoId)
-      );
-      if (activeAffected) {
-        setHistory((prev) => {
-          const nextFrames = prev.present.frames.map((f) =>
-            f.image?.photoId && targetSet.has(f.image.photoId) ? { ...f, image: null } : f
-          );
-          return pushHistory(
-            prev,
-            { ...prev.present, frames: nextFrames },
-            targetSet.size === 1 ? 'Remove photo from library' : `Remove ${targetSet.size} photos from library`
-          );
+      const label =
+        targetSet.size === 1 ? 'Remove photo from library' : `Remove ${targetSet.size} photos from library`;
+      // One grouped project transaction: library entries + frame
+      // references on every page revert together on a single Ctrl+Z.
+      const nextHistories = new Map(pageHistories.current);
+      let activeAffected = false;
+      const nextPages = pagesWithActive.map((pg) => {
+        let changed = false;
+        const nextFrames = pg.document.frames.map((f) => {
+          if (f.image?.photoId && targetSet.has(f.image.photoId)) {
+            changed = true;
+            return { ...f, image: null };
+          }
+          return f;
         });
-      }
-
+        if (!changed) return pg;
+        if (pg.id === activePageId) activeAffected = true;
+        else nextHistories.delete(pg.id);
+        return { ...pg, document: { ...pg.document, frames: nextFrames } };
+      });
+      const activeDoc = nextPages.find((pg) => pg.id === activePageId)?.document ?? doc;
+      applyProjectTx(label, {
+        pages: nextPages,
+        photos: photos.filter((p) => !targetSet.has(p.id)),
+        history: activeAffected ? pushHistory(history, activeDoc, label) : history,
+        pageHistories: nextHistories,
+      });
       if (editingFrameId) {
         const ef = doc.frames.find((f) => f.id === editingFrameId);
         if (ef?.image?.photoId && targetSet.has(ef.image.photoId)) {
           setEditingFrameId(null);
         }
       }
-
-      setPhotos((prev) => prev.filter((p) => !targetSet.has(p.id)));
       setPhotoSelection((prev) => normalizePhotoSelection(prev.mode, prev.ids.filter((id) => !targetSet.has(id))));
       setFocusedPhotoId((prev) => (prev && targetSet.has(prev) ? null : prev));
       setPendingDeletePhotoIds(null);
@@ -2523,7 +2591,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'info'
       );
     },
-    [activePageId, doc.frames, editingFrameId, pushToast]
+    [activePageId, applyProjectTx, doc, editingFrameId, history, pagesWithActive, photos, pushToast]
   );
 
   const enterImageEdit = useCallback((frameId: string) => {
@@ -3689,8 +3757,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     doc,
     canUndo: history.past.length > 0 || agentUndoStack.length > 0,
     canRedo: history.future.length > 0 || agentRedoStack.length > 0,
-    undoLabel: history.past[history.past.length - 1]?.label ?? null,
-    redoLabel: history.future[0]?.label ?? null,
+    undoLabel:
+      agentUndoStack.length > 0 &&
+      agentUndoStack[agentUndoStack.length - 1].seq === editSeqRef.current
+        ? agentUndoStack[agentUndoStack.length - 1].label
+        : (history.past[history.past.length - 1]?.label ?? null),
+    redoLabel:
+      agentRedoStack.length > 0 &&
+      agentRedoStack[agentRedoStack.length - 1].seq === editSeqRef.current
+        ? agentRedoStack[agentRedoStack.length - 1].label
+        : (history.future[0]?.label ?? null),
     commitDoc,
     beginTx,
     draftDoc,
@@ -3741,6 +3817,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     sourceFolders,
     setLibrary,
     updatePhotoItem,
+    updatePhotoItems,
     missingPhotos,
     loadingLibrary,
     setLoadingLibrary,

@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Download,
-  FolderOpen,
   HelpCircle,
   Maximize2,
   Minimize2,
@@ -69,20 +68,6 @@ export const TopBar: React.FC = () => {
             commitDoc((prev) => ({ ...prev, title: e.target.value }), 'Rename collage', 'title')
           }
         />
-
-        <div className="toolbar-divider" />
-
-        <button
-          id="btn-open-project"
-          className="btn btn-ghost btn-icon"
-          title="Projects (Ctrl+P)"
-          aria-label="Projects"
-          onClick={openPicker}
-        >
-          <FolderOpen size={15} />
-        </button>
-
-        <div className="toolbar-divider" />
 
         <button
           id="btn-undo"

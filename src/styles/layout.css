@@ -74,21 +74,22 @@
 }
 
 .doc-title-input {
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  height: 28px;
-  padding: 0 7px;
+  background: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  height: 30px;
+  padding: 0 10px;
   line-height: 1.2;
-  font-size: var(--text-body);
-  font-weight: 500;
+  font-size: var(--text-title);
+  font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
-  max-width: 190px;
+  max-width: 230px;
   transition: background var(--t-fast), border-color var(--t-fast);
 }
 
 .doc-title-input:hover {
-  background: var(--bg-panel-elevated);
+  background: var(--bg-control-hover);
 }
 
 .doc-title-input:focus {

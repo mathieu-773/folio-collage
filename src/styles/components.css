@@ -9,7 +9,7 @@
   padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
-  background: var(--bg-panel-elevated);
+  background: var(--bg-control);
   color: var(--text-primary);
   font-size: var(--text-body);
   font-weight: 500;
@@ -25,7 +25,7 @@
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--bg-panel-hover);
+  background: var(--bg-control-hover);
   border-color: var(--border-strong);
 }
 
@@ -164,7 +164,7 @@
   line-height: 1.2;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
-  background: var(--bg-input);
+  background: var(--bg-control);
   color: var(--text-primary);
   font-size: var(--text-body);
   outline: none;
@@ -220,9 +220,15 @@ input[type='number']::-webkit-outer-spin-button {
 
 .input-with-icon .input {
   width: 100%;
-  padding-left: 28px;
-  padding-right: 24px;
+  height: 30px;
+  padding-left: 30px;
+  padding-right: 26px;
+  border-radius: var(--radius-md);
+  border-color: var(--border-subtle);
+  background: var(--bg-control);
 }
+.input-with-icon .input::placeholder { color: var(--text-muted); }
+.input-with-icon .input:focus { background: var(--bg-control-hover); }
 
 .input-clear-btn {
   position: absolute;
@@ -994,10 +1000,10 @@ input[type='number']::-webkit-outer-spin-button {
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  padding: 5px 4px;
+  padding: 6px 4px 5px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
+  background: var(--bg-control);
   transition: border-color var(--t-fast), background var(--t-fast);
 }
 
@@ -1011,14 +1017,11 @@ input[type='number']::-webkit-outer-spin-button {
   background: var(--accent-soft);
 }
 
-.template-name {
-  font-size: var(--text-micro);
-  line-height: 1.2;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
+.template-fit-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
 }
 
 /* Collapsible Accordion Section */
@@ -2290,6 +2293,20 @@ button { line-height: 1; }
     var(--accent) var(--range-min, 0%) var(--range-max, 100%),
     var(--border-default) var(--range-max, 100%) 100%
   );
+}
+.dual-range-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dual-range-ticks span {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 9px;
+  transform: translate(-50%, -50%);
+  background: var(--border-strong);
+  opacity: 0.75;
 }
 .dual-range-input {
   position: absolute;

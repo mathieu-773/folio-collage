@@ -612,6 +612,14 @@ export const InspectorPanel: React.FC = () => {
                       ['--range-max' as string]: `${((tplRange.max - tplCountFloor) / Math.max(1, tplCountCeil - tplCountFloor)) * 100}%`,
                     }}
                   >
+                    <span className="dual-range-ticks" aria-hidden="true">
+                      {Array.from({ length: tplCountCeil - tplCountFloor + 1 }, (_, i) => (
+                        <span
+                          key={tplCountFloor + i}
+                          style={{ left: `calc(7px + (100% - 14px) * ${(i / Math.max(1, tplCountCeil - tplCountFloor)).toFixed(4)})` }}
+                        />
+                      ))}
+                    </span>
                     <input
                       id="tpl-count-min"
                       className="range dual-range-input"
@@ -703,6 +711,7 @@ export const InspectorPanel: React.FC = () => {
                           className={`template-card ${doc.activeTemplateId === tpl.id ? 'active' : ''}`}
                           data-template-id={tpl.id}
                           style={fit.fitPercent < 50 ? { opacity: 0.55 } : undefined}
+                          aria-label={`${tpl.name}, ${fit.fitPercent}% fit`}
                           title={`${tpl.name}: ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
                           onClick={() => applyTemplate(tpl.id)}
                         >
@@ -731,22 +740,18 @@ export const InspectorPanel: React.FC = () => {
                               />
                             ))}
                           </svg>
-                          <span className="template-name">{tpl.name}</span>
                           <span
-                            className="mono"
+                            className="template-fit-dot"
+                            aria-hidden="true"
                             style={{
-                              fontSize: 'var(--text-micro)',
-                              whiteSpace: 'nowrap',
-                              color:
+                              background:
                                 fit.fitPercent >= 80
                                   ? 'var(--success)'
                                   : fit.fitPercent >= 50
                                     ? 'var(--warn)'
                                     : 'var(--danger)',
                             }}
-                          >
-                            {fit.fitPercent}%{fit.adapted ? ' ↻' : ''}
-                          </span>
+                          />
                         </button>
                       );
                     })}

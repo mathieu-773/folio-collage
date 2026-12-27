@@ -4,7 +4,7 @@ import { clampTemplateRange, templateInRange } from '../../src/state/templateFil
 
 describe('template count slider filter', () => {
   it('full range keeps every template', () => {
-    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 1, max: 12 }));
+    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 1, max: Math.max(...LAYOUT_TEMPLATES.map((t) => t.frameCount)) }));
     expect(kept.length).toBe(LAYOUT_TEMPLATES.length);
   });
 

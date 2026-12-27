@@ -484,40 +484,88 @@ pub fn state_of(j: &Value, selection: Value, dpi_threshold: f64) -> Value {
 }
 
 // ---------- project file IO (atomic + snapshots) ----------
-fn load_project(path: &str) -> Result<(Value, bool), String> {
-    if path.is_empty() {
-        return Err("missing project path (folio agent state <project.folio.json>, or run with the Folio app open)".into());
-    }
-    let text = std::fs::read_to_string(path)
-        .map_err(|_| format!("project not found: {path} (check the path, or open it in Folio and retry without a path)"))?;
-    let mut j: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("project is not valid JSON: {path} ({e})"))?;
-    if j.get("pages").is_none() {
-        if let Some(state) = j.get("state").cloned() {
+/// Stored app-data record wrapper ({id,title,createdAt,modifiedAt,state})
+/// when the input file had that shape; writes must preserve it.
+type StoredWrapper = Option<Value>;
+fn normalize_project(raw: &Value) -> (Value, StoredWrapper) {
+    if raw.get("pages").is_none() {
+        if let Some(state) = raw.get("state") {
             if state.get("pages").is_some() {
-                j = json!({ "version": 1, "title": j.get("title").cloned().unwrap_or(json!("Untitled")),
+                let mut j = json!({ "version": 1,
+                    "title": raw.get("title").cloned().unwrap_or(json!("Untitled")),
                     "pages": state["pages"], "activePageId": state["activePageId"],
                     "photoRefs": state.get("photos").cloned().unwrap_or(json!([])),
                     "sourceFolders": state.get("sourceFolders").cloned().unwrap_or(json!([])),
                     "agentIds": state.get("agentIds").cloned().unwrap_or(Value::Null) });
                 if j["agentIds"].is_null() { j.as_object_mut().map(|o| o.remove("agentIds")); }
+                return (j, Some(raw.clone()));
             }
         }
     }
+    (raw.clone(), None)
+}
+fn iso_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64).unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // Civil-from-days (Howard Hinnant's algorithm).
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365*yoe + yoe/4 - yoe/100);
+    let mp = (5*doy + 2) / 153;
+    let d = doy - (153*mp + 2)/5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rem/3600, (rem%3600)/60, rem%60)
+}
+/// Serialize for write in the input's shape: stored records keep their
+/// wrapper/id/createdAt (modifiedAt bumped, state rebuilt); flat
+/// .folio.json stays flat with agent IDs stripped to the sidecar.
+fn serialize_for_write(j: &Value, wrapper: &StoredWrapper) -> Value {
+    match wrapper {
+        None => strip_agent_ids(j),
+        Some(raw) => {
+            let flat = strip_agent_ids(j);
+            let mut record = raw.clone();
+            record["title"] = flat.get("title").cloned().unwrap_or(json!("Untitled"));
+            record["modifiedAt"] = json!(iso_now());
+            let mut state = raw.get("state").cloned().unwrap_or(json!({}));
+            state["pages"] = flat["pages"].clone();
+            state["activePageId"] = flat["activePageId"].clone();
+            state["photos"] = flat.get("photoRefs").cloned().unwrap_or(json!([]));
+            state["sourceFolders"] = flat.get("sourceFolders").cloned().unwrap_or(json!([]));
+            if !j["agentIds"].is_null() { state["agentIds"] = j["agentIds"].clone(); }
+            record["state"] = state;
+            record
+        }
+    }
+}
+fn load_project(path: &str) -> Result<(Value, bool, StoredWrapper), String> {
+    if path.is_empty() {
+        return Err("missing project path (folio agent state <project.folio.json>, or run with the Folio app open)".into());
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|_| format!("project not found: {path} (check the path, or open it in Folio and retry without a path)"))?;
+    let raw: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("project is not valid JSON: {path} ({e})"))?;
+    let (mut j, wrapper) = normalize_project(&raw);
     if j.get("pages").is_none() && j.get("document").is_none() {
         return Err(format!("not a Folio project (no pages/document): {path}"));
     }
     load_sidecar(path, &mut j);
     let changed = ensure_ids(&mut j);
-    Ok((j, changed))
+    Ok((j, changed, wrapper))
 }
-fn atomic_write(path: &str, j: &Value) -> Result<(), String> {
+fn atomic_write_shape(path: &str, j: &Value, wrapper: &StoredWrapper) -> Result<(), String> {
     let dest = Path::new(path);
     let dir = dest.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
     let tmp = dir.join(format!(".{}.tmp-{}", dest.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
     {
         let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        file.write_all(serde_json::to_string_pretty(&strip_agent_ids(j)).unwrap().as_bytes()).map_err(|e| e.to_string())?;
+        file.write_all(serde_json::to_string_pretty(&serialize_for_write(j, wrapper)).unwrap().as_bytes()).map_err(|e| e.to_string())?;
         file.write_all(b"\n").map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
     }
@@ -1384,7 +1432,7 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
         "edit" => {
             let project = arg_str(args, "project")
                 .ok_or("edit needs a project path (or the Folio app open with Allow Agent Edits)")?;
-            let (j, _) = load_project(&project)?;
+            let (j, _, wrapper) = load_project(&project)?;
             if let Some(expected) = arg_str(args, "base_rev").or_else(|| arg_str(args, "expect_revision")) {
                 if expected != revision_of(&j) {
                     return Err(conflict_error(&j, &expected, Value::Null, 150.0));
@@ -1395,7 +1443,7 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
             let applied = edit_project(&mut work, &ops)?; // clone: all-or-nothing
             sync_mirror(&mut work);
             let snapshot = write_snapshot(&project)?;
-            atomic_write(&project, &work)?;
+            atomic_write_shape(&project, &work, &wrapper)?;
             save_sidecar(&project, &work);
             let mut result = state_of(&work, Value::Null, 150.0);
             result["applied"] = json!(applied);
@@ -1422,13 +1470,14 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
             let latest = snaps.last().ok_or_else(|| format!(
                 "no snapshots for {project} in {} (nothing to undo)", dir.display()))?.clone();
             let text = std::fs::read_to_string(&latest).map_err(|e| e.to_string())?;
-            let mut restored: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let raw_restored: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let (mut restored, wrapper) = normalize_project(&raw_restored);
             load_sidecar(&project, &mut restored);
             ensure_ids(&mut restored);
             let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis()).unwrap_or(0);
             let _ = std::fs::copy(&project, dir.join(format!("{}{stamp}.undone.json", snapshot_prefix(&project))));
-            atomic_write(&project, &restored)?;
+            atomic_write_shape(&project, &restored, &wrapper)?;
             save_sidecar(&project, &restored);
             let _ = std::fs::remove_file(&latest);
             let mut result = state_of(&restored, Value::Null, 150.0);
@@ -1438,7 +1487,7 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
         }
         _ => {
             let project = arg_str(args, "project");
-            let (j, ids_changed) = load_project(project.as_deref().unwrap_or(""))?;
+            let (j, ids_changed, _wrapper) = load_project(project.as_deref().unwrap_or(""))?;
             if ids_changed {
                 if let Some(p) = &project { save_sidecar(p, &j); }
             }
@@ -2183,6 +2232,37 @@ mod tests {
             "expected": frontend_rev, "current": "rfrontendcurrent" });
         assert_eq!(ack_revision_mismatch(&ack),
             Some((frontend_rev.clone(), "rfrontendcurrent".to_string())));
+    }
+    #[test]
+    fn headless_edit_preserves_stored_record_shape() {
+        let dir = std::env::temp_dir().join(format!("folio-stored-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project-abc.json");
+        let mut j = demo_project(); ensure_ids(&mut j);
+        let record = json!({ "id": "project-abc", "title": "Cal",
+            "createdAt": "2026-01-01T00:00:00.000Z", "modifiedAt": "2026-01-01T00:00:00.000Z",
+            "state": { "pages": j["pages"], "activePageId": j["activePageId"],
+                "photos": j["photoRefs"], "sourceFolders": [], "agentIds": j["agentIds"] } });
+        std::fs::write(&path, record.to_string()).unwrap();
+        let result = headless_verb("edit", &json!({ "project": path.to_string_lossy(),
+            "ops": [{ "op": "page_add", "name": "Extra" }] })).unwrap();
+        assert_eq!(result["pages"].as_array().unwrap().len(),
+            record["state"]["pages"].as_array().unwrap().len() + 1);
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["id"], "project-abc");
+        assert_eq!(written["createdAt"], "2026-01-01T00:00:00.000Z");
+        assert_ne!(written["modifiedAt"], "2026-01-01T00:00:00.000Z");
+        assert!(written.get("pages").is_none(), "must not flatten: {written}");
+        assert_eq!(written["state"]["pages"].as_array().unwrap().len(),
+            record["state"]["pages"].as_array().unwrap().len() + 1);
+        assert!(written["state"]["photos"].is_array());
+        // Undo restores the stored shape too.
+        headless_verb("undo", &json!({ "project": path.to_string_lossy() })).unwrap();
+        let restored: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(restored["id"], "project-abc");
+        assert_eq!(restored["state"]["pages"].as_array().unwrap().len(),
+            record["state"]["pages"].as_array().unwrap().len());
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn instructions_about_120_words() {

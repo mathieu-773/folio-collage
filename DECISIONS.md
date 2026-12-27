@@ -125,3 +125,8 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   under prefers-reduced-motion. Only transform+opacity animate;
   will-change during the slide, paper colour transition suppressed,
   so WebKitGTK composites instead of repainting.
+- **No marquee selection (2026-12-27).** Mathieu doesn't need a
+  selection area; removed entirely. It also hijacked frame drags
+  (desk pointerdown overwrote the move drag), so frames could not
+  be dragged individually. Frame drag has absolute priority;
+  multi-select is Shift/Ctrl+click, empty-desk click deselects.

@@ -80,6 +80,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
     smartPins,
     debugView,
     toggleSmartPin,
+    setActiveZone,
   } = useCollage();
 
   const [dragTarget, setDragTarget] = useState(false);
@@ -265,6 +266,11 @@ export const FrameView: React.FC<FrameViewProps> = ({
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
+        // Frame drag has absolute priority: never let this bubble to the
+        // desk handler (it used to overwrite the move drag with a
+        // marquee selection, so frames could not be dragged at all).
+        e.stopPropagation();
+        setActiveZone('canvas');
         if (isPlacementMode || isSwapCandidate) {
           e.stopPropagation();
           return;

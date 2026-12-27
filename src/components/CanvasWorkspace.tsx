@@ -32,15 +32,6 @@ type InteractionState =
       orig: Rect;
     }
   | {
-      kind: 'marquee';
-      startX: number;
-      startY: number;
-      currX: number;
-      currY: number;
-      additive: boolean;
-      baseIds: string[];
-    }
-  | {
       kind: 'pan-image';
       frameId: string;
       startX: number;
@@ -63,7 +54,6 @@ export const CanvasWorkspace: React.FC = () => {
     selectedFrameId,
     selectedFrameIds,
     setSelectedFrameId,
-    setSelectedFrameIds,
     toggleFrameSelection,
     editingFrameId,
     exitImageEdit,
@@ -186,30 +176,6 @@ export const CanvasWorkspace: React.FC = () => {
           x: activeDrag.origPanX + dx,
           y: activeDrag.origPanY + dy,
         });
-        return;
-      }
-
-      if (activeDrag.kind === 'marquee') {
-        setActiveDrag({ ...activeDrag, currX: e.clientX, currY: e.clientY });
-        if (Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) >= 4 && paperRef.current) {
-          const rect = paperRef.current.getBoundingClientRect();
-          const left = Math.min(activeDrag.startX, e.clientX);
-          const right = Math.max(activeDrag.startX, e.clientX);
-          const top = Math.min(activeDrag.startY, e.clientY);
-          const bottom = Math.max(activeDrag.startY, e.clientY);
-          const hits = doc.frames
-            .filter((f) => {
-              const fl = rect.left + f.x * rect.width;
-              const fr = rect.left + (f.x + f.w) * rect.width;
-              const ft = rect.top + f.y * rect.height;
-              const fb = rect.top + (f.y + f.h) * rect.height;
-              return fr >= left && fl <= right && fb >= top && ft <= bottom;
-            })
-            .map((f) => f.id);
-          setSelectedFrameIds(
-            activeDrag.additive ? [...activeDrag.baseIds, ...hits] : hits
-          );
-        }
         return;
       }
 
@@ -354,13 +320,8 @@ export const CanvasWorkspace: React.FC = () => {
       }
     };
 
-    const onUp = (e: PointerEvent) => {
-      if (activeDrag.kind === 'marquee') {
-        const dragged = Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) >= 4;
-        if (!dragged && !activeDrag.additive) {
-          setSelectedFrameId(null);
-        }
-      } else if (activeDrag.kind === 'move') {
+    const onUp = () => {
+      if (activeDrag.kind === 'move') {
         if (movedRef.current) {
           commitTx();
         } else {
@@ -380,7 +341,7 @@ export const CanvasWorkspace: React.FC = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [activeDrag, cancelTx, canvasRatio, commitTx, doc, draftDoc, paperH, paperW, photosById, setCanvasPan, setSelectedFrameId, setSelectedFrameIds, setSnapGuides, settings.snapEnabled, settings.snapThresholdPx]);
+  }, [activeDrag, cancelTx, canvasRatio, commitTx, doc, draftDoc, paperH, paperW, photosById, setCanvasPan, setSelectedFrameId, setSnapGuides, settings.snapEnabled, settings.snapThresholdPx]);
 
   const handleStartMove = (e: React.PointerEvent, frame: Frame) => {
     if (spaceDown) return;
@@ -727,16 +688,11 @@ export const CanvasWorkspace: React.FC = () => {
       }
       if (editingFrameId) exitImageEdit();
       else if (swapSourceFrameId) cancelSwapMode();
-      else {
-        setActiveDrag({
-          kind: 'marquee',
-          startX: e.clientX,
-          startY: e.clientY,
-          currX: e.clientX,
-          currY: e.clientY,
-          additive: e.shiftKey || e.ctrlKey || e.metaKey,
-          baseIds: selectedFrameIds,
-        });
+      else if (!e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        // No marquee selection (Mathieu, 2026-12-27: not needed, and it
+        // hijacked frame drags). Clicking empty desk/paper deselects;
+        // multi-select is Shift/Ctrl+click on frames.
+        setSelectedFrameId(null);
       }
     }
   };
@@ -1053,20 +1009,6 @@ export const CanvasWorkspace: React.FC = () => {
           )}
         </div>
       </div>
-
-      {activeDrag?.kind === 'marquee' &&
-        Math.hypot(activeDrag.currX - activeDrag.startX, activeDrag.currY - activeDrag.startY) >= 4 && (
-          <div
-            className="marquee-box"
-            aria-hidden="true"
-            style={{
-              left: `${Math.min(activeDrag.startX, activeDrag.currX)}px`,
-              top: `${Math.min(activeDrag.startY, activeDrag.currY)}px`,
-              width: `${Math.abs(activeDrag.currX - activeDrag.startX)}px`,
-              height: `${Math.abs(activeDrag.currY - activeDrag.startY)}px`,
-            }}
-          />
-        )}
 
       {/* Bottom-Right Zoom Pill */}
       <div className="canvas-zoom-controls" onPointerDown={(e) => e.stopPropagation()}>

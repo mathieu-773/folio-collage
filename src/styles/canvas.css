@@ -185,15 +185,6 @@
   z-index: 2;
 }
 
-.marquee-box {
-  position: fixed;
-  z-index: 95;
-  pointer-events: none;
-  border: 1px solid var(--accent);
-  background: rgba(59, 130, 246, 0.14);
-  border-radius: 2px;
-}
-
 .frame-image-layer {
   position: absolute;
   left: 50%;

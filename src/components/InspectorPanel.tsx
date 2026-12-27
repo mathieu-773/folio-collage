@@ -558,7 +558,6 @@ export const InspectorPanel: React.FC = () => {
               title="Page Setup"
               open={ui.disclosures.projectPageSetup !== false}
               onToggle={() => toggleDisclosure('projectPageSetup')}
-              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>Project</span>}
             >
               <PageSetupSection canvas={projectPageSetup} onUpdate={updateProjectPageSetup} unit={unit} onUnitChange={(u) => updateSettings({ units: u })} />
               <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>

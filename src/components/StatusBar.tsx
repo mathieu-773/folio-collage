@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Images, LayoutGrid, SlidersHorizontal } from 'lucide-react';
+import { Images, LayoutGrid, Lock, SlidersHorizontal } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
 import { canvasToPixels, formatLength } from '@shared/presets';
 import { useCollage, type WorkspaceZone } from '../state/store';
@@ -81,12 +81,14 @@ export const StatusBar: React.FC = () => {
         </div>
         {modeLabel && (
           <span
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             className={
               editingFrameId || swapSourceFrameId || (placementPhotoIds && placementPhotoIds.length > 0)
                 ? 'status-badge-active'
                 : undefined
             }
           >
+            {activePageLocked && <Lock size={12} className="lock-icon" />}
             {modeLabel}
           </span>
         )}

@@ -64,6 +64,28 @@
   color: var(--accent);
 }
 
+/* Locked state: single orange token, same badge for frames and pages */
+.lock-icon { color: var(--lock); flex-shrink: 0; }
+.lock-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  background: var(--lock-badge-bg);
+  color: var(--lock);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.btn.lock-active, .fq-btn.lock-active {
+  background: var(--lock-soft);
+  border-color: var(--lock);
+  color: var(--lock);
+}
+
 .btn-danger {
   color: var(--danger);
   border-color: rgba(239, 68, 68, 0.35);

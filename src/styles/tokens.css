@@ -54,6 +54,10 @@
   --guide-equal: #34d399;
   --warn: #f59e0b;
   --warn-soft: rgba(245, 158, 11, 0.18);
+  /* Locked state: one orange everywhere (frame/page/inspector/overlay) */
+  --lock: #f59e0b;
+  --lock-soft: rgba(245, 158, 11, 0.18);
+  --lock-badge-bg: rgba(20, 24, 32, 0.82);
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.18);
   --success: #10b981;
@@ -118,6 +122,9 @@
   --guide-equal: #059669;
   --warn: #d97706;
   --warn-soft: rgba(217, 119, 6, 0.14);
+  --lock: #d97706;
+  --lock-soft: rgba(217, 119, 6, 0.14);
+  --lock-badge-bg: rgba(20, 24, 32, 0.82);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.12);
   --success: #059669;

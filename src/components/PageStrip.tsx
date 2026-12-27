@@ -154,6 +154,9 @@ export const PageStrip: React.FC = () => {
               {activePage?.name ?? 'Page 1'}
             </span>
           )}
+          {activePage?.locked && (
+            <Lock size={12} className="lock-icon" aria-label="Page locked" />
+          )}
           {pages.length > 1 && (
             <button
               className="btn btn-ghost btn-icon btn-sm"
@@ -279,19 +282,19 @@ export const PageStrip: React.FC = () => {
                 </div>
               )}
               {page.locked && (
-                <div className="page-lock-badge" title="Page locked (finished)">
-                  <Lock size={10} />
+                <div className="lock-badge page-lock-badge" title="Page locked (finished)">
+                  <Lock size={12} className="lock-icon" />
                 </div>
               )}
               {active && (
                 <div className="page-thumb-actions" onClick={(e) => e.stopPropagation()}>
                   <button
-                    className={`btn btn-ghost btn-icon btn-sm ${page.locked ? 'active' : ''}`}
+                    className={`btn btn-ghost btn-icon btn-sm ${page.locked ? 'lock-active' : ''}`}
                     style={{ width: 20, height: 20, padding: 0 }}
                     title={page.locked ? 'Unlock page' : 'Lock page (finished, block edits)'}
                     onClick={() => togglePageLock(page.id)}
                   >
-                    <Lock size={12} />
+                    <Lock size={12} className={page.locked ? 'lock-icon' : undefined} />
                   </button>
                   <button
                     className="btn btn-ghost btn-icon btn-sm"

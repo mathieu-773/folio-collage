@@ -450,7 +450,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
 
           {/* Subtle lock badge on locked frames (hidden in Fullscreen preview) */}
           {!fullscreen && frame.locked && !isEditing && (
-            <div className="frame-lock-badge" data-lock-badge="true" title="Frame locked (press P to unlock)">
+            <div className="lock-badge frame-lock-badge" data-lock-badge="true" title="Frame locked (press P to unlock)">
               <Lock size={12} />
             </div>
           )}
@@ -460,7 +460,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
             <div className="agent-id-overlay" data-agent-id={`f${doc.frames.indexOf(frame) + 1}`} aria-hidden="true">
               <span>{`f${doc.frames.indexOf(frame) + 1}`}</span>
               <span>{photo?.agentId ?? 'empty'}</span>
-              {frame.locked && <Lock size={12} />}
+              {frame.locked && <Lock size={12} className="lock-icon" />}
             </div>
           )}
 
@@ -491,7 +491,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
                 {hintKey}
               </span>
               <span className="frame-hint-center">
-                {frame.locked ? <Lock size={22} /> : null}
+                {frame.locked ? <Lock size={22} className="lock-icon" /> : null}
                 {hintKey}
               </span>
             </div>
@@ -591,11 +591,11 @@ export const FrameView: React.FC<FrameViewProps> = ({
               <div className="fq-sep" />
               <button
                 id="fq-btn-lock"
-                className={`fq-btn ${frame.locked ? 'active' : ''}`}
+                className={`fq-btn ${frame.locked ? 'lock-active' : ''}`}
                 title={frame.locked ? 'Unlock frame (P)' : 'Lock frame (P)'}
                 onClick={() => toggleFrameLock(frame.id)}
               >
-                {frame.locked ? <Lock size={12} /> : <Unlock size={12} />}
+                {frame.locked ? <Lock size={12} className="lock-icon" /> : <Unlock size={12} />}
               </button>
               {!frame.locked && (
                 <>

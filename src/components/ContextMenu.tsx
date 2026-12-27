@@ -293,7 +293,7 @@ export const ContextMenu: React.FC = () => {
           }}
         >
           <span className="ctx-left">
-            {frame.locked ? <Unlock size={14} /> : <Lock size={14} />}
+            {frame.locked ? <Unlock size={14} className="lock-icon" /> : <Lock size={14} />}
             {frame.locked ? 'Unlock Frame' : 'Lock Frame'}
           </span>
           <span className="ctx-shortcut">P</span>

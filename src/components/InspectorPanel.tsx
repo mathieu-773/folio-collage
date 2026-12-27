@@ -795,12 +795,12 @@ export const InspectorPanel: React.FC = () => {
                     <span>{selectedFrames.length} Frames Selected</span>
                     <button
                       id="inspector-btn-lock-multi"
-                      className={`btn btn-sm ${!anyUnlocked ? 'active' : 'btn-ghost'}`}
+                      className={`btn btn-sm ${!anyUnlocked ? 'lock-active' : 'btn-ghost'}`}
                       style={{ height: 22, padding: '0 6px' }}
                       onClick={toggleSelectedFramesLock}
                       title="Toggle lock on all selected frames (P)"
                     >
-                      {anyUnlocked ? <Lock size={12} /> : <Unlock size={12} />}
+                      {anyUnlocked ? <Lock size={12} /> : <Unlock size={12} className="lock-icon" />}
                       {anyUnlocked ? 'Lock All' : 'Unlock All'}
                     </button>
                   </div>
@@ -905,12 +905,12 @@ export const InspectorPanel: React.FC = () => {
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <button
                     id="inspector-btn-lock"
-                    className={`btn btn-sm ${selectedFrame.locked ? 'active' : 'btn-ghost'}`}
+                    className={`btn btn-sm ${selectedFrame.locked ? 'lock-active' : 'btn-ghost'}`}
                     style={{ height: 22, padding: '0 6px' }}
                     onClick={() => toggleFrameLock(selectedFrame.id)}
                     title={selectedFrame.locked ? 'Unlock frame (P)' : 'Lock frame (P)'}
                   >
-                    {selectedFrame.locked ? <Lock size={12} /> : <Unlock size={12} />}
+                    {selectedFrame.locked ? <Lock size={12} className="lock-icon" /> : <Unlock size={12} />}
                     {selectedFrame.locked ? 'Locked' : 'Lock'}
                   </button>
                   <button

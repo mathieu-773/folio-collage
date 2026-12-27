@@ -47,6 +47,32 @@ function formatDateTime(iso: string): string {
   return Number.isNaN(then) ? '—' : new Date(then).toLocaleString();
 }
 
+/**
+ * Picker fan geometry (Mathieu, 2026-12-27): constant total fan at any
+ * page count, sheets capped at 7 — the per-sheet step adapts so a
+ * 3-page project fans as wide as a 13-page one. Returns the CSS vars
+ * consumed by .picker-card-page / .picker-fan-page in components.css.
+ */
+function fanVars(pageCount: number, pos: number): React.CSSProperties {
+  const total = Math.min(pageCount, 7);
+  // Per-step spread/rotation so the outermost sheets land on the
+  // total: 2 pages ±26px/±4°, 3 pages ±40px/±6°, 4+ ±44px/±7°.
+  const [step, rot] =
+    pageCount <= 1
+      ? [0, 0]
+      : pageCount === 2
+        ? [52, 8]
+        : pageCount === 3
+          ? [40, 6]
+          : [88 / (total - 1), 14 / (total - 1)];
+  return {
+    '--fan-pos': pos,
+    '--fan-total': total,
+    '--fan-step': `${step}px`,
+    '--fan-rot': `${rot}deg`,
+  } as React.CSSProperties;
+}
+
 /** Real page preview: frames absolutely positioned over the page sheet. */
 const PagePreview: React.FC<{
   page: CollagePage;
@@ -480,7 +506,7 @@ export const ProjectPicker: React.FC = () => {
                   const isSelected = record.id === selectedId;
                   const isCurrent = record.id === currentProjectId;
                   const isMulti = pages.length > 1;
-                  const fanPages = isMulti ? pages.slice(1, 5) : [];
+                  const fanPages = isMulti ? pages.slice(1, 7) : [];
                   return (
                     <div
                       key={record.id}
@@ -519,7 +545,7 @@ export const ProjectPicker: React.FC = () => {
                           <PagePreview
                             page={first}
                             className="picker-card-page"
-                            style={{ '--fan-pos': 0, '--fan-total': Math.min(pages.length, 5) } as React.CSSProperties}
+                            style={fanVars(pages.length, 0)}
                           />
                         ) : (
                           <div className="picker-card-page picker-page-empty" aria-hidden="true" />
@@ -535,8 +561,7 @@ export const ProjectPicker: React.FC = () => {
                                   {
                                     '--fan-i': i,
                                     '--fan-n': fanPages.length,
-                                    '--fan-pos': i + 1,
-                                    '--fan-total': Math.min(pages.length, 5),
+                                    ...fanVars(pages.length, i + 1),
                                   } as React.CSSProperties
                                 }
                               />

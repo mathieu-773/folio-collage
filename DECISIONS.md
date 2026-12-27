@@ -82,9 +82,12 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   right-peek fan is too timid and inconsistent (empty/single-page
   cards don't move). Mathieu prefers the wide C1 fan for all page
   counts. Final pick (2026-12-27): **4b, lift above the plane,
-  zoom-limited** — fan rises with deep shadow, scale .88 / 20px
-  spread so it barely escapes the frame (top overflow only,
-  neighbour-safe); empty/single-page lift + tilt. The initial
+  zoom-limited** — fan rises with deep shadow; empty/single-page
+  lift + tilt. Geometry revised same day after seeing a 3-page
+  project fan at half width: **constant total fan at any count**
+  (2 pages ±26px/±4°, 3 pages ±40px/±6°, 4+ ±44px/±7°), sheets
+  capped at **7** (per-sheet step shrinks as sheets are added),
+  scale .90, lift −65% so sheets cross the frame top. The initial
   auto-selected card stays stacked (no pre-fan); keyboard
   navigation / click fans it, hover always fans unless already
   fanned.

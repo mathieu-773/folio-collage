@@ -1659,8 +1659,11 @@ button { line-height: 1; }
   margin-top: 14px;
 }
 
-/* Cards: 4b lift-above-plane fan (Mathieu's pick) — big consistent fan,
-   zoom-limited overflow: scale .88, spread 20px, lift -60%, solo .99 */
+/* Cards: lift-above-plane fan (Mathieu's pick, geometry revised
+   2026-12-27) — constant total fan at any page count (2: ±26px/±4°,
+   3: ±40px/±6°, 4+: ±44px/±7°), sheets capped at 7, per-sheet step
+   adapts via --fan-step/--fan-rot (fanVars in ProjectPicker.tsx),
+   scale .90, lift -65% so sheets cross the frame top */
 .picker-card {
   position: relative;
   padding: 14px 14px 12px;
@@ -1741,20 +1744,20 @@ button { line-height: 1; }
 .picker-card.is-multi:focus-within .picker-card-page,
 .picker-card.is-multi.user-selected .picker-card-page {
   opacity: 1;
-  box-shadow: 0 24px 42px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 28px 48px rgba(0, 0, 0, 0.6);
   transform:
-    translateX(calc((var(--fan-pos, 0) - (var(--fan-total, 5) - 1) / 2) * 20px))
-    translateY(-10%)
-    rotate(calc((var(--fan-pos, 0) - (var(--fan-total, 5) - 1) / 2) * 3.5deg))
-    scale(0.88);
+    translateX(calc((var(--fan-pos, 0) - (var(--fan-total, 7) - 1) / 2) * var(--fan-step, 14.67px)))
+    translateY(-15%)
+    rotate(calc((var(--fan-pos, 0) - (var(--fan-total, 7) - 1) / 2) * var(--fan-rot, 2.33deg)))
+    scale(0.9);
 }
 /* Empty / single-page: lift + tilt instead of sitting stuck */
 .picker-card.is-solo:hover .picker-card-page,
 .picker-card.is-solo:focus-visible .picker-card-page,
 .picker-card.is-solo:focus-within .picker-card-page,
 .picker-card.is-solo.user-selected .picker-card-page {
-  box-shadow: 0 24px 42px rgba(0, 0, 0, 0.55);
-  transform: translateY(-8%) rotate(-2.5deg) scale(0.99);
+  box-shadow: 0 28px 48px rgba(0, 0, 0, 0.6);
+  transform: translateY(-14%) rotate(-2.5deg) scale(1);
 }
 .picker-page-empty {
   background: var(--bg-panel-elevated);
@@ -1777,8 +1780,9 @@ button { line-height: 1; }
 /* Hover/focus/user-selected fan: the initial auto-select (.selected alone)
    must not pre-fan; keyboard nav / click adds .user-selected and fans with
    the same end state as hover, so hovering an already-fanned card is a
-   no-op, not a restart. Pages[1..4] join the front page in one
-   centred fan (4b: 20px spread, 3.5deg steps, scale .88, lift -60%) */
+   no-op, not a restart. Pages[1..6] join the front page in one
+   centred fan (cap 7 sheets, constant ±44px/±7° total at 4+ pages,
+   scale .90, lift -65%) */
 .picker-fan {
   position: absolute;
   inset: 0;
@@ -1802,12 +1806,12 @@ button { line-height: 1; }
 .picker-card.is-multi:focus-within .picker-fan-page,
 .picker-card.is-multi.user-selected .picker-fan-page {
   opacity: 1;
-  box-shadow: 0 24px 42px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 28px 48px rgba(0, 0, 0, 0.6);
   transform:
-    translate(-50%, -60%)
-    translateX(calc((var(--fan-pos, 1) - (var(--fan-total, 5) - 1) / 2) * 20px))
-    rotate(calc((var(--fan-pos, 1) - (var(--fan-total, 5) - 1) / 2) * 3.5deg))
-    scale(0.88);
+    translate(-50%, -65%)
+    translateX(calc((var(--fan-pos, 1) - (var(--fan-total, 7) - 1) / 2) * var(--fan-step, 14.67px)))
+    rotate(calc((var(--fan-pos, 1) - (var(--fan-total, 7) - 1) / 2) * var(--fan-rot, 2.33deg)))
+    scale(0.9);
 }
 
 .picker-current-badge {

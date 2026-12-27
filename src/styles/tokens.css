@@ -26,8 +26,9 @@
   --bg-panel-elevated: #22252b;
   --bg-panel-hover: #292d35;
   --bg-input: #141518;
-  --bg-control: #2b2e34;
-  --bg-control-hover: #343840;
+  --bg-control: #33363c;
+  --bg-control-hover: #3e424a;
+  --bg-search: #22242a;
   --bg-desk: #111214;
   --bg-menu: #212429;
   --bg-backdrop: rgba(8, 9, 11, 0.72);
@@ -100,8 +101,9 @@
   --bg-panel-elevated: #f7f8fa;
   --bg-panel-hover: #eceff3;
   --bg-input: #f2f4f7;
-  --bg-control: #e8eaee;
-  --bg-control-hover: #dde1e7;
+  --bg-control: #eceef2;
+  --bg-control-hover: #e0e3e9;
+  --bg-search: #e2e5ea;
   --bg-desk: #dde1e7;
   --bg-menu: #ffffff;
   --bg-backdrop: rgba(20, 24, 30, 0.42);

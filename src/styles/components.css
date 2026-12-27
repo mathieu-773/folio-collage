@@ -5,10 +5,10 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
   background: var(--bg-control);
   color: var(--text-primary);
   font-size: var(--text-body);
@@ -93,19 +93,19 @@
 }
 
 .btn-icon {
-  width: 28px;
+  width: 30px;
   padding: 0;
 }
 
 .btn-sm {
-  height: 26px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 11px;
   font-size: var(--text-label);
   gap: 4px;
 }
 
 .btn-sm.btn-icon {
-  width: 26px;
+  width: 30px;
   padding: 0;
 }
 
@@ -116,9 +116,9 @@
 /* Segmented Control */
 .segmented {
   display: inline-flex;
-  background: var(--bg-input);
+  background: var(--bg-search);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   padding: 2px;
   gap: 2px;
 }
@@ -135,10 +135,10 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 9px;
+  height: 25px;
+  padding: 0 10px;
   border: none;
-  border-radius: 4px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-label);
@@ -151,7 +151,7 @@
 }
 
 .seg-btn.active {
-  background: var(--bg-panel-elevated);
+  background: var(--bg-control);
   color: var(--text-primary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
@@ -159,10 +159,10 @@
 /* Inputs & Selects */
 .input,
 .select {
-  height: 28px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 10px;
   line-height: 1.2;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   border: 1px solid var(--border-default);
   background: var(--bg-control);
   color: var(--text-primary);
@@ -228,7 +228,7 @@ input[type='number']::-webkit-outer-spin-button {
   background: var(--bg-control);
 }
 .input-with-icon .input::placeholder { color: var(--text-muted); }
-.input-with-icon .input:focus { background: var(--bg-control-hover); }
+.input-with-icon .input:focus { background: var(--bg-search); border-color: var(--accent-border); }
 
 .input-clear-btn {
   position: absolute;
@@ -337,7 +337,8 @@ input[type='number']::-webkit-outer-spin-button {
   left: 11px;
 }
 .tray-search .input {
-  height: 32px;
+  height: 36px;
+  background: var(--bg-search);
   padding-left: 32px;
   padding-right: 28px;
   border-radius: var(--radius-full);
@@ -350,9 +351,10 @@ input[type='number']::-webkit-outer-spin-button {
   flex-shrink: 0;
 }
 .tray-import-btn {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-full);
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: var(--text-body);
 }
 .tray-import-menu {
   position: absolute;

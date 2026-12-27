@@ -76,9 +76,9 @@
 .doc-title-input {
   background: var(--bg-control);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  height: 30px;
-  padding: 0 10px;
+  border-radius: 11px;
+  height: 34px;
+  padding: 0 14px;
   line-height: 1.2;
   font-size: var(--text-title);
   font-weight: 650;
@@ -104,6 +104,54 @@
   background: var(--border-subtle);
   margin: 0 3px;
   flex-shrink: 0;
+}
+
+/* Undo/redo as one grouped grey pill (reference top bar) */
+.undo-group {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  flex-shrink: 0;
+}
+.undo-group .btn-ghost {
+  width: 34px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--text-primary);
+}
+.undo-group .btn-ghost:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+}
+/* Top bar icon actions: same filled grey as other controls */
+.topbar .btn-ghost.btn-icon {
+  background: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  height: 34px;
+  width: 34px;
+  border-radius: 11px;
+}
+.topbar .btn-ghost.btn-icon:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+}
+.topbar .btn-ghost.btn-icon.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.topbar-center .btn {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 11px;
+}
+.topbar .btn-primary {
+  height: 34px;
+  border-radius: 11px;
 }
 
 /* Missing Photo Alert Banner */

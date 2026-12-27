@@ -69,6 +69,7 @@ export const TopBar: React.FC = () => {
           }
         />
 
+        <div className="undo-group">
         <button
           id="btn-undo"
           className="btn btn-ghost btn-icon"
@@ -87,6 +88,7 @@ export const TopBar: React.FC = () => {
         >
           <Redo2 size={15} />
         </button>
+        </div>
       </div>
 
       <div className="topbar-center">

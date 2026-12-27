@@ -171,3 +171,9 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   immediately — cursor is the open page, no Enter needed (Mathieu,
   2026-12-27); Esc returns to Canvas. This keeps page navigation from
   colliding with frame nudging (Canvas) and tray cursor movement (Library).
+- **Packed 13-16 layouts (approved 2026-12-27).** Six templates
+  (packed-*, 13-16 frames) for packed months on 16:9 pages: hero
+  hierarchy and mixed landscape/portrait/square slots survive the
+  count, heroes distributed rather than always top-left. Template
+  count slider range is derived from frameCount, so its max adapts
+  12 -> 16 automatically; nothing hardcoded.

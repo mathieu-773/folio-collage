@@ -868,7 +868,97 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
         { weight: 1, cols: [2.38, 1.78, 1, 1.09] },
       ]),
   },
+  // ---- Packed 13-16 pack -------------------------------------------------
+  // Approved 2026-12-27: packed months, 13-16 frames on 16:9 landscape
+  // pages. Hero hierarchy survives the count (variance 3.2-5.6x), heroes
+  // distributed (not always top-left), mixed L/P/square slots.
+  // packed- prefix = landscape-tuned, transposes on portrait pages.
+  {
+    id: 'packed-chapters-13',
+    name: 'Packed Chapters 13',
+    category: 'Editorial',
+    frameCount: 13,
+    description: 'Three chapters: wide heroes top-centre and bottom-left, portrait bookends, landscape middle row',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.4, cols: [0.7, 1, 2.1, 0.7] },
+        { weight: 1, cols: [1, 1, 1, 1, 1] },
+        { weight: 0.95, cols: [0.7, 1.7, 1, 0.7] },
+      ]),
+  },
+  {
+    id: 'packed-right-anchor-14',
+    name: 'Right Anchor 14',
+    category: 'Editorial',
+    frameCount: 14,
+    description: 'Hero stack right of centre, slim portrait strips, landscape column left, square rail right',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 0.6, rows: [1, 1] },
+        { weight: 1, rows: [1, 1, 1, 1] },
+        { weight: 0.6, rows: [1, 1] },
+        { weight: 1.7, rows: [1.7, 1, 1] },
+        { weight: 0.85, rows: [1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'packed-center-film-15',
+    name: 'Center Film 15',
+    category: 'Editorial',
+    frameCount: 15,
+    description: 'Film-strip squares top and bottom framing one big central hero',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 0.9, cols: [1, 1, 1, 1, 1, 1] },
+        { weight: 1.35, cols: [0.65, 1, 2.2, 0.65] },
+        { weight: 0.9, cols: [1, 1, 1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'packed-hero-column-15',
+    name: 'Hero Column 15',
+    category: 'Editorial',
+    frameCount: 15,
+    description: 'Two-slot hero column in the middle, portrait bookends, landscape stacks both flanks',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 0.55, rows: [1, 1] },
+        { weight: 0.9, rows: [1, 1, 1, 1, 1] },
+        { weight: 1.55, rows: [1.35, 1] },
+        { weight: 0.55, rows: [1, 1] },
+        { weight: 0.9, rows: [1, 1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'packed-mosaic-16',
+    name: 'Packed Mosaic 16',
+    category: 'Editorial',
+    frameCount: 16,
+    description: 'Square-heavy mosaic, two landscape heroes top-centre and bottom-left',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.25, cols: [0.65, 2.1, 1, 0.65] },
+        { weight: 0.9, cols: [1, 1, 1, 1, 1, 1] },
+        { weight: 1, cols: [1.7, 1, 0.65, 1, 0.65, 1] },
+      ]),
+  },
+  {
+    id: 'packed-trail-columns-16',
+    name: 'Trail Columns 16',
+    category: 'Editorial',
+    frameCount: 16,
+    description: 'Landscape columns separated by portrait dividers, hero stack right of centre',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1, rows: [1, 1, 1, 1] },
+        { weight: 0.6, rows: [1, 1] },
+        { weight: 0.75, rows: [1, 1, 1, 1, 1] },
+        { weight: 1.4, rows: [1.5, 1, 1] },
+        { weight: 0.6, rows: [1, 1] },
+      ]),
+  },
 ];
+
 
 // ---- Orientation awareness ----------------------------------------------
 // A template's slots are fractions of the page, so their physical shape
@@ -892,7 +982,7 @@ const TUNED_FOR: Record<string, TemplateOrientation> = {
 };
 
 export function templateTunedFor(tpl: LayoutTemplate): TemplateOrientation {
-  if (tpl.id.startsWith('land-') || tpl.id.startsWith('story-') || tpl.id.startsWith('phone169-')) return 'landscape';
+  if (tpl.id.startsWith('land-') || tpl.id.startsWith('story-') || tpl.id.startsWith('phone169-') || tpl.id.startsWith('packed-')) return 'landscape';
   if (tpl.id.startsWith('phone-') || tpl.id.startsWith('trim-')) return 'portrait';
   return TUNED_FOR[tpl.id] ?? 'any';
 }

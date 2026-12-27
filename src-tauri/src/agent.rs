@@ -1302,6 +1302,8 @@ const ALL_TEMPLATES: &[(&str, usize)] = &[
     ("phone169-sliver-trail-8",8),("phone169-quartet-7",7),
     ("phone169-trail-columns-10",10),("phone169-square-pad-7",7),
     ("phone169-grid-8",8),("phone169-banner-trail-7",7),
+    ("packed-chapters-13",13),("packed-right-anchor-14",14),("packed-center-film-15",15),
+    ("packed-hero-column-15",15),("packed-mosaic-16",16),("packed-trail-columns-16",16),
 ];
 // 16:9 story pack, weights identical to shared/templates.ts makeRows/
 // makeColumns specs: each group is [weight, inner weights...]; `true` =
@@ -1329,6 +1331,17 @@ const PHONE169_TEMPLATES: &[(&str, bool, &[&[f64]])] = &[
     ("phone169-square-pad-7", true, &[&[1.0, 1.0, 1.78, 1.0, 1.78], &[1.38, 1.33, 1.78, 1.0]]),
     ("phone169-grid-8", false, &[&[1.04, 1.0, 1.0], &[1.85, 1.0, 1.0], &[1.04, 1.0, 1.0], &[1.0, 1.0, 1.0]]),
     ("phone169-banner-trail-7", true, &[&[1.63, 1.78, 1.0, 1.04], &[1.0, 2.38, 1.78, 1.0, 1.09]]),
+];
+// Packed 13-16 pack, weights identical to shared/templates.ts makeRows/
+// makeColumns specs: each group is [weight, inner weights...]; `true` =
+// rows of columns, `false` = columns of rows.
+const PACKED_TEMPLATES: &[(&str, bool, &[&[f64]])] = &[
+    ("packed-chapters-13", true, &[&[1.4, 0.7, 1.0, 2.1, 0.7], &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0], &[0.95, 0.7, 1.7, 1.0, 0.7]]),
+    ("packed-right-anchor-14", false, &[&[0.6, 1.0, 1.0], &[1.0, 1.0, 1.0, 1.0, 1.0], &[0.6, 1.0, 1.0], &[1.7, 1.7, 1.0, 1.0], &[0.85, 1.0, 1.0, 1.0]]),
+    ("packed-center-film-15", true, &[&[0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], &[1.35, 0.65, 1.0, 2.2, 0.65], &[0.9, 1.0, 1.0, 1.0, 1.0, 1.0]]),
+    ("packed-hero-column-15", false, &[&[0.55, 1.0, 1.0], &[0.9, 1.0, 1.0, 1.0, 1.0, 1.0], &[1.55, 1.35, 1.0], &[0.55, 1.0, 1.0], &[0.9, 1.0, 1.0, 1.0, 1.0]]),
+    ("packed-mosaic-16", true, &[&[1.25, 0.65, 2.1, 1.0, 0.65], &[0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], &[1.0, 1.7, 1.0, 0.65, 1.0, 0.65, 1.0]]),
+    ("packed-trail-columns-16", false, &[&[1.0, 1.0, 1.0, 1.0, 1.0], &[0.6, 1.0, 1.0], &[0.75, 1.0, 1.0, 1.0, 1.0, 1.0], &[1.4, 1.5, 1.0, 1.0], &[0.6, 1.0, 1.0]]),
 ];
 fn phone169_slots(template: &str, canvas: &Value) -> Option<Vec<(f64, f64, f64, f64)>> {
     let (_, rows, spec) = PHONE169_TEMPLATES.iter().find(|(id, _, _)| *id == template)?;
@@ -1389,6 +1402,20 @@ fn weighted_slots(rows: bool, spec: &[&[f64]], canvas: &Value) -> Vec<(f64, f64,
 fn story_slots(template: &str, canvas: &Value) -> Option<Vec<(f64, f64, f64, f64)>> {
     let (_, rows, spec) = STORY_TEMPLATES.iter().find(|(id, _, _)| *id == template)?;
     // Story templates are tuned for landscape; on a portrait page the live
+    // GUI transposes the arrangement (buildTemplateSlots), so match it.
+    let ratio = f(canvas, "widthMm") / f(canvas, "heightMm").max(1.0);
+    if ratio < 1.0 / 1.15 {
+        let mut swapped = canvas.clone();
+        swapped["widthMm"] = canvas["heightMm"].clone();
+        swapped["heightMm"] = canvas["widthMm"].clone();
+        return Some(weighted_slots(*rows, spec, &swapped).into_iter()
+            .map(|(x, y, w, h)| (y, x, h, w)).collect());
+    }
+    Some(weighted_slots(*rows, spec, canvas))
+}
+fn packed_slots(template: &str, canvas: &Value) -> Option<Vec<(f64, f64, f64, f64)>> {
+    let (_, rows, spec) = PACKED_TEMPLATES.iter().find(|(id, _, _)| *id == template)?;
+    // Packed templates are tuned for landscape; on a portrait page the live
     // GUI transposes the arrangement (buildTemplateSlots), so match it.
     let ratio = f(canvas, "widthMm") / f(canvas, "heightMm").max(1.0);
     if ratio < 1.0 / 1.15 {
@@ -1465,7 +1492,7 @@ fn apply_layout(j: &mut Value, pg_idx: usize, op: &Value) -> Result<(), String> 
             j["pages"][pg_idx]["document"]["activeTemplateId"] = json!(template);
             return Ok(());
         }
-        if let Some(slots) = story_slots(&template, &canvas).or_else(|| phone169_slots(&template, &canvas)) {
+        if let Some(slots) = story_slots(&template, &canvas).or_else(|| phone169_slots(&template, &canvas)).or_else(|| packed_slots(&template, &canvas)) {
             apply_slots(j, pg_idx, slots, None);
             j["pages"][pg_idx]["document"]["activeTemplateId"] = json!(template);
             return Ok(());
@@ -2115,10 +2142,10 @@ fn layouts_value() -> Value {
     json!({
         "templates": ALL_TEMPLATES.iter().map(|(id, frames)| json!({
             "id": id, "frames": frames,
-            "rust_headless": GRID_TEMPLATES.iter().any(|(g, _, _)| g == id) || STORY_TEMPLATES.iter().any(|(g, _, _)| g == id) || PHONE169_TEMPLATES.iter().any(|(g, _, _)| g == id),
+            "rust_headless": GRID_TEMPLATES.iter().any(|(g, _, _)| g == id) || STORY_TEMPLATES.iter().any(|(g, _, _)| g == id) || PHONE169_TEMPLATES.iter().any(|(g, _, _)| g == id) || PACKED_TEMPLATES.iter().any(|(g, _, _)| g == id),
         })).collect::<Vec<_>>(),
         "auto": ["smart (photo-aspect aware)", "bsp (seeded random)", "harmonious (ratio tiling)"],
-        "note": "Other templates + exact auto algorithms run in live Folio (GUI templates) or the Node prototype; Rust headless covers grid + 16:9 story + 16:9 phone-ratio templates + aspect grid auto.",
+        "note": "Other templates + exact auto algorithms run in live Folio (GUI templates) or the Node prototype; Rust headless covers grid + 16:9 story + 16:9 phone-ratio + packed 13-16 templates + aspect grid auto.",
     })
 }
 fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
@@ -3269,8 +3296,29 @@ mod tests {
                 assert!(*w > 0.02 && *h > 0.02, "{id}");
             }
         }
-        assert_eq!(ALL_TEMPLATES.len(), 57);
+        assert_eq!(ALL_TEMPLATES.len(), 63);
     }
+    #[test]
+    fn packed_templates_headless_counts_and_bounds() {
+        let canvas = json!({ "widthMm": 320.0, "heightMm": 180.0,
+            "outerMarginMm": 2.5, "gutterMm": 2.5 });
+        let layouts = layouts_value();
+        for (id, frames) in ALL_TEMPLATES.iter().filter(|(id, _)| id.starts_with("packed-")) {
+            let entry = layouts["templates"].as_array().unwrap().iter()
+                .find(|t| t["id"] == *id).expect(id);
+            assert_eq!(entry["frames"], *frames, "{id}");
+            assert_eq!(entry["rust_headless"], true, "{id}");
+            let slots = packed_slots(id, &canvas).expect(id);
+            assert_eq!(slots.len(), *frames, "{id}");
+            for (x, y, w, h) in &slots {
+                assert!(*x >= 0.0 && *y >= 0.0 && x + w <= 1.001 && y + h <= 1.001, "{id}");
+                assert!(*w > 0.02 && *h > 0.02, "{id}");
+            }
+        }
+        assert_eq!(ALL_TEMPLATES.len(), 63);
+        assert_eq!(ALL_TEMPLATES.iter().map(|(_, n)| *n).max(), Some(16));
+    }
+    #[test]
     #[test]
     fn phone169_templates_headless_counts_bounds_ratios() {
         let canvas = json!({ "widthMm": 320.0, "heightMm": 180.0,
@@ -3292,7 +3340,7 @@ mod tests {
             }
             assert!(phone >= frames - 2, "{id}: only {phone}/{frames} phone-ratio");
         }
-        assert_eq!(ALL_TEMPLATES.len(), 57);
+        assert_eq!(ALL_TEMPLATES.len(), 63);
     }
     #[test]
     fn instructions_about_120_words() {

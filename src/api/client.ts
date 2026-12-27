@@ -1,6 +1,7 @@
 import type { AgentIdState, CanvasConfig, CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
 import { computeImageTransform } from '@shared/geometry';
 import { canvasToPixels } from '@shared/presets';
+import { usedPhotoIds } from '@shared/projectExport';
 import { convertFileSrc, invoke as tauriInvoke } from '@tauri-apps/api/core';
 
 // --- Tauri bridge -------------------------------------------------------
@@ -712,10 +713,42 @@ function sanitizeEntryComponent(value: string, fallback: string): string {
   return cleaned || fallback;
 }
 
+export interface ProjectExportOptions {
+  /** Bundle only photos placed on a page (default). */
+  includeAllLibrary?: boolean;
+  /** Exclusive alternative: plain .folio.json, paths only, no images. */
+  projectFileOnly?: boolean;
+}
+
 export async function exportProjectBundleApi(
-  record: StoredProjectRecord
-): Promise<{ savedPath?: string; blob?: Blob; filename: string }> {
+  record: StoredProjectRecord,
+  options: ProjectExportOptions = {}
+): Promise<{ savedPath?: string; blob?: Blob; filename: string; includedCount?: number; skippedCount?: number }> {
   const base = sanitizeTitleForFilename(record.title || 'project');
+  if (options.projectFileOnly) {
+    const { agentIds: _a, ...cleanState } = record.state;
+    const clean: StoredProjectRecord = {
+      ...record,
+      state: {
+        ...cleanState,
+        pages: record.state.pages.map((pg) => ({ ...stripPageAgentIds(pg), document: stripPageAgentIds(pg.document) })),
+        photos: record.state.photos.map((ph) => { const { agentId: _x, ...rest } = ph; return rest as PhotoItem; }),
+      },
+    };
+    const contents = JSON.stringify(clean, null, 2);
+    if (!isTauri) {
+      return { blob: new Blob([contents], { type: 'application/json' }), filename: `${base}.folio.json` };
+    }
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const picked = await save({
+      defaultPath: `${base}.folio.json`,
+      filters: [{ name: 'Folio project file', extensions: ['json'] }],
+    });
+    if (!picked) throw new Error('Export cancelled');
+    const outPath = /\.json$/i.test(picked) ? picked : `${picked}.json`;
+    await invoke('export_project_file', { path: outPath, contents });
+    return { savedPath: outPath, filename: outPath.split(/[\\/]/).pop() || `${base}.folio.json` };
+  }
   if (!isTauri) {
     // Dev-mode caveat: the browser cannot read the original image files
     // off disk, so this is project JSON only — photo paths still point at
@@ -733,7 +766,11 @@ export async function exportProjectBundleApi(
   const entryBySource = new Map<string, string>();
   const sourceByEntry = new Map<string, string>();
   const files: Array<{ sourcePath: string; entryName: string }> = [];
-  const photos = record.state.photos.map((photo) => {
+  const used = usedPhotoIds(record.state.pages);
+  const library = options.includeAllLibrary
+    ? record.state.photos
+    : record.state.photos.filter((ph) => used.has(ph.id));
+  const photos = library.map((photo) => {
     const sourcePath = photo.absolutePath;
     if (!sourcePath) return photo;
     let entryName = entryBySource.get(sourcePath);
@@ -776,12 +813,12 @@ export async function exportProjectBundleApi(
     'export_project_bundle',
     { outPath, projectJson: JSON.stringify(bundled, null, 2), files }
   );
-  if (res.skippedCount > 0) {
-    console.warn(
-      `Bundle export: ${res.skippedCount} photo file(s) were missing and not included`
-    );
-  }
-  return { savedPath: res.savedPath, filename: res.savedPath.split(/[\\/]/).pop() || `${base}.folio.zip` };
+  return {
+    savedPath: res.savedPath,
+    filename: res.savedPath.split(/[\\/]/).pop() || `${base}.folio.zip`,
+    includedCount: res.includedCount,
+    skippedCount: res.skippedCount,
+  };
 }
 
 // --- Import ---

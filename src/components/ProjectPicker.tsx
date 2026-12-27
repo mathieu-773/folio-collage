@@ -7,6 +7,7 @@ import {
   FileDown,
   FolderOpen,
   Import,
+  Info,
   LayoutGrid,
   Package,
   Pencil,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { CollagePage } from '@shared/types';
 import { getImageUrl } from '../api/client';
+import { usedPhotoIds } from '@shared/projectExport';
 import { useCollage, type ProjectListEntry } from '../state/store';
 
 function formatBytes(bytes: number): string {
@@ -157,6 +159,9 @@ export const ProjectPicker: React.FC = () => {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [corruptOpen, setCorruptOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportMode, setExportMode] = useState<'bundle' | 'project-file'>('bundle');
+  const [exportAllLibrary, setExportAllLibrary] = useState(false);
   const [iconOk, setIconOk] = useState(true);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -185,6 +190,7 @@ export const ProjectPicker: React.FC = () => {
     setRenaming(false);
     setConfirmDelete(false);
     setBusy(null);
+    setExportOpen(false);
     setSelectedId(
       currentProjectId && projects.some((e) => e.record.id === currentProjectId)
         ? currentProjectId
@@ -731,14 +737,14 @@ export const ProjectPicker: React.FC = () => {
                 <button
                   className="btn btn-full"
                   disabled={busy !== null}
-                  onClick={() =>
-                    void runBusy('export-bundle', async () => {
-                      await exportProjectBundle(selected.record.id);
-                    })
-                  }
+                  onClick={() => {
+                    setExportMode('bundle');
+                    setExportAllLibrary(false);
+                    setExportOpen(true);
+                  }}
                 >
                   <Package size={14} />
-                  Export bundle
+                  Export project…
                 </button>
                 <button
                   className="btn btn-full"
@@ -790,6 +796,104 @@ export const ProjectPicker: React.FC = () => {
             </aside>
           )}
         </div>
+
+      {exportOpen && selected && (
+        <div className="modal-backdrop" onClick={() => setExportOpen(false)}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Export project"
+            style={{ width: 440 }}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setExportOpen(false); }
+            }}
+          >
+            <div className="modal-header">
+              <h2 className="modal-title">Export project</h2>
+              <button className="btn btn-sm" onClick={() => setExportOpen(false)} aria-label="Close">
+                <X size={14} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="export-mode"
+                  checked={exportMode === 'bundle'}
+                  onChange={() => setExportMode('bundle')}
+                  style={{ marginTop: 3 }}
+                />
+                <span>
+                  <strong>Bundle (.folio.zip)</strong>
+                  <br />
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    Project + original images, self-contained.
+                    {' '}{usedPhotoIds(selected.record.state.pages).size} used photo(s)
+                    {' '}of {selected.record.state.photos?.length ?? 0} in library.
+                  </span>
+                </span>
+              </label>
+              <label
+                style={{
+                  display: 'flex', gap: 10, alignItems: 'center', marginLeft: 28,
+                  cursor: exportMode === 'bundle' ? 'pointer' : 'default',
+                  opacity: exportMode === 'bundle' ? 1 : 0.45,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={exportAllLibrary}
+                  disabled={exportMode !== 'bundle'}
+                  onChange={(e) => setExportAllLibrary(e.target.checked)}
+                />
+                <span>Include all library images (not just used)</span>
+              </label>
+              <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="export-mode"
+                  checked={exportMode === 'project-file'}
+                  onChange={() => setExportMode('project-file')}
+                  style={{ marginTop: 3 }}
+                />
+                <span>
+                  <strong>Project file only (.folio.json)</strong>{' '}
+                  <span
+                    title="Stores pages, frames, crops, page setup and photo file paths — no image data. Restoring only works while the original photo files still exist at the same paths; if the photos are gone, frames point at missing files and need relinking."
+                    style={{ display: 'inline-flex', verticalAlign: 'middle', color: 'var(--text-muted)' }}
+                  >
+                    <Info size={14} />
+                  </span>
+                  <br />
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    Small backup of the work; images stay where they are.
+                  </span>
+                </span>
+              </label>
+            </div>
+            <div className="modal-footer">
+              <button className="btn" onClick={() => setExportOpen(false)}>Cancel</button>
+              <button
+                className="btn btn-primary"
+                disabled={busy !== null}
+                onClick={() =>
+                  void runBusy('export-project', async () => {
+                    const ok = await exportProjectBundle(selected.record.id, {
+                      projectFileOnly: exportMode === 'project-file',
+                      includeAllLibrary: exportMode === 'bundle' && exportAllLibrary,
+                    });
+                    if (ok) setExportOpen(false);
+                  })
+                }
+              >
+                Export
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       </main>
     </div>
   );

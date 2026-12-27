@@ -56,6 +56,23 @@ pub async fn write_text_file(
     .map_err(|e| e.to_string())?
 }
 
+/// User-picked project-file export (.folio.json, paths only). The path
+/// comes from the native save dialog; require a .json extension and
+/// write atomically. Unlike write_text_file this is not confined to
+/// app data — exporting to Downloads etc. is the point.
+#[tauri::command]
+pub async fn export_project_file(path: String, contents: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dest = PathBuf::from(&path);
+        if dest.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() != Some("json") {
+            return Err(format!("Project file path must end in .json: {path}"));
+        }
+        write_atomic(&dest, contents.as_bytes())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
     let base = data_dir(&app);

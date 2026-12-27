@@ -296,6 +296,7 @@ fn main() {
             projects::project_write,
             projects::project_delete,
             projects::export_project_bundle,
+            projects::export_project_file,
             projects::import_project_bundle,
             smart::smart_status,
             smart::smart_index,

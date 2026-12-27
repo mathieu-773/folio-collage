@@ -759,6 +759,8 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
         { weight: 2.0, rows: [1, 1] },
         { weight: 0.8, rows: [1, 1, 1] },
         { weight: 0.65, rows: [1, 1] },
+      ]),
+  },
   // ---- 16:9 phone-ratio pack ---------------------------------------------
   // Approved 2026-12-27: nearly every slot is 4:3 / 3:4 as shot on a
   // 320x180 page, 0-2 padding frames absorb the remainder. Hero position

@@ -137,6 +137,10 @@ export function useKeyboardShortcuts() {
           ctx.toggleFullscreen();
           return;
         }
+        if (ctx.debugView) {
+          ctx.toggleDebugView();
+          return;
+        }
         if (ctx.activeZone === 'inspector') {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
@@ -159,10 +163,10 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // 7b. Alt+I toggles the agent ID overlay (fN/pN/lock labels).
+      // 7b. Alt+I toggles debug view: agent IDs/lock + smart-crop overlay.
       if (e.altKey && !mod && (e.code === 'KeyI' || lower === 'i') && !editingInput) {
         e.preventDefault();
-        ctx.toggleAgentIdOverlay();
+        ctx.toggleDebugView();
         return;
       }
 

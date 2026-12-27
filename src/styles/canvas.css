@@ -674,7 +674,7 @@
   background: rgba(0,0,0,.55); color: #fff;
 }
 
-/* Agent ID overlay (Alt+I): fN pN + lock, matching agent state/look. */
+/* Debug view (Alt+I): fN pN + lock, matching agent state/look; smart overlay shares the toggle. */
 .agent-id-overlay {
   position: absolute;
   top: 6px;

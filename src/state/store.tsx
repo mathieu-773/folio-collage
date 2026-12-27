@@ -443,8 +443,8 @@ interface CollageContextValue {
   // Settings & Filters
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
-  agentIdOverlay: boolean;
-  toggleAgentIdOverlay: () => void;
+  debugView: boolean;
+  toggleDebugView: () => void;
   smartDetections: Record<string, SmartDetections>;
   smartPins: Record<string, boolean[]>;
   toggleSmartPin: (photoId: string, faceIndex: number) => void;
@@ -612,8 +612,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     readStorage(SETTINGS_KEY, DEFAULT_SETTINGS)
   );
   const [agentIds, setAgentIds] = useState<AgentIdState>({});
-  const [agentIdOverlay, setAgentIdOverlay] = useState(false);
-  const toggleAgentIdOverlay = useCallback(() => setAgentIdOverlay((v) => !v), []);
+  const [debugView, setDebugView] = useState(false);
+  const toggleDebugView = useCallback(() => setDebugView((v) => !v), []);
   // Agent batch undo: whole-project snapshots keyed to the edit sequence
   // so one Ctrl+Z reverts an entire multi-page agent batch, while normal
   // edits before/after keep their own per-page history steps.
@@ -3588,8 +3588,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     settings,
     updateSettings,
-    agentIdOverlay,
-    toggleAgentIdOverlay,
+    debugView,
+    toggleDebugView,
     smartDetections,
     smartPins,
     toggleSmartPin,

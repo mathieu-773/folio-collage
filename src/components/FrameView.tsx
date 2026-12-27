@@ -78,7 +78,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
     setActiveModal,
     smartDetections,
     smartPins,
-    agentIdOverlay,
+    debugView,
     toggleSmartPin,
   } = useCollage();
 
@@ -395,8 +395,9 @@ export const FrameView: React.FC<FrameViewProps> = ({
           )}
           {isEditing && settings.showRuleOfThirds && <div className="thirds-grid" />}
 
-          {/* Smart-crop debug overlay: box + eyes, class colours, click pins */}
-          {settings.smartDebugOverlay && photo && frame.image && smartDetections[photo.id] && (() => {
+          {/* Smart-crop debug overlay: box + eyes, class colours, click pins.
+              Shown by the Settings toggle, or forced by Alt+I debug view. */}
+          {(settings.smartDebugOverlay || debugView) && photo && frame.image && smartDetections[photo.id] && (() => {
             const det = smartDetections[photo.id];
             const win = currentWindow(frame, doc.canvas, photo);
             const pins = smartPins[photo.id];
@@ -454,8 +455,8 @@ export const FrameView: React.FC<FrameViewProps> = ({
             </div>
           )}
 
-          {/* Agent ID overlay (Alt+I): exact IDs external agents see */}
-          {!fullscreen && agentIdOverlay && (
+          {/* Debug view (Alt+I): agent IDs/lock + smart-crop overlay above */}
+          {!fullscreen && debugView && (
             <div className="agent-id-overlay" data-agent-id={`f${doc.frames.indexOf(frame) + 1}`} aria-hidden="true">
               <span>{`f${doc.frames.indexOf(frame) + 1}`}</span>
               <span>{photo?.agentId ?? 'empty'}</span>

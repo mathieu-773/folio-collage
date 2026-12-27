@@ -431,7 +431,7 @@ try {
     await sleep(200);
   });
 
-  await test('Alt+I agent ID overlay and Smart Crop / Allow Agent Edits settings', async () => {
+  await test('Alt+I debug view (agent IDs + smart overlay) and Smart Crop / Allow Agent Edits settings', async () => {
     await keys('2');
     await sleep(150);
     const frameCount = await exec(`return document.querySelectorAll('[data-frame-id]').length`);
@@ -452,10 +452,11 @@ try {
       assert(overlayIds.includes(`f${i}`), `Missing agent overlay f${i}, got ${JSON.stringify(overlayIds)}`);
     }
 
-    await altI();
+    // Esc also turns debug view off.
+    await keys('\uE00C');
     await waitFor(async () =>
       (await exec(`return document.querySelectorAll('.agent-id-overlay').length === 0`)),
-      'agent ID overlays hidden');
+      'debug view hidden after Esc');
 
     await ctrlKey(',');
     await waitFor(async () =>

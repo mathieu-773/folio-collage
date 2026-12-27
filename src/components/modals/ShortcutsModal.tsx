@@ -58,7 +58,7 @@ const GROUPS = [
       ['s  /  a', 'Shuffle layout / Smart Compose'],
       ['g  /  u', 'Toggle snap / Hide used photos'],
       ['Alt + Left / Right', 'Previous / next page'],
-      ['Alt + I', 'Agent ID overlay (fN / pN / lock)'],
+      ['Alt + I', 'Debug view: agent IDs (fN / pN / lock) + smart-crop boxes/eyes'],
       ['Space + Drag (Canvas)', 'Pan canvas desk'],
       ['0  /  f', 'Fit page / Fullscreen preview'],
       [',  /  .', 'Toggle Left / Right panel'],

@@ -212,7 +212,7 @@ export const SettingsModal: React.FC = () => {
             />
           </label>
           <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
-            Agent batches undo as one step (Ctrl+Z). Press Alt+I to show the agent frame/photo IDs agents see.
+            Agent batches undo as one step (Ctrl+Z). Press Alt+I for debug view: agent frame/photo IDs plus the smart-crop overlay (Esc turns it off).
           </div>
 
           <div className="ctx-sep" />

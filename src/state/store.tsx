@@ -415,6 +415,11 @@ interface CollageContextValue {
   setActiveZone: (zone: WorkspaceZone, opts?: { focusControl?: boolean }) => void;
   inspectorPanelRef: React.RefObject<HTMLElement | null>;
   trayAnchorPhotoIdRef: React.MutableRefObject<string | null>;
+  /** Explicit keyboard-nav scroll request. Tray scrollTop must only
+   *  change on user scroll or this — never as a side effect of focus,
+   *  selection, placement, filtering or resize. */
+  trayScrollRequest: { photoId: string; seq: number } | null;
+  requestTrayScrollToPhoto: (photoId: string) => void;
   placementPhotoIds: string[] | null;
   startPlacementMode: (photoIds: string[]) => void;
   cancelPlacementMode: () => void;
@@ -676,6 +681,10 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorPanelRef = useRef<HTMLElement | null>(null);
   const trayAnchorPhotoIdRef = useRef<string | null>(null);
+  const [trayScrollRequest, setTrayScrollRequest] = useState<{ photoId: string; seq: number } | null>(null);
+  const requestTrayScrollToPhoto = useCallback((photoId: string) => {
+    setTrayScrollRequest((prev) => ({ photoId, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
   const focusedPhotoIdRef = useRef<string | null>(null);
   useEffect(() => { focusedPhotoIdRef.current = focusedPhotoId; }, [focusedPhotoId]);
   const toastSeq = useRef(1);
@@ -3676,6 +3685,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActiveZone,
     inspectorPanelRef,
     trayAnchorPhotoIdRef,
+    trayScrollRequest,
+    requestTrayScrollToPhoto,
     placementPhotoIds,
     startPlacementMode,
     cancelPlacementMode,

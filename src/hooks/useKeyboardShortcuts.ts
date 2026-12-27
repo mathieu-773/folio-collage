@@ -319,6 +319,7 @@ export function useKeyboardShortcuts() {
           const nextIdx = Math.max(0, Math.min(list.length - 1, baseIdx + delta));
           const nextId = list[nextIdx];
           ctx.setFocusedPhotoId(nextId);
+          ctx.requestTrayScrollToPhoto(nextId);
           if (e.shiftKey) {
             const anchorId = ctx.trayAnchorPhotoIdRef.current ?? (curIdx === -1 ? nextId : list[curIdx]);
             ctx.trayAnchorPhotoIdRef.current = anchorId;

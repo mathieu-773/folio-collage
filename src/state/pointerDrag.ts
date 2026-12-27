@@ -27,10 +27,13 @@ export interface PointerDropDetail extends PointerDragPayload {
 export const POINTER_DROP_EVENT = 'folio:pointer-drop';
 export const POINTER_DRAG_OVER_EVENT = 'folio:pointer-drag-over';
 
-let suppressNextClick = false;
+let suppressClickUntil = 0;
 export function consumeDragClickSuppression(): boolean {
-  if (!suppressNextClick) return false;
-  suppressNextClick = false;
+  // Only the click synthesized right after drag pointerup is suppressed.
+  // A persistent flag ate the user's next genuine tray click (stale
+  // focus, then keyboard nav jumped from the wrong photo).
+  if (Date.now() > suppressClickUntil) return false;
+  suppressClickUntil = 0;
   return true;
 }
 
@@ -142,7 +145,7 @@ export function startPointerDrag(payload: PointerDragPayload, start: PointerEven
     window.removeEventListener('pointerup', up);
     document.body.style.cursor = '';
     arrow?.remove();
-    if (active) suppressNextClick = true;
+    if (active) suppressClickUntil = Date.now() + 500;
     const targetFrameId = frameIdAt(e.clientX, e.clientY);
     window.dispatchEvent(
       new CustomEvent(POINTER_DRAG_OVER_EVENT, {

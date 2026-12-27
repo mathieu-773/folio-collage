@@ -215,6 +215,7 @@ export const MediaTray: React.FC = () => {
     activeZone,
     setActiveZone,
     trayAnchorPhotoIdRef,
+    trayScrollRequest,
   } = useCollage();
 
   const [dragOver, setDragOver] = useState(false);
@@ -257,6 +258,11 @@ export const MediaTray: React.FC = () => {
   }, []);
 
   const scrollWindowKeyRef = useRef('');
+  // Scroll anchor: first photo row at the viewport top + px delta into
+  // it. Layout changes (filter, collapse, resize, hide-used placement,
+  // scan batches) restore this photo to the same viewport position
+  // instead of leaving scrollTop pointing at different content.
+  const scrollAnchorRef = useRef<{ photoId: string; delta: number } | null>(null);
   const handlePanelScroll = () => {
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = requestAnimationFrame(() => {
@@ -267,6 +273,12 @@ export const MediaTray: React.FC = () => {
       if (!layout) { setScrollTop(el.scrollTop); return; }
       // Rows are absolutely positioned; re-rendering the tray on every
       // scroll frame is waste when the mounted window is unchanged.
+      for (const row of layout.rows) {
+        if (row.kind === 'row' && row.y + row.height > el.scrollTop) {
+          if (row.photos[0]) scrollAnchorRef.current = { photoId: row.photos[0].id, delta: el.scrollTop - row.y };
+          break;
+        }
+      }
       const rows = sliceVisibleRows(layout.rows, el.scrollTop, el.clientHeight, 350);
       const sticky = activeStickyGroupRow(layout.rows, el.scrollTop);
       const key = `${rows[0]?.key ?? ''}|${rows[rows.length - 1]?.key ?? ''}|${sticky?.key ?? ''}`;
@@ -367,16 +379,26 @@ export const MediaTray: React.FC = () => {
   const maxScrollTop = virtualLayout ? Math.max(0, virtualLayout.totalHeight - trayViewport.height) : 0;
   const effectiveScrollTop = Math.min(scrollTop, maxScrollTop);
 
-  useEffect(() => {
+  // Anchor restore on layout change. No clamp write: the browser
+  // already clamps scrollTop when content shrinks; writing it here
+  // yanked the tray whenever maxScrollTop shrank (filter, taller
+  // viewport, collapse). If the anchor photo is gone, scrollTop px
+  // stays exactly where the user left it.
+  useLayoutEffect(() => {
     const el = panelScrollRef.current;
     if (!el || !virtualLayout) return;
-    if (el.scrollTop > maxScrollTop) {
-      el.scrollTop = maxScrollTop;
+    scrollWindowKeyRef.current = '';
+    const anchor = scrollAnchorRef.current;
+    if (anchor && el.scrollTop > 0) {
+      const offset = virtualLayout.photoOffsets.get(anchor.photoId);
+      if (offset !== undefined) {
+        const desired = Math.max(0, Math.min(offset + anchor.delta, maxScrollTop));
+        if (Math.abs(desired - el.scrollTop) > 1) el.scrollTop = desired;
+      }
     }
-    if (scrollTop > maxScrollTop) {
-      setScrollTop(el.scrollTop);
-    }
-  }, [virtualLayout, maxScrollTop, scrollTop]);
+    setScrollTop(el.scrollTop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [virtualLayout]);
 
   const virtualRows = useMemo(() => {
     if (!virtualLayout) return [];
@@ -516,34 +538,37 @@ export const MediaTray: React.FC = () => {
     }
   };
 
-  // Scroll the focused photo into view only when focus/zone actually
-  // changes. virtualLayout gets a new identity on every usage-count
-  // change (e.g. dropping a photo on the canvas); depending on it here
-  // yanked the tray back to the stale focused photo on every drop.
   virtualLayoutRef.current = virtualLayout;
-  const groupByRef = useRef(filters.groupBy);
-  groupByRef.current = filters.groupBy;
+  // HARD INVARIANT: tray scrollTop changes only on user scroll or an
+  // explicit keyboard-nav request (hjkl/arrows) to an offscreen item.
+  // Focus/zone/selection/placement changes never scroll — clicking the
+  // tray, dragging its scrollbar, or placing a photo used to yank it
+  // back to the stale focused photo via this effect.
   useEffect(() => {
-    if (activeZone !== 'tray' || !focusedPhotoId) return;
+    if (!trayScrollRequest) return;
+    const { photoId } = trayScrollRequest;
     const layout = virtualLayoutRef.current;
-    if (layout) {
-      const offset = layout.photoOffsets.get(focusedPhotoId);
-      const el = panelScrollRef.current;
-      if (offset !== undefined && el) {
-        const headerPad = groupByRef.current !== 'none' ? TRAY_GROUP_H + 8 : 8;
-        const rowBottom = offset + 180;
-        if (offset < el.scrollTop + headerPad) {
-          el.scrollTop = Math.max(0, offset - headerPad);
-          setScrollTop(el.scrollTop);
-        } else if (rowBottom > el.scrollTop + el.clientHeight) {
-          el.scrollTop = Math.max(0, rowBottom - el.clientHeight);
-          setScrollTop(el.scrollTop);
-        }
+    const el = panelScrollRef.current;
+    if (layout && el) {
+      const offset = layout.photoOffsets.get(photoId);
+      if (offset === undefined) return;
+      const row = layout.rows.find((r) => r.kind === 'row' && r.y === offset);
+      const rowH = row?.height ?? 180;
+      const headerPad = filters.groupBy !== 'none' ? TRAY_GROUP_H + 8 : 8;
+      if (offset < el.scrollTop + headerPad) {
+        el.scrollTop = Math.max(0, offset - headerPad);
+      } else if (offset + rowH > el.scrollTop + el.clientHeight) {
+        el.scrollTop = Math.max(0, offset + rowH - el.clientHeight);
+      } else {
+        return; // already visible: do not move
       }
+      scrollWindowKeyRef.current = '';
+      setScrollTop(el.scrollTop);
       return;
     }
-    document.querySelector(`[data-photo-id="${focusedPhotoId}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [activeZone, focusedPhotoId]);
+    document.querySelector(`[data-photo-id="${photoId}"]`)?.scrollIntoView({ block: 'nearest' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trayScrollRequest]);
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));

@@ -27,6 +27,10 @@ export const PageStrip: React.FC = () => {
     reorderPage,
     togglePageLock,
     photosById,
+    activeZone,
+    setActiveZone,
+    focusedPageId,
+    setFocusedPageId,
   } = useCollage();
 
   const [expanded, setExpanded] = useState(pages.length > 1);
@@ -81,6 +85,27 @@ export const PageStrip: React.FC = () => {
     prevCountRef.current = pages.length;
   }, [pages.length]);
 
+  // Pages keyboard zone (4): entering it expands the overview so the
+  // cursor is visible; leaving it does not collapse (user's toggle wins).
+  useEffect(() => {
+    if (activeZone === 'pages') setExpanded(true);
+  }, [activeZone]);
+
+  // Keep the pages-zone cursor in view inside the strip (horizontal only,
+  // never scrolls the app vertically).
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (activeZone !== 'pages' || !focusedPageId) return;
+    const strip = stripRef.current;
+    const el = strip?.querySelector<HTMLElement>(`[data-page-id="${focusedPageId}"]`);
+    if (!strip || !el) return;
+    const left = el.offsetLeft - strip.offsetLeft;
+    if (left < strip.scrollLeft) strip.scrollLeft = left - 8;
+    else if (left + el.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollLeft = left + el.offsetWidth - strip.clientWidth + 8;
+    }
+  }, [activeZone, focusedPageId, expanded]);
+
   useEffect(() => {
     if (editingPageId) {
       renameInputRef.current?.focus();
@@ -109,7 +134,12 @@ export const PageStrip: React.FC = () => {
 
   if (!expanded) {
     return (
-      <div id="page-strip-compact" className="page-strip-compact" aria-label="Collage pages">
+      <div
+        id="page-strip-compact"
+        className="page-strip-compact"
+        aria-label="Collage pages"
+        onPointerDownCapture={() => setActiveZone('pages')}
+      >
         <div className="page-strip-compact-left">
           <Layers size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
           {pages.length > 1 && (
@@ -196,7 +226,12 @@ export const PageStrip: React.FC = () => {
   }
 
   return (
-    <div id="page-strip-expanded" className="page-strip-wrap" aria-label="Collage pages">
+    <div
+      id="page-strip-expanded"
+      className={`page-strip-wrap ${activeZone === 'pages' ? 'zone-active' : ''}`}
+      aria-label="Collage pages"
+      onPointerDownCapture={() => setActiveZone('pages')}
+    >
       <div className="page-strip-header">
         <span>Pages ({pages.length})</span>
         <button
@@ -210,7 +245,7 @@ export const PageStrip: React.FC = () => {
           Hide strip
         </button>
       </div>
-      <div className="page-strip">
+      <div className="page-strip" ref={stripRef}>
         {pages.map((page, idx) => {
           const { canvas, frames } = page.document;
           const active = page.id === activePageId;
@@ -219,11 +254,15 @@ export const PageStrip: React.FC = () => {
             <div
               key={page.id}
               data-page-id={page.id}
-              className={`page-thumb ${active ? 'active' : ''} ${dragPageId === page.id ? 'dragging' : ''} ${dragPageId && dropIndex === idx ? 'drop-target' : ''}`}
+              className={`page-thumb ${active ? 'active' : ''} ${activeZone === 'pages' && focusedPageId === page.id ? 'focused' : ''} ${dragPageId === page.id ? 'dragging' : ''} ${dragPageId && dropIndex === idx ? 'drop-target' : ''}`}
+              aria-current={active ? 'page' : undefined}
               title={`${page.name}: ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Drag to reorder, double-click to rename.`}
               onPointerDown={(e) => startPageDrag(e, page.id)}
               onClick={() => {
-                if (!isEditing && !suppressClickRef.current) switchPage(page.id);
+                if (!isEditing && !suppressClickRef.current) {
+                  setFocusedPageId(page.id);
+                  switchPage(page.id);
+                }
               }}
               onDoubleClick={() => startRename(page.id, page.name)}
             >

@@ -16,7 +16,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 /**
  * Single centralized keyboard controller for Folio.
  * Engineered for international layouts (including CH Shift+' for '?'),
- * Lazygit-style focus zones (1 Library / 2 Canvas / 3 Inspector),
+ * Lazygit-style focus zones (1 Library / 2 Canvas / 3 Inspector / 4 Pages),
  * numbered frame placement/swap hints, and Vim-style modal bindings.
  */
 export function useKeyboardShortcuts() {
@@ -67,10 +67,10 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // 2. Ctrl/Cmd+1 / 2 / 3 switch focus zones even from editable inputs.
-      if (mod && !e.shiftKey && !e.altKey && (key === '1' || key === '2' || key === '3')) {
+      // 2. Ctrl/Cmd+1 / 2 / 3 / 4 switch focus zones even from editable inputs.
+      if (mod && !e.shiftKey && !e.altKey && (key === '1' || key === '2' || key === '3' || key === '4')) {
         e.preventDefault();
-        const zone = key === '1' ? 'tray' : key === '2' ? 'canvas' : 'inspector';
+        const zone = key === '1' ? 'tray' : key === '2' ? 'canvas' : key === '3' ? 'inspector' : 'pages';
         ctx.setActiveZone(zone, { focusControl: true });
         return;
       }
@@ -174,6 +174,10 @@ export function useKeyboardShortcuts() {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
           }
+          ctx.setActiveZone('canvas');
+          return;
+        }
+        if (ctx.activeZone === 'pages' && !editingInput) {
           ctx.setActiveZone('canvas');
           return;
         }
@@ -299,6 +303,11 @@ export function useKeyboardShortcuts() {
         ctx.setActiveZone('inspector', { focusControl: true });
         return;
       }
+      if (key === '4') {
+        e.preventDefault();
+        ctx.setActiveZone('pages', { focusControl: true });
+        return;
+      }
 
       // 12. Quick fuzzy media search focus.
       if (key === '/') {
@@ -404,6 +413,56 @@ export function useKeyboardShortcuts() {
         if (key === '.') {
           e.preventDefault();
           ctx.updateUi({ rightCollapsed: !ctx.ui.rightCollapsed });
+          return;
+        }
+        return;
+      }
+
+      // 13b. Pages zone: cursor moves over page thumbs, Enter opens.
+      // Arrows/hjkl here never nudge frames or move the tray cursor.
+      if (ctx.activeZone === 'pages') {
+        const list = ctx.pages;
+        if (list.length === 0) return;
+        const curIdx = Math.max(
+          0,
+          list.findIndex((pg) => pg.id === (ctx.focusedPageId ?? ctx.activePageId))
+        );
+        const move = (delta: number) => {
+          e.preventDefault();
+          const next = list[Math.max(0, Math.min(list.length - 1, curIdx + delta))];
+          ctx.setFocusedPageId(next.id);
+        };
+        if (key === 'ArrowLeft' || lower === 'h' || key === 'ArrowUp' || lower === 'k') {
+          move(-1);
+          return;
+        }
+        if (key === 'ArrowRight' || lower === 'l' || key === 'ArrowDown' || lower === 'j') {
+          move(1);
+          return;
+        }
+        if (key === 'Home') {
+          e.preventDefault();
+          ctx.setFocusedPageId(list[0].id);
+          return;
+        }
+        if (key === 'End') {
+          e.preventDefault();
+          ctx.setFocusedPageId(list[list.length - 1].id);
+          return;
+        }
+        if (key === 'Enter') {
+          e.preventDefault();
+          const target = list[curIdx];
+          ctx.switchPage(target.id);
+          ctx.setFocusedPageId(target.id);
+          ctx.setActiveZone('canvas', { focusControl: true });
+          return;
+        }
+        // Swallow other plain keys in this zone so canvas bindings
+        // (nudge/delete/zoom...) cannot fire while browsing pages.
+        // Zone jumps (1-4/t), '/', '?' and Esc are handled above.
+        if (!e.altKey) {
+          e.preventDefault();
           return;
         }
         return;

@@ -577,3 +577,12 @@
 
 .page-thumb { position: relative; }
 .page-lock-badge { z-index: 3; } /* geometry/colour: .lock-badge, top-left like frames */
+
+/* Pages keyboard zone (4): cursor ring distinct from open-page accent. */
+.page-thumb.focused {
+  border-color: var(--text-primary);
+  box-shadow: 0 0 0 2px var(--bg-panel), 0 0 0 3.5px var(--text-primary);
+}
+.page-strip-wrap.zone-active .page-strip-header span {
+  color: var(--accent);
+}

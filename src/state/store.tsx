@@ -287,7 +287,7 @@ function createInitialDocument(): CollageDocument {
   };
 }
 
-export type WorkspaceZone = 'tray' | 'canvas' | 'inspector';
+export type WorkspaceZone = 'tray' | 'canvas' | 'inspector' | 'pages';
 
 export function getOrderedFrames(frames: Frame[]): Frame[] {
   return [...frames].sort((a, b) =>
@@ -424,6 +424,9 @@ interface CollageContextValue {
   cancelSwapMode: () => void;
   swapFrames: (idA: string, idB: string) => void;
   activeZone: WorkspaceZone;
+  /** Pages-zone cursor: highlighted page, distinct from the open (active) page. */
+  focusedPageId: string | null;
+  setFocusedPageId: React.Dispatch<React.SetStateAction<string | null>>;
   setActiveZone: (zone: WorkspaceZone, opts?: { focusControl?: boolean }) => void;
   inspectorPanelRef: React.RefObject<HTMLElement | null>;
   trayAnchorPhotoIdRef: React.MutableRefObject<string | null>;
@@ -640,6 +643,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null);
   const [swapSourceFrameId, setSwapSourceFrameId] = useState<string | null>(null);
   const [activeZone, setActiveZoneRaw] = useState<WorkspaceZone>('canvas');
+  const [focusedPageId, setFocusedPageId] = useState<string | null>(null);
   const [placementPhotoIds, setPlacementPhotoIds] = useState<string[] | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'canvas' | 'frame' | 'project'>('canvas');
 
@@ -3015,6 +3019,20 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         return;
       }
+      if (zone === 'pages') {
+        if (
+          opts?.focusControl &&
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement !== document.body
+        ) {
+          document.activeElement.blur();
+        }
+        // Cursor starts on the open page unless it already points at a page.
+        setFocusedPageId((prev) =>
+          prev && pagesWithActive.some((pg) => pg.id === prev) ? prev : activePageId
+        );
+        return;
+      }
       if (zone === 'inspector') {
         setUi((prev) => (prev.rightCollapsed ? { ...prev, rightCollapsed: false } : prev));
         if (opts?.focusControl) {
@@ -3029,7 +3047,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
     },
-    [visibleTrayPhotoIds]
+    [visibleTrayPhotoIds, pagesWithActive, activePageId]
   );
 
   const startPlacementMode = useCallback(
@@ -3768,6 +3786,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     cancelSwapMode,
     swapFrames,
     activeZone,
+    focusedPageId,
+    setFocusedPageId,
     setActiveZone,
     inspectorPanelRef,
     trayAnchorPhotoIdRef,

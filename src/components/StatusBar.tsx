@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Images, LayoutGrid, Lock, SlidersHorizontal } from 'lucide-react';
+import { Files, Images, LayoutGrid, Lock, SlidersHorizontal } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
 import { canvasToPixels, formatLength } from '@shared/presets';
 import { useCollage, type WorkspaceZone } from '../state/store';
@@ -13,6 +13,7 @@ const ZONES: Array<{
   { id: 'tray', key: '1', label: 'Library', Icon: Images },
   { id: 'canvas', key: '2', label: 'Canvas', Icon: LayoutGrid },
   { id: 'inspector', key: '3', label: 'Inspector', Icon: SlidersHorizontal },
+  { id: 'pages', key: '4', label: 'Pages', Icon: Files },
 ];
 
 export const StatusBar: React.FC = () => {

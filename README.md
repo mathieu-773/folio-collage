@@ -115,8 +115,17 @@ opencode mcp add folio --global -- /usr/bin/folio mcp   # OpenCode
 
 With the app open, verbs auto-discover the live window over a Unix
 socket (`$XDG_RUNTIME_DIR/folio/`, per-instance discovery + token);
-mutating verbs require **Settings > Allow Agent Edits** (default off)
-and undo as one Ctrl+Z batch. `Alt+I` shows the agent IDs in the GUI.
+mutating live verbs require **Settings > Allow Agent Edits**
+(default off) and undo as one Ctrl+Z batch. Headless mode has no GUI
+toggle: **file access is the permission boundary** — naming a project
+file you can read/write authorizes headless edit/export/undo on that
+file (snapshots + undo keep it reversible), so only point agents at
+files they may modify. `base_rev` is optional but strongly
+recommended; omitting it is a deliberate unconditional edit. Agent
+renders are bounded (width <= 4096px, photos limit <= 500, contact
+<= 48, edit batch <= 100 ops, state paginated by page); export is
+path-only, never inlined base64. The GUI export remains the
+full-resolution print path. `Alt+I` shows the agent IDs in the GUI.
 Agent crop is cover-fit only (`pan_x/pan_y` in [-1,1], `zoom >= 1`) —
 note this intentionally overrides the GUI's full crop freedom for agent
 edits. Headless edits are atomic with snapshots in `.folio-snapshots/`;

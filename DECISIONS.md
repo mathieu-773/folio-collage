@@ -100,6 +100,11 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   MCP clients; live-instance discovery via runtime dir. Crop pan
   [-1,1] / zoom ≥1 is full compositional freedom within cover-fit —
   no empty gaps, nothing practical excluded.
+  MCP hardening (2026-12-27): strict schemas + bounded outputs
+  (render width ≤4096, limits/ops/state paginated); Allow Agent
+  Edits gates live mutations only — headless permission boundary is
+  file access itself; `base_rev` stays optional (recommended),
+  omitting it is a deliberate unconditional edit.
 - **Alt+I is the debug view.** One toggle shows agent IDs/lock
   badges and the smart-crop overlay (boxes, eyes, CropReason,
   subject/maybe/background colours) together; Esc or Alt+I turns

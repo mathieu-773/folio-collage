@@ -27,7 +27,10 @@ Workflow:
 
 IDs: `pgN`/`fN` deterministic by order, `pN` monotonic per project.
 Live mode (Folio open) auto-discovers over a Unix socket; mutating
-verbs need Settings > Allow Agent Edits. Headless edits snapshot first;
+verbs need Settings > Allow Agent Edits. Headless has no toggle: file
+access is the permission boundary (naming a writable project file
+authorizes edit/export/undo on it). `base_rev` is optional but
+recommended. Headless edits snapshot first;
 `undo` restores. Live batches undo as one Ctrl+Z. Alt+I in Folio shows
 the same IDs. MCP images are file paths by default; `inline: true`
-returns base64 for sandboxed agents.
+returns base64 for sandboxed agents (capped; export is path-only).

@@ -89,3 +89,7 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   MCP clients; live-instance discovery via runtime dir. Crop pan
   [-1,1] / zoom ≥1 is full compositional freedom within cover-fit —
   no empty gaps, nothing practical excluded.
+- **Alt+I is the debug view.** One toggle shows agent IDs/lock
+  badges and the smart-crop overlay (boxes, eyes, CropReason,
+  subject/maybe/background colours) together; Esc or Alt+I turns
+  it off. The Settings smart-debug toggle stays for smart-only.

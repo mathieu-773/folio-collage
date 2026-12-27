@@ -486,15 +486,16 @@ export const CanvasWorkspace: React.FC = () => {
     outgoingEl: HTMLElement | null;
   }>({ incoming: null, outgoing: null, outgoingEl: null });
 
-  // Page transition D5 (Mathieu, locked 2026-12-27): balanced parallax +
-  // direction-signed tilt. Incoming 84px / outgoing 56px, 300ms, 4px
-  // overshoot at 72%, 0.6deg tilt. State is final immediately; switching
+  // Page transition G (Mathieu, locked 2026-12-27, supersedes D5):
+  // NO tilt, NO scale — he hated the tilt: at real paper width 0.6deg
+  // is a 13px horizon slope, a rotation wheel, not a slide. Pure
+  // translateX + opacity only, so the compositor moves two layers and
+  // nothing repaints. Incoming 84px / outgoing 56px parallax, fade
+  // 0.1->1 / 1->0, 4px overshoot at 72%, 300ms EASE_OUT. Distances
+  // scale by paper width (mockup 440px, real ~3x, capped x2 => at
+  // full size 168/112px, 8px overshoot) — exactly the G mockup he
+  // approved at real size. State is final immediately; switching
   // again mid-flight cancels and restarts from the new page.
-  // The mockup page was 440px wide; the real paper is ~3x that, so the
-  // absolute distances are scaled by paper width (capped x2). Unscaled,
-  // the slide shrank to ~7% of paper width while the centre-origin tilt
-  // moved corners ~3x further than in the mockup — rotating in place
-  // instead of sliding, and slower-feeling at the same 300ms.
   useLayoutEffect(() => {
     const idx = pages.findIndex((pg) => pg.id === activePageId);
     const prev = prevPageRef.current;
@@ -547,8 +548,8 @@ export const CanvasWorkspace: React.FC = () => {
       paper.parentElement.insertBefore(outgoingEl, paper);
       outgoing = outgoingEl.animate(
         [
-          { transform: 'translateX(0) scale(1)', opacity: 1 },
-          { transform: `translateX(${-dir * distOut}px) scale(0.99)`, opacity: 0 },
+          { transform: 'translateX(0)', opacity: 1 },
+          { transform: `translateX(${-dir * distOut}px)`, opacity: 0 },
         ],
         { duration: 300, easing: EASE_OUT, fill: 'forwards' }
       );
@@ -558,16 +559,13 @@ export const CanvasWorkspace: React.FC = () => {
     paper.classList.add('page-transition-incoming');
     const incoming = paper.animate(
       [
+        { transform: `translateX(${dir * distIn}px)`, opacity: 0.1 },
         {
-          transform: `translateX(${dir * distIn}px) scale(0.99) rotate(${dir * 0.6}deg)`,
-          opacity: 0.1,
-        },
-        {
-          transform: `translateX(${-dir * overshoot}px) scale(1.003) rotate(0deg)`,
+          transform: `translateX(${-dir * overshoot}px)`,
           opacity: 1,
           offset: 0.72,
         },
-        { transform: 'translateX(0) scale(1) rotate(0deg)', opacity: 1 },
+        { transform: 'translateX(0)', opacity: 1 },
       ],
       { duration: 300, easing: EASE_OUT }
     );

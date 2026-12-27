@@ -114,12 +114,14 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   context menu, status bar and Alt+I overlay. Locked pages get the
   same top-left lock badge as locked frames in the bottom overview
   bar, visible whether the page is active or not.
-- **Page transition D5 (locked 2026-12-27).** Balanced parallax +
-  direction-aware tilt (D2+D4 from the mockup round): incoming page
-  slides 84px, outgoing 56px beneath it, 300ms, 4px overshoot,
-  0.6° tilt signed by direction, so switching feels like the page is
-  swept away beneath you but stays fast enough not to annoy.
-  Direction-awareness matters; interruptible, off under
-  prefers-reduced-motion. Distances scale with paper width (mockup
-  page was 440px, real paper ~3x; capped x2) — unscaled it rotated
-  in place instead of sliding (Mathieu, 2026-12-27).
+- **Page transition G (locked 2026-12-27, supersedes D5).** No tilt,
+  no scale — Mathieu hated the tilt: 0.6° at real paper width is a
+  13px horizon slope, a rotation wheel, not a slide. Pure
+  translateX + opacity: incoming 84px, outgoing 56px parallax
+  beneath it, fade 0.1→1 / 1→0, 4px overshoot at 72%, 300ms.
+  Distances scale with paper width (mockup 440px, real ~3x; capped
+  x2, so 168/112px and 8px overshoot at full size), approved in a
+  real-size mockup (variant G). Direction-aware, interruptible, off
+  under prefers-reduced-motion. Only transform+opacity animate;
+  will-change during the slide, paper colour transition suppressed,
+  so WebKitGTK composites instead of repainting.

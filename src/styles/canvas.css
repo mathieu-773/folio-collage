@@ -32,21 +32,24 @@
   will-change: transform;
 }
 
-/* Outgoing page during the D5 page transition: exact paper copy sliding
+/* Outgoing page during the G page transition: exact paper copy sliding
    away beneath the incoming sheet. Never interactive. */
 .collage-paper.page-transition-outgoing {
   position: absolute;
   z-index: 0;
   pointer-events: none;
-  transform-origin: center center;
+  transition: none;
   will-change: transform, opacity;
 }
 
-/* Incoming page during the D5 transition. The mockup page carried
-   will-change; without it WebKitGTK repaints the full paper (every
-   frame image) each animation frame instead of compositing. */
+/* Incoming page during the G transition. will-change so WebKitGTK
+   composites the paper layer instead of repainting every frame image
+   each animation frame. transition:none kills the paper's
+   background-color ease during the slide — a colour transition on a
+   screen-size layer is a full repaint per frame, the sluggishness
+   Mathieu felt. Only transform+opacity animate, nothing else. */
 .collage-paper.page-transition-incoming {
-  transform-origin: center center;
+  transition: none;
   will-change: transform, opacity;
 }
 

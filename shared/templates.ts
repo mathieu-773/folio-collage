@@ -759,6 +759,111 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
         { weight: 2.0, rows: [1, 1] },
         { weight: 0.8, rows: [1, 1, 1] },
         { weight: 0.65, rows: [1, 1] },
+  // ---- 16:9 phone-ratio pack ---------------------------------------------
+  // Approved 2026-12-27: nearly every slot is 4:3 / 3:4 as shot on a
+  // 320x180 page, 0-2 padding frames absorb the remainder. Hero position
+  // deliberately varies across the set (Mathieu: hero always top-left
+  // gets repetitive over the months) — several specs are mirrored /
+  // flipped from the mockup round, ratios unchanged.
+  {
+    id: 'phone169-heroes-8',
+    name: 'Phone Heroes 8',
+    category: 'Editorial',
+    frameCount: 8,
+    description: 'Sliver pad and trail lead to a 3:4 + 4:3 hero pair top-right (16:9 phone ratios)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.63, cols: [1.04, 1, 1.78] },
+        { weight: 1, cols: [0.69, 1, 1.78, 1, 1.78] },
+      ]),
+  },
+  {
+    id: 'phone169-portrait-anchor-6',
+    name: 'Portrait Anchor 6',
+    category: 'Editorial',
+    frameCount: 6,
+    description: 'Pad rail left, two stacked 4:3 heroes, full-height 3:4 hero right (16:9 phone ratios)',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1, rows: [1.4, 1, 1] },
+        { weight: 1.85, rows: [1, 1] },
+        { weight: 2.08, rows: [1] },
+      ]),
+  },
+  {
+    id: 'phone169-sliver-trail-8',
+    name: 'Sliver Trail 8',
+    category: 'Editorial',
+    frameCount: 8,
+    description: 'Trail row over three heroes 3:4-4:3-3:4 along the bottom (16:9 phone ratios)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1, cols: [2.5, 1.41, 2.5, 1] },
+        { weight: 1.22, cols: [1.88, 3.34, 1.88, 1] },
+      ]),
+  },
+  {
+    id: 'phone169-quartet-7',
+    name: 'Quartet Phone 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Four near-equal heroes weighted to the bottom row, squarish pad top-left (16:9 phone ratios)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1, cols: [1.17, 1, 1.78, 1] },
+        { weight: 1.08, cols: [1.78, 1, 1.78] },
+      ]),
+  },
+  {
+    id: 'phone169-trail-columns-10',
+    name: 'Trail Columns 10',
+    category: 'Editorial',
+    frameCount: 10,
+    description: 'Packed month, no padding: 4:3 hero pair left, small 4:3 column, 3:4 pairs (16:9 phone ratios)',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.85, rows: [1, 1] },
+        { weight: 0.93, rows: [1, 1, 1, 1] },
+        { weight: 1.04, rows: [1, 1] },
+        { weight: 1.12, rows: [1, 1] },
+      ]),
+  },
+  {
+    id: 'phone169-square-pad-7',
+    name: 'Square Pad 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Alternating trail over a square pad and 4:3/3:4 heroes bottom-right (16:9 phone ratios)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1, cols: [1, 1.78, 1, 1.78] },
+        { weight: 1.38, cols: [1.33, 1.78, 1] },
+      ]),
+  },
+  {
+    id: 'phone169-grid-8',
+    name: 'Phone Grid 8',
+    category: 'Grid',
+    frameCount: 8,
+    description: 'Even and calm, no padding: 3:4 pair, central 4:3 hero pair, 3:4 pairs (16:9 phone ratios)',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.04, rows: [1, 1] },
+        { weight: 1.85, rows: [1, 1] },
+        { weight: 1.04, rows: [1, 1] },
+        { weight: 1, rows: [1, 1] },
+      ]),
+  },
+  {
+    id: 'phone169-banner-trail-7',
+    name: 'Banner Trail 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: '4:3 + 3:4 hero pair top-left, wide banner pad opening the trail (16:9 phone ratios)',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.63, cols: [1.78, 1, 1.04] },
+        { weight: 1, cols: [2.38, 1.78, 1, 1.09] },
       ]),
   },
 ];
@@ -785,7 +890,7 @@ const TUNED_FOR: Record<string, TemplateOrientation> = {
 };
 
 export function templateTunedFor(tpl: LayoutTemplate): TemplateOrientation {
-  if (tpl.id.startsWith('land-') || tpl.id.startsWith('story-')) return 'landscape';
+  if (tpl.id.startsWith('land-') || tpl.id.startsWith('story-') || tpl.id.startsWith('phone169-')) return 'landscape';
   if (tpl.id.startsWith('phone-') || tpl.id.startsWith('trim-')) return 'portrait';
   return TUNED_FOR[tpl.id] ?? 'any';
 }

@@ -136,3 +136,8 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   bigger size variance — not one hero plus confetti. Tuned for
   16:9 landscape pages; portrait pages transpose like other
   landscape-tuned templates.
+- **Layout heroes vary position (2026-12-27).** Don't put the hero
+  always top-left across a template set — repetitive over months.
+  The 16:9 phone-ratio pack (4:3/3:4 slots, 0-2 padding frames)
+  distributes heroes TR/CR/BC/CL/BR/C/TL via mirrored/flipped
+  variants, ratios unchanged.

@@ -1115,6 +1115,10 @@ const ALL_TEMPLATES: &[(&str, usize)] = &[
     ("story-twin-peaks-7",7),("story-bookends-7",7),("story-three-chapters-9",9),
     ("story-staircase-9",9),("story-center-stage-8",8),("story-mosaic-month-9",9),
     ("story-film-stills-10",10),("story-quartet-trail-9",9),("story-panorama-rail-7",7),
+    ("phone169-heroes-8",8),("phone169-portrait-anchor-6",6),
+    ("phone169-sliver-trail-8",8),("phone169-quartet-7",7),
+    ("phone169-trail-columns-10",10),("phone169-square-pad-7",7),
+    ("phone169-grid-8",8),("phone169-banner-trail-7",7),
 ];
 // 16:9 story pack, weights identical to shared/templates.ts makeRows/
 // makeColumns specs: each group is [weight, inner weights...]; `true` =
@@ -1130,6 +1134,32 @@ const STORY_TEMPLATES: &[(&str, bool, &[&[f64]])] = &[
     ("story-quartet-trail-9", true, &[&[1.3, 1.15, 0.85, 1.15, 0.85], &[0.8, 0.62, 1.0, 0.62, 1.0, 0.62]]),
     ("story-panorama-rail-7", false, &[&[2.0, 1.0, 1.0], &[0.8, 1.0, 1.0, 1.0], &[0.65, 1.0, 1.0]]),
 ];
+// 16:9 phone-ratio pack, weights identical to shared/templates.ts
+// (mirrored/flipped variants included): each group is
+// [weight, inner weights...]; true = rows of columns, false = columns.
+const PHONE169_TEMPLATES: &[(&str, bool, &[&[f64]])] = &[
+    ("phone169-heroes-8", true, &[&[1.63, 1.04, 1.0, 1.78], &[1.0, 0.69, 1.0, 1.78, 1.0, 1.78]]),
+    ("phone169-portrait-anchor-6", false, &[&[1.0, 1.4, 1.0, 1.0], &[1.85, 1.0, 1.0], &[2.08, 1.0]]),
+    ("phone169-sliver-trail-8", true, &[&[1.0, 2.5, 1.41, 2.5, 1.0], &[1.22, 1.88, 3.34, 1.88, 1.0]]),
+    ("phone169-quartet-7", true, &[&[1.0, 1.17, 1.0, 1.78, 1.0], &[1.08, 1.78, 1.0, 1.78]]),
+    ("phone169-trail-columns-10", false, &[&[1.85, 1.0, 1.0], &[0.93, 1.0, 1.0, 1.0, 1.0], &[1.04, 1.0, 1.0], &[1.12, 1.0, 1.0]]),
+    ("phone169-square-pad-7", true, &[&[1.0, 1.0, 1.78, 1.0, 1.78], &[1.38, 1.33, 1.78, 1.0]]),
+    ("phone169-grid-8", false, &[&[1.04, 1.0, 1.0], &[1.85, 1.0, 1.0], &[1.04, 1.0, 1.0], &[1.0, 1.0, 1.0]]),
+    ("phone169-banner-trail-7", true, &[&[1.63, 1.78, 1.0, 1.04], &[1.0, 2.38, 1.78, 1.0, 1.09]]),
+];
+fn phone169_slots(template: &str, canvas: &Value) -> Option<Vec<(f64, f64, f64, f64)>> {
+    let (_, rows, spec) = PHONE169_TEMPLATES.iter().find(|(id, _, _)| *id == template)?;
+    // Tuned for landscape; portrait page transposes like the live GUI.
+    let ratio = f(canvas, "widthMm") / f(canvas, "heightMm").max(1.0);
+    if ratio < 1.0 / 1.15 {
+        let mut swapped = canvas.clone();
+        swapped["widthMm"] = canvas["heightMm"].clone();
+        swapped["heightMm"] = canvas["widthMm"].clone();
+        return Some(weighted_slots(*rows, spec, &swapped).into_iter()
+            .map(|(x, y, w, h)| (y, x, h, w)).collect());
+    }
+    Some(weighted_slots(*rows, spec, canvas))
+}
 fn weighted_slots(rows: bool, spec: &[&[f64]], canvas: &Value) -> Vec<(f64, f64, f64, f64)> {
     let mx = f(canvas, "outerMarginMm") / f(canvas, "widthMm").max(0.001);
     let my = f(canvas, "outerMarginMm") / f(canvas, "heightMm").max(0.001);
@@ -1252,7 +1282,7 @@ fn apply_layout(j: &mut Value, pg_idx: usize, op: &Value) -> Result<(), String> 
             j["pages"][pg_idx]["document"]["activeTemplateId"] = json!(template);
             return Ok(());
         }
-        if let Some(slots) = story_slots(&template, &canvas) {
+        if let Some(slots) = story_slots(&template, &canvas).or_else(|| phone169_slots(&template, &canvas)) {
             apply_slots(j, pg_idx, slots, None);
             j["pages"][pg_idx]["document"]["activeTemplateId"] = json!(template);
             return Ok(());
@@ -1843,10 +1873,10 @@ fn layouts_value() -> Value {
     json!({
         "templates": ALL_TEMPLATES.iter().map(|(id, frames)| json!({
             "id": id, "frames": frames,
-            "rust_headless": GRID_TEMPLATES.iter().any(|(g, _, _)| g == id) || STORY_TEMPLATES.iter().any(|(g, _, _)| g == id),
+            "rust_headless": GRID_TEMPLATES.iter().any(|(g, _, _)| g == id) || STORY_TEMPLATES.iter().any(|(g, _, _)| g == id) || PHONE169_TEMPLATES.iter().any(|(g, _, _)| g == id),
         })).collect::<Vec<_>>(),
         "auto": ["smart (photo-aspect aware)", "bsp (seeded random)", "harmonious (ratio tiling)"],
-        "note": "Other templates + exact auto algorithms run in live Folio (GUI templates) or the Node prototype; Rust headless covers grid + 16:9 story templates + aspect grid auto.",
+        "note": "Other templates + exact auto algorithms run in live Folio (GUI templates) or the Node prototype; Rust headless covers grid + 16:9 story + 16:9 phone-ratio templates + aspect grid auto.",
     })
 }
 fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
@@ -2984,7 +3014,30 @@ mod tests {
                 assert!(*w > 0.02 && *h > 0.02, "{id}");
             }
         }
-        assert_eq!(ALL_TEMPLATES.len(), 49);
+        assert_eq!(ALL_TEMPLATES.len(), 57);
+    }
+    #[test]
+    fn phone169_templates_headless_counts_bounds_ratios() {
+        let canvas = json!({ "widthMm": 320.0, "heightMm": 180.0,
+            "outerMarginMm": 2.5, "gutterMm": 2.5 });
+        let layouts = layouts_value();
+        for (id, frames) in ALL_TEMPLATES.iter().filter(|(id, _)| id.starts_with("phone169-")) {
+            let entry = layouts["templates"].as_array().unwrap().iter()
+                .find(|t| t["id"] == *id).expect(id);
+            assert_eq!(entry["frames"], *frames, "{id}");
+            assert_eq!(entry["rust_headless"], true, "{id}");
+            let slots = phone169_slots(id, &canvas).expect(id);
+            assert_eq!(slots.len(), *frames, "{id}");
+            let mut phone = 0;
+            for (x, y, w, h) in &slots {
+                assert!(*x >= 0.0 && *y >= 0.0 && x + w <= 1.001 && y + h <= 1.001, "{id}");
+                let ratio = (w * 320.0) / (h * 180.0);
+                if (ratio - 4.0/3.0).abs() / (4.0/3.0) <= 0.10
+                    || (ratio - 0.75).abs() / 0.75 <= 0.10 { phone += 1; }
+            }
+            assert!(phone >= frames - 2, "{id}: only {phone}/{frames} phone-ratio");
+        }
+        assert_eq!(ALL_TEMPLATES.len(), 57);
     }
     #[test]
     fn instructions_about_120_words() {

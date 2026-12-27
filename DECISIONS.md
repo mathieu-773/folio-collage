@@ -196,3 +196,17 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   reason in the tray details panel, for folder scan and drag/drop
   upload alike. Non-image sidecars (.xmp/.txt) in a scanned folder
   stay ignored.
+- **No disk-watcher poll (2026-12-27).** The 2.5s external-change
+  watcher is removed: it kept misclassifying Folio's own writes
+  (template apply, Smart Compose) and reloading mid-edit. The project
+  file is private to Folio. Headless CLI/MCP writes ping the running
+  GUI over live IPC (`project-changed`), which reloads when clean and
+  warns when dirty; palette "Reload Project From Disk" covers the
+  manual case; autosave checks the disk record before every write and
+  refuses to silently overwrite an external change.
+- **Export project dialog (2026-12-27).** One "Export project…"
+  button, exclusive radio: Bundle (.folio.zip, used photos only by
+  default, checkbox to include all library images) or Project file
+  only (.folio.json, paths only, (i) hover explains restore needs the
+  originals in place). Missing photo files in a bundle are reported
+  in a toast, never silently skipped.

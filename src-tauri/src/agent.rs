@@ -2186,6 +2186,7 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
             let snapshot = write_snapshot(&project)?;
             atomic_write_shape(&project, &work, &wrapper)?;
             save_sidecar(&project, &work);
+            ping_live_project_changed(&project, &wrapper);
             let mut result = state_of(&work, Value::Null, 150.0);
             result["applied"] = json!(applied);
             result["snapshot"] = json!(snapshot);
@@ -2220,6 +2221,7 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
             let _ = std::fs::copy(&project, dir.join(format!("{}{stamp}.undone.json", snapshot_prefix(&project))));
             atomic_write_shape(&project, &restored, &wrapper)?;
             save_sidecar(&project, &restored);
+            ping_live_project_changed(&project, &wrapper);
             let _ = std::fs::remove_file(&latest);
             let mut result = state_of(&restored, Value::Null, 150.0);
             result["undone"] = json!(true);
@@ -2641,6 +2643,16 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
                         return;
                     }
                     let verb = s(&req, "verb");
+                    if verb == "project-changed" {
+                        // Headless CLI/MCP wrote the project file while
+                        // this GUI is open: notify the frontend, which
+                        // reloads if clean / warns if dirty. Replaces
+                        // the old 2.5s disk-watcher poll.
+                        let args = req.get("args").cloned().unwrap_or(json!({}));
+                        let _ = app.emit("project-changed-on-disk", args);
+                        let _ = writeln!(writer, "{}", json!({ "result": { "notified": true } }));
+                        return;
+                    }
                     if verb == "focus" {
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.unminimize();
@@ -2674,6 +2686,30 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
         }
         serve(listener, app, token, active_conns);
     });
+}
+
+/// After a headless write, ping any running GUI over live IPC so it
+/// can reload/notify immediately instead of polling the disk.
+fn ping_live_project_changed(path: &str, wrapper: &StoredWrapper) {
+    let project_id = wrapper.as_ref()
+        .and_then(|w| w.get("id")).and_then(|v| v.as_str()).map(|v| v.to_string());
+    let canon = std::fs::canonicalize(path)
+        .map(|c| c.to_string_lossy().to_string())
+        .unwrap_or_else(|_| path.to_string());
+    for d in read_discoveries() {
+        if d.token.is_empty() { continue; }
+        let Ok(stream) = UnixStream::connect(&d.socket) else { continue };
+        let timeout = Some(std::time::Duration::from_secs(2));
+        let _ = stream.set_read_timeout(timeout);
+        let _ = stream.set_write_timeout(timeout);
+        let Ok(mut writer) = stream.try_clone() else { continue };
+        let req = json!({ "verb": "project-changed", "token": d.token,
+            "args": { "projectPath": canon, "projectId": project_id } });
+        if writeln!(writer, "{req}").is_err() { continue; }
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        let _ = reader.read_line(&mut line);
+    }
 }
 
 /// Ask an already-running Folio GUI instance (matching `pid`, or the first

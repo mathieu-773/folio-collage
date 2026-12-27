@@ -60,13 +60,13 @@ import {
   deleteProjectRecordApi,
   ensurePhotoCacheApi,
   exportProjectBundleApi,
+  type ProjectExportOptions,
   importProjectApi,
   isTauri,
   listProjectRecordsWithWarningsApi,
   loadSamplePhotosApi,
   readProjectRecordApi,
   scanFolderStreamApi,
-  statProjectRecordApi,
   writeProjectRecordApi,
   type CorruptProjectFile,
   type ScanErrorItem,
@@ -362,7 +362,8 @@ interface CollageContextValue {
   duplicateProject: (id: string) => Promise<string | null>;
   deleteProject: (id: string) => Promise<boolean>;
   renameProject: (id: string, title: string) => Promise<boolean>;
-  exportProjectBundle: (id?: string) => Promise<boolean>;
+  exportProjectBundle: (id?: string, options?: ProjectExportOptions) => Promise<boolean>;
+  reloadProjectFromDisk: () => Promise<boolean>;
   importProject: () => Promise<string | null>;
 
   // Media library
@@ -552,7 +553,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const legacyAutosavePendingRef = useRef(false);
   const projectSessionRef = useRef(0);
   const lastPersistedRef = useRef<{ projectId: string; signature: string } | null>(null);
-  const lastWatchedStatRef = useRef<{ projectId: string; stamp: string } | null>(null);
   const flushInFlightRef = useRef<Promise<void> | null>(null);
   // Signatures of records this process wrote (ring per project), so the
   // disk watcher recognises its own autosaves even when it read the
@@ -567,6 +567,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Set by live agent edits; consumed by the next autosave so the record
   // is attributed to the agent, not mistaken for an external change.
   const pendingWriterRef = useRef<ProjectWriter | null>(null);
+  const externalWarnedRef = useRef<string>('');
   const latestEditorRef = useRef<EditorSnapshot | null>(null);
 
   const setCurrentProjectId = useCallback((id: string | null) => {
@@ -658,7 +659,12 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [fullscreen, setFullscreen] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
-  const [currentProjectPath, setCurrentProjectPath] = useState<string | null>(null);
+  const [currentProjectPath, setCurrentProjectPathState] = useState<string | null>(null);
+  const currentProjectPathRef = useRef<string | null>(null);
+  const setCurrentProjectPath = useCallback((path: string | null) => {
+    currentProjectPathRef.current = path;
+    setCurrentProjectPathState(path);
+  }, []);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [settings, setSettings] = useState<AppSettings>(() =>
@@ -1600,6 +1606,32 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ) {
       return;
     }
+    // Pre-write guard (replaces the old 2.5s watcher): if the record
+    // on disk is neither our last write nor what's in the editor,
+    // something external changed it — warn and refuse to overwrite.
+    if (currentId && isTauri) {
+      const diskEntry = await readProjectRecordApi(currentId).catch(() => null);
+      const disk = diskEntry?.record;
+      if (disk) {
+        const change = classifyDiskChange({
+          diskSignature: recordSignature(disk),
+          lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
+          localSignature: signature,
+          ownSignatures: ownSignaturesRef.current.get(currentId) ?? [],
+          lastWriter: disk.lastWriter,
+        });
+        if (change.kind === 'external') {
+          if (externalWarnedRef.current !== disk.modifiedAt) {
+            externalWarnedRef.current = disk.modifiedAt;
+            pushToast(
+              `${diskChangeLabel(change.writer)}; not overwriting it. Reload Project From Disk (Ctrl+Shift+P) to take the disk version.`,
+              'error'
+            );
+          }
+          throw new Error('Project changed on disk; autosave blocked to avoid overwriting it');
+        }
+      }
+    }
     const existing = currentId
       ? projectsRef.current.find((e) => e.record.id === currentId)?.record
       : undefined;
@@ -1645,7 +1677,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!existing && currentProjectIdRef.current === null && projectSessionRef.current === session) {
       setCurrentProjectId(record.id);
     }
-  }, [clearAutosave, rememberOwnSignature, setCurrentProjectId, upsertProjectEntry]);
+  }, [clearAutosave, pushToast, rememberOwnSignature, setCurrentProjectId, upsertProjectEntry]);
 
   useEffect(() => {
     if (!bootDoneRef.current || suppressAutosaveRef.current) return;
@@ -1771,7 +1803,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : nextPages[0].id;
       const nextFolders = record.state.sourceFolders ?? [];
       abortActiveScan();
-      lastWatchedStatRef.current = null;
       projectSessionRef.current++;
       replaceProject(nextPages, nextActiveId, record.state.pageSetup);
       setPhotos(storedPhotos);
@@ -1811,68 +1842,66 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [abortActiveScan, flushAutosave, pushToast, refreshProjects, rememberOwnSignature, replaceProject, setCurrentProjectId, setPickerOpen]
   );
 
-  // Watch the active stored record for external edits (headless agent
-  // CLI/MCP on the app-data file). Safe rule: reload only when the GUI
-  // editor is clean (local signature == last persisted); if dirty,
-  // warn once per external version and keep GUI edits. Uses a cheap
-  // file stat first and only reads the active record when mtime/size changes.
-  const externalWarnedRef = useRef<string>('');
+  const reloadProjectFromDisk = useCallback(async (): Promise<boolean> => {
+    const id = currentProjectIdRef.current;
+    if (!id) {
+      pushToast('No project open to reload', 'error');
+      return false;
+    }
+    await refreshProjects();
+    const disk = projectsRef.current.find((e) => e.record.id === id)?.record;
+    const snap = latestEditorRef.current;
+    const change = disk
+      ? classifyDiskChange({
+          diskSignature: recordSignature(disk),
+          lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
+          localSignature: snap ? editorSignature(snap) : null,
+          ownSignatures: ownSignaturesRef.current.get(id) ?? [],
+          lastWriter: disk.lastWriter,
+        })
+      : null;
+    if (!disk || change?.kind === 'own') {
+      pushToast('Project on disk is unchanged', 'success');
+      return true;
+    }
+    const ok = await openProject(id);
+    if (ok) pushToast('Reloaded project from disk', 'success');
+    return ok;
+  }, [openProject, pushToast, refreshProjects]);
+
+  // No disk watcher poll (Mathieu, 2026-12-27): the project file is
+  // private to Folio; headless CLI/MCP writes ping the GUI over live
+  // IPC ('project-changed-on-disk' below), palette Reload covers the
+  // manual case, and flushAutosave checks disk before every write so
+  // an external change is never silently overwritten. The 2.5s poll
+  // kept misclassifying own writes (template apply, Smart Compose)
+  // and reloading mid-edit.
   useEffect(() => {
     if (!isTauri) return;
-    let busy = false;
-    const timer = window.setInterval(() => {
-      const id = currentProjectIdRef.current;
-      if (!id || busy || !bootDoneRef.current || document.hidden || flushInFlightRef.current !== null) return;
-      busy = true;
-      // Capture persisted state up front: if an autosave starts or lands
-      // while we stat/read, this poll's disk snapshot may be the previous
-      // save compared against the new signature — abort and let the next
-      // poll judge the settled state instead of toasting our own write.
-      const persistedAtStart = lastPersistedRef.current?.signature ?? null;
-      void (async () => {
-        try {
-          const st = await statProjectRecordApi(id);
-          if (!st || currentProjectIdRef.current !== id) return;
-          const stamp = `${st.mtimeSecs}:${st.mtimeNanos}:${st.bytes}`;
-          if (lastWatchedStatRef.current?.projectId === id && lastWatchedStatRef.current.stamp === stamp) return;
-          const entry = await readProjectRecordApi(id);
-          if (currentProjectIdRef.current !== id) return;
-          if (
-            flushInFlightRef.current !== null ||
-            (lastPersistedRef.current?.signature ?? null) !== persistedAtStart
-          ) return;
-          const disk = entry?.record;
-          if (!disk) return;
-          lastWatchedStatRef.current = { projectId: id, stamp };
-          const snap = latestEditorRef.current;
-          const change = classifyDiskChange({
-            diskSignature: recordSignature(disk),
-            lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
-            localSignature: snap ? editorSignature(snap) : null,
-            ownSignatures: ownSignaturesRef.current.get(id) ?? [],
-            lastWriter: disk.lastWriter,
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    void (async () => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const un = await listen<{ projectId?: string; projectPath?: string }>(
+        'project-changed-on-disk',
+        (event) => {
+          const { projectId, projectPath } = event.payload ?? {};
+          const id = currentProjectIdRef.current;
+          const matches =
+            (projectId && id === projectId) ||
+            (projectPath && currentProjectPathRef.current === projectPath);
+          if (!matches || !id) return;
+          // openProject same-id path: clean editor reloads, dirty
+          // editor keeps GUI edits and warns. No silent clobber.
+          void openProject(id).then((ok) => {
+            if (ok) pushToast('Reloaded agent project changes', 'success');
           });
-          if (change.kind === 'own') return;
-          if (!change.dirty) {
-            if (await openProject(id)) {
-              pushToast(
-                change.writer === 'agent'
-                  ? 'Reloaded agent project changes'
-                  : 'Reloaded external project changes',
-                'success'
-              );
-            }
-          } else if (externalWarnedRef.current !== disk.modifiedAt) {
-            externalWarnedRef.current = disk.modifiedAt;
-            pushToast(
-              `${diskChangeLabel(change.writer)}; unsaved edits here were kept, not reloaded.`,
-              'error'
-            );
-          }
-        } catch { /* best-effort watch */ } finally { busy = false; }
-      })();
-    }, 2500);
-    return () => window.clearInterval(timer);
+        }
+      );
+      if (cancelled) un();
+      else unlisten = un;
+    })();
+    return () => { cancelled = true; unlisten?.(); };
   }, [openProject, pushToast]);
 
   const createProject = useCallback(async (): Promise<string | null> => {
@@ -1908,7 +1937,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return null;
     }
     abortActiveScan();
-    lastWatchedStatRef.current = null;
     projectSessionRef.current++;
     replaceProject([page], page.id);
     setPhotos([]);
@@ -1985,7 +2013,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
       await writeProjectRecordApi(record);
       abortActiveScan();
-      lastWatchedStatRef.current = null;
       projectSessionRef.current++;
       replaceProject([page], page.id);
       setPhotos(res.photos);
@@ -2171,7 +2198,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const exportProjectBundle = useCallback(
-    async (id?: string): Promise<boolean> => {
+    async (id?: string, options?: ProjectExportOptions): Promise<boolean> => {
       let record: StoredProjectRecord | undefined;
       if (id && id !== currentProjectIdRef.current) {
         record = projectsRef.current.find((e) => e.record.id === id)?.record;
@@ -2212,7 +2239,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
       try {
-        const res = await exportProjectBundleApi(record);
+        const res = await exportProjectBundleApi(record, options);
         if (res.blob) {
           const url = URL.createObjectURL(res.blob);
           const a = document.createElement('a');
@@ -2224,9 +2251,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           window.setTimeout(() => URL.revokeObjectURL(url), 4000);
         }
         pushToast(
-          res.savedPath ? `Bundle saved to ${res.savedPath}` : 'Project bundle exported',
+          res.savedPath
+            ? `${options?.projectFileOnly ? 'Project file' : 'Bundle'} saved to ${res.savedPath}`
+            : 'Project exported',
           'success'
         );
+        if (res.skippedCount && res.skippedCount > 0) {
+          pushToast(
+            `${res.skippedCount} photo file(s) were missing and not included in the bundle`,
+            'error'
+          );
+        }
         return true;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Export failed';
@@ -3832,6 +3867,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     deleteProject,
     renameProject,
     exportProjectBundle,
+    reloadProjectFromDisk,
     importProject,
 
     photos,

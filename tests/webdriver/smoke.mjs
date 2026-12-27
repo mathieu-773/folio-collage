@@ -14,7 +14,7 @@ const BIN = process.env.FOLIO_BIN || path.join(root, 'src-tauri/target/release/f
 const DRIVER = process.env.TAURI_DRIVER || 'tauri-driver';
 const PORT = Number(process.env.WD_PORT || 4444);
 const BASE = `http://127.0.0.1:${PORT}`;
-const OUT_DIR = path.join(root, 'test-results');
+const OUT_DIR = process.env.FOLIO_SHOT_DIR || path.join(root, 'test-results');
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-wd-profile-'));
@@ -60,6 +60,12 @@ const ctrlKey = (ch) => wd('POST', `/session/${session}/actions`, {
   actions: [{ type: 'key', id: 'kbd', actions: [
     { type: 'keyDown', value: '\uE009' }, { type: 'keyDown', value: ch },
     { type: 'keyUp', value: ch }, { type: 'keyUp', value: '\uE009' },
+  ] }],
+});
+const altKey = (ch) => wd('POST', `/session/${session}/actions`, {
+  actions: [{ type: 'key', id: 'kbd', actions: [
+    { type: 'keyDown', value: '\uE00A' }, { type: 'keyDown', value: ch },
+    { type: 'keyUp', value: ch }, { type: 'keyUp', value: '\uE00A' },
   ] }],
 });
 async function waitFor(fn, label, timeout = 30000) {
@@ -128,6 +134,7 @@ try {
       return bad.slice(0, 20);
     `);
     assert(badFontSizes.length === 0, `Unexpected computed font sizes outside {10,11,12,14,16}: ${JSON.stringify(badFontSizes)}`);
+    await exec(`return Promise.all([...document.querySelectorAll('img.photo-thumb, img.frame-image-layer')].map(i => i.decode().catch(() => {}))).then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))`);
     await saveShot('webkit_editor.png');
   });
 
@@ -216,6 +223,16 @@ try {
   await test('page lock blocks edits', async () => {
     const expand = await els('button[title="Expand pages overview"]');
     if (expand[0]) { await click(expand[0]); await sleep(500); }
+    const stripCheck = await exec(`
+      const legacy = document.querySelectorAll('.page-thumb-actions').length;
+      const thumb = document.querySelector('.page-thumb')?.getBoundingClientRect();
+      const lock = document.querySelector('.page-lock-toggle')?.getBoundingClientRect();
+      const topLeft = !!(thumb && lock && lock.left - thumb.left < thumb.width / 2 && lock.top - thumb.top < thumb.height / 2);
+      return { legacy, topLeft };
+    `);
+    assert(stripCheck.legacy === 0, `Expected 0 .page-thumb-actions, got ${stripCheck.legacy}`);
+    assert(stripCheck.topLeft, `Expected .page-lock-toggle in top-left corner of .page-thumb, got ${JSON.stringify(stripCheck)}`);
+
     const already = await els('.page-lock-badge');
     if (!already.length) {
       const lockBtn = await waitFor(async () => {
@@ -234,6 +251,44 @@ try {
     assert(toast, 'no lock feedback after edit attempt');
     const unlock = await els('button[title*="Unlock page"]');
     if (unlock[0]) await click(unlock[0]);
+    await waitFor(async () => (await els('.page-lock-badge')).length === 0, 'lock badge cleared');
+
+    // Right-click page thumb opens context menu with Duplicate Page and Delete Page.
+    const openPageCtx = async (idx) => exec(`
+      const t = document.querySelectorAll('.page-thumb')[${idx}];
+      if (!t) return false;
+      const r = t.getBoundingClientRect();
+      t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      return true;
+    `);
+    assert(await openPageCtx(0), 'failed to right-click page thumb');
+    await waitFor(async () => (await els('#context-menu')).length > 0, 'page context menu');
+    const ctxText = await exec(`return document.querySelector('#context-menu')?.innerText || ''`);
+    assert(ctxText.includes('Duplicate Page') && ctxText.includes('Delete Page'),
+      `Page context menu missing expected items: ${ctxText}`);
+    await saveShot('verify_page_ctx_menu.png');
+
+    await exec(`[...document.querySelectorAll('#context-menu .ctx-item')].find(b => (b.textContent || '').includes('Duplicate Page'))?.click()`);
+    await waitFor(async () => (await els('.page-thumb')).length === 2, '2 pages after duplicate');
+    const beforeIds = await exec(`return [...document.querySelectorAll('.page-thumb')].map(el => el.dataset.pageId)`);
+    await click((await els('.page-thumb'))[0]);
+    await sleep(150);
+    await keys('4'); // Enter Pages zone
+    await sleep(150);
+    await altKey('\uE014'); // Alt+ArrowRight reorders active page
+    await waitFor(async () => {
+      const ids = await exec(`return [...document.querySelectorAll('.page-thumb')].map(el => el.dataset.pageId)`);
+      return ids[0] === beforeIds[1] && ids[1] === beforeIds[0];
+    }, 'pages reordered via Alt+ArrowRight');
+    await saveShot('verify_page_strip_2pages.png');
+
+    // Delete the duplicated page (now at index 0) via context menu to restore original Page 1.
+    assert(await openPageCtx(0), 'failed to right-click duplicated page thumb');
+    await waitFor(async () => (await els('#context-menu')).length > 0, 'page context menu for delete');
+    await exec(`[...document.querySelectorAll('#context-menu .ctx-item')].find(b => (b.textContent || '').includes('Delete Page'))?.click()`);
+    await waitFor(async () => (await els('.page-thumb')).length === 1, '1 page restored after delete');
+    await keys('2'); // Back to Canvas zone
+    await sleep(150);
   });
 
   await test('export dialog opens (Ctrl+E) and closes (Esc)', async () => {
@@ -248,7 +303,7 @@ try {
   });
 
   await test('Page Format picker separates presets from custom and has no orientation duplicates', async () => {
-    await click(await el('#tab-inspector-canvas'));
+    await click(await el('#tab-inspector-project'));
     await sleep(200);
     const presetCheck = await exec(`
       const sel = document.querySelector('#canvas-preset-select');
@@ -283,9 +338,10 @@ try {
       return { n, tabText, hasInnerImage, hasMultiSlider };
     `);
     assert(state.n >= 2, `Expected >=2 frames, got ${state.n}`);
-    assert(state.tabText.includes(`Frames (${state.n})`), `Expected tab 'Frames (${state.n})', got '${state.tabText}'`);
+    assert(state.tabText.includes(`Frame (${state.n})`), `Expected tab 'Frame (${state.n})', got '${state.tabText}'`);
     assert(!state.hasInnerImage, 'Batch inspector should hide Inner Image crop controls');
     assert(state.hasMultiSlider, 'Missing #multi-corner-radius-slider');
+    await saveShot('verify_frame_tab.png');
 
     const clips = await exec(`
       const slider = document.querySelector('#multi-corner-radius-slider');
@@ -393,6 +449,14 @@ try {
     }`);
     assert(state.bar.includes('2 selected'), `ctrl+click should auto-enter selection: ${JSON.stringify(state)}`);
     assert(state.badges === 9 && state.checked === 2, `checkboxes expected: ${JSON.stringify(state)}`);
+    const barFit = await exec(`
+      const tray = document.querySelector('#media-tray-panel')?.getBoundingClientRect();
+      const done = document.querySelector('#btn-tray-clear-selection')?.getBoundingClientRect();
+      if (!tray || !done) return { ok: false, reason: 'missing tray or done button' };
+      return { ok: done.right <= tray.right + 0.5, doneRight: done.right, trayRight: tray.right };
+    `);
+    assert(barFit.ok, `Tray selection bar Done button clips tray: ${JSON.stringify(barFit)}`);
+    await saveShot('verify_tray_selection.png');
 
     await keys('\uE00C'); // Esc exits selection
     await sleep(200);
@@ -446,13 +510,7 @@ try {
     const frameCount = await exec(`return document.querySelectorAll('[data-frame-id]').length`);
     assert(frameCount >= 4, `Expected >=4 frames, got ${frameCount}`);
 
-    const altI = () => wd('POST', `/session/${session}/actions`, {
-      actions: [{ type: 'key', id: 'kbd', actions: [
-        { type: 'keyDown', value: '\uE00A' }, { type: 'keyDown', value: 'i' },
-        { type: 'keyUp', value: 'i' }, { type: 'keyUp', value: '\uE00A' },
-      ] }],
-    });
-    await altI();
+    await altKey('i');
     await waitFor(async () =>
       (await exec(`return document.querySelectorAll('.agent-id-overlay').length`)) === frameCount,
       'agent ID overlays visible');
@@ -469,19 +527,42 @@ try {
 
     await ctrlKey(',');
     await waitFor(async () =>
-      (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Settings"]')`)),
+      (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Studio Settings"]')`)),
       'settings modal');
+    const cardCount = await exec(`return document.querySelectorAll('[role="dialog"][aria-label="Studio Settings"] .settings-card').length`);
+    assert(cardCount >= 2, `Expected grouped .settings-card sections, got ${cardCount}`);
     const toggles = await exec(`return {
       smart: document.querySelector('#settings-toggle-smart-crop')?.getAttribute('aria-checked'),
       agent: document.querySelector('#settings-toggle-agent-edits')?.getAttribute('aria-checked'),
     }`);
     assert(toggles.smart === 'true', `Expected Smart Crop default true, got ${toggles.smart}`);
     assert(toggles.agent === 'false', `Expected Allow Agent Edits default false, got ${toggles.agent}`);
+    await saveShot('verify_settings_dark.png');
 
+    // Toggle light theme briefly for visual QA, then restore dark theme.
+    await click(await el('#settings-theme-light'));
+    await waitFor(async () =>
+      (await exec(`return document.documentElement.dataset.theme === 'light'`)),
+      'light theme applied');
     await keys('\uE00C'); // Escape closes settings
     await waitFor(async () =>
-      (await exec(`return !document.querySelector('[role="dialog"][aria-label="Settings"]')`)),
+      (await exec(`return !document.querySelector('[role="dialog"][aria-label="Studio Settings"]')`)),
       'settings modal closed');
+    await sleep(250);
+    await saveShot('verify_editor_light.png');
+
+    await ctrlKey(',');
+    await waitFor(async () =>
+      (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Studio Settings"]')`)),
+      'settings modal reopened');
+    await click(await el('#settings-theme-dark'));
+    await waitFor(async () =>
+      (await exec(`return document.documentElement.dataset.theme !== 'light'`)),
+      'dark theme restored');
+    await keys('\uE00C');
+    await waitFor(async () =>
+      (await exec(`return !document.querySelector('[role="dialog"][aria-label="Studio Settings"]')`)),
+      'settings modal closed after restoring dark theme');
 
     // Command Palette opens with Ctrl+Shift+P, uses real theme text color, and closes on Esc.
     await wd('POST', `/session/${session}/actions`, {

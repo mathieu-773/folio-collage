@@ -1863,26 +1863,49 @@ groups['page-ops'] = async (check) => {
     const st = await waitState(pg, (s) => pred(s.pages.map((p) => p.name)));
     return st.pages.map((p) => p.name);
   };
-  // Duplicate first page via its strip button (hover actions in DOM).
-  const dup = await pg.evaluate(() => {
-    const thumb = document.querySelectorAll('.page-thumb')[0];
-    const b = thumb?.querySelector('button[title="Duplicate page"]');
-    if (b) { b.click(); return true; }
-    return false;
-  });
-  check('duplicate page button present', dup);
+  // Helper: right-click a page thumb and click an item in #context-menu.
+  const openPageMenuClick = async (idx, label) => {
+    const opened = await pg.evaluate((i) => {
+      const thumb = document.querySelectorAll('.page-thumb')[i];
+      if (!thumb) return false;
+      const r = thumb.getBoundingClientRect();
+      thumb.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+      }));
+      return true;
+    }, idx);
+    if (!opened) return false;
+    await pg.waitForSelector('#context-menu');
+    const clicked = await pg.evaluate((txt) => {
+      const btn = [...document.querySelectorAll('#context-menu .ctx-item')]
+        .find((el) => (el.textContent || '').includes(txt));
+      if (btn && !btn.disabled) { btn.click(); return true; }
+      return false;
+    }, label);
+    await sleep(250);
+    return clicked;
+  };
+  // Clean page strip: bottom action bar removed, top-left lock toggle kept.
+  const legacyActions = await pg.evaluate(() => document.querySelectorAll('.page-thumb-actions').length);
+  check('page thumb bottom action bar removed', legacyActions === 0, `found=${legacyActions}`);
+  // Duplicate first page via right-click context menu.
+  const dup = await openPageMenuClick(0, 'Duplicate Page');
+  check('duplicate page menu item present', dup);
   let ns = await waitNames((n) => n.length === 4);
   check('duplicate adds a page', ns.length === 4, ns.join(','));
   await ctrl(pg, 'z');
   ns = await waitNames((n) => n.length === 3);
   check('duplicate undo', ns.length === 3, ns.join(','));
-  // Reorder: move Page 1 right.
-  await pg.evaluate(() => {
-    document.querySelectorAll('.page-thumb')[0]
-      ?.querySelector('button[title="Move page right"]')?.click();
-  });
+  // Reorder: select Page 1 in Pages zone (4) and press Alt+ArrowRight.
+  await pg.evaluate(() => document.querySelectorAll('.page-thumb')[0]?.click());
+  await sleep(250);
+  await pg.keyboard.press('4');
+  await sleep(150);
+  await pg.keyboard.down('Alt');
+  await pg.keyboard.press('ArrowRight');
+  await pg.keyboard.up('Alt');
   ns = await waitNames((n) => n[0] === 'Page 2');
-  check('move right reorders pages', ns.join(',') === 'Page 2,Page 1,Page 3', ns.join(','));
+  check('Alt+Right reorders pages', ns.join(',') === 'Page 2,Page 1,Page 3', ns.join(','));
   await ctrl(pg, 'z');
   ns = await waitNames((n) => n[0] === 'Page 1');
   check('reorder undo', ns.join(',') === 'Page 1,Page 2,Page 3', ns.join(','));
@@ -1905,7 +1928,7 @@ groups['page-ops'] = async (check) => {
   await ctrl(pg, 'z');
   ns = await waitNames((n) => n[0] === 'Page 1');
   check('rename undo', ns[0] === 'Page 1', ns.join(','));
-  // Lock active page: frame drag / delete blocked.
+  // Lock active page via top-left lock toggle: frame drag / delete blocked.
   await pg.evaluate(() => {
     document.querySelectorAll('.page-thumb')[0]
       ?.querySelector('button[title^="Lock page"]')?.click();
@@ -1924,13 +1947,9 @@ groups['page-ops'] = async (check) => {
   });
   st = await waitState(pg, (s) => !s.pages[0].locked);
   check('page unlock persists', !st.pages[0].locked);
-  // Delete page + undo.
-  await pg.evaluate(() => document.querySelectorAll('.page-thumb')[2]?.click());
-  await sleep(600);
-  await pg.evaluate(() => {
-    document.querySelector('.page-thumb.active')
-      ?.querySelector('button[title="Delete page"]')?.click();
-  });
+  // Delete page via right-click context menu + undo.
+  const del = await openPageMenuClick(2, 'Delete Page');
+  check('delete page menu item present', del);
   ns = await waitNames((n) => n.length === 2);
   check('delete page removes it', ns.length === 2, ns.join(','));
   await ctrl(pg, 'z');

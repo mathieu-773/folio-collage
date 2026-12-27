@@ -32,9 +32,18 @@
   will-change: transform;
 }
 
+/* Outgoing page during the D5 page transition: exact paper copy sliding
+   away beneath the incoming sheet. Never interactive. */
+.page-transition-outgoing {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+}
+
 /* Actual Physical Collage Page */
 .collage-paper {
   position: relative;
+  z-index: 1;
   box-shadow: var(--shadow-paper), 0 0 0 1px rgba(127, 135, 150, 0.35);
   border-radius: 1px;
   overflow: visible;

@@ -474,25 +474,95 @@ export const CanvasWorkspace: React.FC = () => {
   // interruptible. Never during direct manipulation or keyboard nudges.
   const prevFrameRectsRef = useRef<Map<string, Rect>>(new Map());
   const flipAnimsRef = useRef<Animation[]>([]);
-  const prevPageIdxRef = useRef<number>(-1);
+  const prevPageRef = useRef<{ id: string; idx: number }>({ id: '', idx: -1 });
   const pageJustSwitchedRef = useRef(false);
+  // Snapshot of the paper as last rendered, so a page switch can show the
+  // outgoing page sliding away beneath the incoming one (exact DOM copy:
+  // frames, crops, radii and locks all match, no second renderer).
+  const paperSnapshotRef = useRef<{ pageId: string; node: HTMLElement } | null>(null);
+  const pageTransitionRef = useRef<{
+    incoming: Animation | null;
+    outgoing: Animation | null;
+    outgoingEl: HTMLElement | null;
+  }>({ incoming: null, outgoing: null, outgoingEl: null });
 
+  // Page transition D5 (Mathieu, locked 2026-12-27): balanced parallax +
+  // direction-signed tilt. Incoming 84px / outgoing 56px, 300ms, 4px
+  // overshoot at 72%, 0.6deg tilt. State is final immediately; switching
+  // again mid-flight cancels and restarts from the new page.
   useLayoutEffect(() => {
     const idx = pages.findIndex((pg) => pg.id === activePageId);
-    const prevIdx = prevPageIdxRef.current;
-    prevPageIdxRef.current = idx;
-    if (prevIdx === -1 || prevIdx === idx || !paperRef.current) return;
+    const prev = prevPageRef.current;
+    prevPageRef.current = { id: activePageId, idx };
+    const paper = paperRef.current;
+    if (prev.idx === -1 || prev.idx === idx || !paper) return;
+    // Only animate real page-to-page switches inside this project, not
+    // project opens / page deletions where the old page is gone.
+    if (!pages.some((pg) => pg.id === prev.id)) return;
     pageJustSwitchedRef.current = true;
+
+    const running = pageTransitionRef.current;
+    running.incoming?.cancel();
+    running.outgoing?.cancel();
+    running.outgoingEl?.remove();
+    pageTransitionRef.current = { incoming: null, outgoing: null, outgoingEl: null };
     if (prefersReducedMotion()) return;
-    const dir = idx > prevIdx ? 1 : -1;
-    paperRef.current.animate(
+
+    const dir = idx > prev.idx ? 1 : -1;
+    const snapshot = paperSnapshotRef.current;
+    let outgoingEl: HTMLElement | null = null;
+    let outgoing: Animation | null = null;
+    if (snapshot && snapshot.pageId === prev.id && paper.parentElement) {
+      outgoingEl = snapshot.node;
+      outgoingEl.removeAttribute('id');
+      outgoingEl.setAttribute('aria-hidden', 'true');
+      outgoingEl.classList.add('page-transition-outgoing');
+      // Centre the outgoing sheet where it sat, even if the incoming
+      // page has a different format/size.
+      const w = parseFloat(outgoingEl.style.width) || paper.offsetWidth;
+      const h = parseFloat(outgoingEl.style.height) || paper.offsetHeight;
+      outgoingEl.style.left = `calc(50% - ${w / 2}px)`;
+      outgoingEl.style.top = `calc(50% - ${h / 2}px)`;
+      paper.parentElement.insertBefore(outgoingEl, paper);
+      outgoing = outgoingEl.animate(
+        [
+          { transform: 'translateX(0) scale(1)', opacity: 1 },
+          { transform: `translateX(${-dir * 56}px) scale(0.99)`, opacity: 0 },
+        ],
+        { duration: 300, easing: EASE_OUT, fill: 'forwards' }
+      );
+      const el = outgoingEl;
+      outgoing.onfinish = () => el.remove();
+    }
+    const incoming = paper.animate(
       [
-        { transform: `translateX(${dir * 28}px)`, opacity: 0.35 },
-        { transform: 'translateX(0)', opacity: 1 },
+        {
+          transform: `translateX(${dir * 84}px) scale(0.99) rotate(${dir * 0.6}deg)`,
+          opacity: 0.1,
+        },
+        {
+          transform: `translateX(${-dir * 4}px) scale(1.003) rotate(0deg)`,
+          opacity: 1,
+          offset: 0.72,
+        },
+        { transform: 'translateX(0) scale(1) rotate(0deg)', opacity: 1 },
       ],
-      { duration: 200, easing: EASE_OUT }
+      { duration: 300, easing: EASE_OUT }
     );
+    pageTransitionRef.current = { incoming, outgoing, outgoingEl };
   }, [activePageId, pages]);
+
+  // Keep the outgoing-page snapshot current. Runs after the transition
+  // effect above in the same commit, so a switch consumes the old page's
+  // snapshot before this stores the new page's. Skipped mid-drag: the
+  // paper is being manipulated, not about to be switched away from.
+  useLayoutEffect(() => {
+    if (activeDrag || !paperRef.current) return;
+    paperSnapshotRef.current = {
+      pageId: activePageId,
+      node: paperRef.current.cloneNode(true) as HTMLElement,
+    };
+  }, [doc, activePageId, paperW, paperH, activeDrag]);
 
   useLayoutEffect(() => {
     const prev = prevFrameRectsRef.current;

@@ -98,3 +98,10 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   context menu, status bar and Alt+I overlay. Locked pages get the
   same top-left lock badge as locked frames in the bottom overview
   bar, visible whether the page is active or not.
+- **Page transition D5 (locked 2026-12-27).** Balanced parallax +
+  direction-aware tilt (D2+D4 from the mockup round): incoming page
+  slides 84px, outgoing 56px beneath it, 300ms, 4px overshoot,
+  0.6° tilt signed by direction, so switching feels like the page is
+  swept away beneath you but stays fast enough not to annoy.
+  Direction-awareness matters; interruptible, off under
+  prefers-reduced-motion.

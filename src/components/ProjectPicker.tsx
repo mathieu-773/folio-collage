@@ -804,7 +804,7 @@ export const ProjectPicker: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="Export project"
-            style={{ width: 440 }}
+            style={{ width: 560 }}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setExportOpen(false); }
@@ -816,62 +816,36 @@ export const ProjectPicker: React.FC = () => {
                 <X size={14} />
               </button>
             </div>
-            <div className="modal-body">
-              <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
-                <input
-                  type="radio"
-                  name="export-mode"
-                  checked={exportMode === 'bundle'}
-                  onChange={() => setExportMode('bundle')}
-                  style={{ marginTop: 3 }}
-                />
-                <span>
-                  <strong>Bundle (.folio.zip)</strong>
-                  <br />
-                  <span style={{ color: 'var(--text-muted)' }}>
-                    Project + original images, self-contained.
-                    {' '}{usedPhotoIds(selected.record.state.pages).size} used photo(s)
-                    {' '}of {selected.record.state.photos?.length ?? 0} in library.
+            <div className="modal-body export-body">
+              <div className={`export-card${exportMode === 'bundle' ? ' selected' : ''}`}>
+                <label className="export-option">
+                  <input type="radio" name="export-mode" checked={exportMode === 'bundle'} onChange={() => setExportMode('bundle')} />
+                  <span className="export-option-text">
+                    <strong>Bundle (.folio.zip)</strong>
+                    <span className="export-subtitle">
+                      Self-contained archive · {usedPhotoIds(selected.record.state.pages).size} of {selected.record.state.photos?.length ?? 0} library photos used
+                    </span>
                   </span>
-                </span>
-              </label>
-              <label
-                style={{
-                  display: 'flex', gap: 10, alignItems: 'center', marginLeft: 28,
-                  cursor: exportMode === 'bundle' ? 'pointer' : 'default',
-                  opacity: exportMode === 'bundle' ? 1 : 0.45,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={exportAllLibrary}
-                  disabled={exportMode !== 'bundle'}
-                  onChange={(e) => setExportAllLibrary(e.target.checked)}
-                />
-                <span>Include all library images (not just used)</span>
-              </label>
-              <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
-                <input
-                  type="radio"
-                  name="export-mode"
-                  checked={exportMode === 'project-file'}
-                  onChange={() => setExportMode('project-file')}
-                  style={{ marginTop: 3 }}
-                />
-                <span>
-                  <strong>Project file only (.folio.json)</strong>{' '}
-                  <span
-                    title="Stores pages, frames, crops, page setup and photo file paths — no image data. Restoring only works while the original photo files still exist at the same paths; if the photos are gone, frames point at missing files and need relinking."
-                    style={{ display: 'inline-flex', verticalAlign: 'middle', color: 'var(--text-muted)' }}
-                  >
-                    <Info size={14} />
+                </label>
+                <label className={`export-checkbox${exportMode === 'bundle' ? '' : ' disabled'}`}>
+                  <input type="checkbox" checked={exportAllLibrary} disabled={exportMode !== 'bundle'} onChange={(e) => setExportAllLibrary(e.target.checked)} />
+                  <span>Include all library images</span>
+                </label>
+              </div>
+              <div className={`export-card${exportMode === 'project-file' ? ' selected' : ''}`}>
+                <label className="export-option">
+                  <input type="radio" name="export-mode" checked={exportMode === 'project-file'} onChange={() => setExportMode('project-file')} />
+                  <span className="export-option-text">
+                    <strong>
+                      Project file only (.folio.json){' '}
+                      <span className="export-info" title="Stores pages, frames, crops, page setup and photo file paths — no image data. Restoring only works while the original photo files still exist at the same paths; if the photos are gone, frames point at missing files and need relinking.">
+                        <Info size={14} />
+                      </span>
+                    </strong>
+                    <span className="export-subtitle">Saves layout and crops; keeps original paths</span>
                   </span>
-                  <br />
-                  <span style={{ color: 'var(--text-muted)' }}>
-                    Small backup of the work; images stay where they are.
-                  </span>
-                </span>
-              </label>
+                </label>
+              </div>
             </div>
             <div className="modal-footer">
               <button className="btn" onClick={() => setExportOpen(false)}>Cancel</button>

@@ -12,12 +12,15 @@
 //   CHROME_PATH  Chromium / chrome-headless-shell executable
 //   ONLY         comma list of group names to run (see --list)
 //
-// Coverage = the regression-shaped bugs of Dec 2026: frame drag vs
-// marquee, crop double-press, tray scroll invariant on drop,
-// highlight vs selection, transition G (no tilt/scale), quick-look,
-// rescan metadata-only (no ML endpoint), undo compose/shuffle/
-// page-add, gutter reflow, apply-all vs locked, pages-zone live
-// switch, template slider alignment, export-dialog exclusivity.
+// Coverage = the regression-shaped bugs of Dec 2026 (exhaustive list
+// in README): picker fan, marquee removal, frame drag, crop, tray
+// scroll/scrollbar, highlight vs selection, transition G, quick-look
+// + Shift+Space marking, rescan, month search, template slider,
+// shuffle-17/used, template-apply warning, no external-change toast,
+// watcher reload command, stars toggle, corner-radius apply-all,
+// project-setup inheritance, apply-all vs locked, pages zone, undo
+// (compose/shuffle/page/library/relink/rename), import errors/AVIF
+// accept, export-dialog exclusivity.
 import { spawn, execSync } from 'node:child_process';
 import { existsSync, globSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -139,15 +142,28 @@ async function openSeeded(rec, opts = {}) {
       opts.requests?.push({ url: u, body: req.postData() || '' });
       req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
         folder: '/tmp/photos', recursive: true, photos: opts.scanPhotos || [],
-        errors: [], skipped: 0, cancelled: false }) });
+        errors: opts.scanErrors || [], skipped: 0, cancelled: false }) });
+    } else if (u.includes('/api/media/upload')) {
+      opts.requests?.push({ url: u, body: req.postData() || '' });
+      req.respond({ status: 200, contentType: 'application/json',
+        body: JSON.stringify(opts.uploadResponse || { photos: [], errors: [] }) });
+    } else if (u.includes('/api/project/relink')) {
+      opts.requests?.push({ url: u, body: req.postData() || '' });
+      req.respond({ status: 200, contentType: 'application/json',
+        body: JSON.stringify(opts.relinkResponse || { relinked: [] }) });
     } else if (/\/api\//.test(u) && !u.includes('.ts')) {
       opts.requests?.push({ url: u, body: req.postData() || '' });
       req.respond({ status: 200, contentType: 'application/json', body: '{}' });
     } else req.continue();
   });
-  await pg.evaluateOnNewDocument((r) => {
-    localStorage.setItem('folio.projects.v1', JSON.stringify([r]));
-  }, rec);
+  await pg.evaluateOnNewDocument((r, settings) => {
+    // Deterministic: no persisted UI/filter/settings leaking between groups.
+    for (const k of ['folio.ui.v1', 'folio.filters.v1', 'folio.settings.v1'])
+      localStorage.removeItem(k);
+    if (settings) localStorage.setItem('folio.settings.v1', JSON.stringify(settings));
+    localStorage.setItem('folio.projects.v1',
+      JSON.stringify(Array.isArray(r) ? r : [r]));
+  }, rec, opts.settings || null);
   await pg.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await sleep(700);
   if (await pg.$('.picker-card')) {
@@ -193,6 +209,47 @@ const ctrl = async (pg, key) => {
   await pg.keyboard.up('Control');
   await sleep(600);
 };
+const toastText = (pg) => pg.evaluate(() =>
+  [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | '));
+// Collect every toast seen during fn() (toasts expire after 2.6s, max 2 kept).
+const collectToasts = async (pg, fn, waitMs = 3200) => {
+  await pg.evaluate(() => {
+    window.__toasts = [];
+    window.__toastObs = new MutationObserver(() => {
+      for (const t of document.querySelectorAll('.toast'))
+        if (!window.__toasts.includes(t.textContent)) window.__toasts.push(t.textContent);
+    });
+    window.__toastObs.observe(document.body, { childList: true, subtree: true });
+  });
+  await fn();
+  await sleep(waitMs);
+  return pg.evaluate(() => { window.__toastObs.disconnect(); return window.__toasts; });
+};
+const paletteRun = async (pg, query) => {
+  await pg.keyboard.down('Control'); await pg.keyboard.down('Shift');
+  await pg.keyboard.press('p');
+  await pg.keyboard.up('Shift'); await pg.keyboard.up('Control');
+  await sleep(400);
+  await pg.keyboard.type(query);
+  await sleep(300);
+  const label = await pg.evaluate(() =>
+    document.querySelector('.ctx-item .ctx-left')?.textContent ?? null);
+  await pg.keyboard.press('Enter');
+  await sleep(600);
+  return label;
+};
+const setRange = (pg, selector, value) => pg.evaluate((sel, v) => {
+  const s = document.querySelector(sel);
+  if (!s) return false;
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype, 'value').set;
+  setter.call(s, String(v));
+  s.dispatchEvent(new Event('input', { bubbles: true }));
+  s.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}, selector, value);
+const persisted = (pg) => pg.evaluate(() =>
+  JSON.parse(localStorage.getItem('folio.projects.v1') || '[]')[0] ?? null);
 
 // ---------- groups ----------
 const groups = {};
@@ -545,7 +602,7 @@ groups['apply-all-locked'] = async (check) => {
   p3.pageSetupOverride = { spacing: { gutterMm: 12, outerMarginMm: 8, linkMargins: true } };
   p3.locked = true;
   const rec = record({ photos: [photo(1)], pages: [p1, p2, p3],
-    extraState: { projectPageSetup: { canvas: canvas() } } });
+    extraState: { pageSetup: canvas() } });
   const { pg, errors } = await openSeeded(rec);
   await pg.waitForSelector('.collage-frame'); await sleep(600);
   await pg.evaluate(() => document.querySelector('#tab-inspector-project')?.click());
@@ -651,6 +708,623 @@ groups['export-dialog'] = async (check) => {
   const cbDisabled = await pg.evaluate(() =>
     document.querySelector('input[type=checkbox]')?.disabled);
   check('project-file mode disables checkbox (exclusive)', cbDisabled === true);
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Picker: auto-selected card stacked (ring+Open only), keyboard/click
+// fans, fan capped at 7 sheets even for 13-page projects.
+groups['picker-fan'] = async (check) => {
+  const mkRec = (id, title, nPages, modifiedAt) => ({
+    id, title, createdAt: '2026-12-20T10:00:00.000Z', modifiedAt,
+    state: { pages: Array.from({ length: nPages }, (_, i) =>
+      page(id + '-pg' + i, 'Page ' + (i + 1), [frame('f' + i, 0.1, 0.1, 0.5, 0.5)])),
+      activePageId: id + '-pg0', photos: [], sourceFolders: [] },
+  });
+  const recs = [mkRec('alpha', 'Alpha', 13, '2026-12-27T10:00:00.000Z'),
+    mkRec('beta', 'Beta', 3, '2026-12-26T10:00:00.000Z')];
+  const { pg, errors } = await openSeeded(recs, { stayInPicker: true });
+  await pg.waitForSelector('.picker-card'); await sleep(600);
+  await pg.mouse.move(5, 5); await sleep(500);
+  const cardState = (title) => pg.evaluate((t) => {
+    const card = document.querySelector(`.picker-card[aria-label="${t}"]`);
+    if (!card) return null;
+    const fan = card.querySelector('.picker-fan-page');
+    return { cls: card.className,
+      fanPages: card.querySelectorAll('.picker-fan-page').length,
+      previews: card.querySelectorAll('.picker-page-preview').length,
+      fanOpacity: fan ? getComputedStyle(fan).opacity : null };
+  }, title);
+  let a = await cardState('Alpha');
+  check('auto-selected card stacked (not user-selected)',
+    a.cls.includes('selected') && !a.cls.includes('user-selected'), a.cls);
+  check('pre-fan: fan sheets hidden', a.fanOpacity === '0', `opacity=${a.fanOpacity}`);
+  check('fan cap 7 sheets for 13 pages', a.fanPages === 6 && a.previews === 7,
+    `fan=${a.fanPages} previews=${a.previews}`);
+  await pg.keyboard.press('ArrowLeft'); await sleep(600);
+  a = await cardState('Alpha');
+  check('keyboard nav fans auto-selected card',
+    a.cls.includes('user-selected') && a.fanOpacity === '1',
+    `${a.cls} opacity=${a.fanOpacity}`);
+  await pg.keyboard.press('ArrowRight'); await sleep(600);
+  a = await cardState('Alpha');
+  const b = await cardState('Beta');
+  check('moving selection restacks old, fans new',
+    !a.cls.includes('user-selected') && b.cls.includes('user-selected'),
+    `alpha=${a.cls} beta=${b.cls}`);
+  await pg.evaluate(() =>
+    document.querySelector('.picker-card[aria-label="Alpha"]')?.click());
+  await sleep(600);
+  a = await cardState('Alpha');
+  const stillPicker = await pg.evaluate(() => Boolean(document.querySelector('.picker-card')));
+  check('click fans without opening', a.cls.includes('user-selected') && stillPicker);
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Marquee removed: desk drag creates no selection rect, does not pan,
+// pointerdown deselects; Shift+desk-drag preserves selection.
+groups['marquee-removal'] = async (check) => {
+  const rec = record({ photos: [], pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.05, 0.08, 0.4, 0.6), frame('f2', 0.55, 0.08, 0.35, 0.6),
+  ])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(600);
+  const selCount = () => pg.evaluate(() =>
+    document.querySelectorAll('.collage-frame[data-selected="true"]').length);
+  const r1 = await frameRect(pg, 'f1'); const r2 = await frameRect(pg, 'f2');
+  await pg.mouse.click(r1.cx, r1.cy); await sleep(250);
+  await pg.keyboard.down('Shift');
+  await pg.mouse.click(r2.cx, r2.cy);
+  await pg.keyboard.up('Shift'); await sleep(250);
+  check('two frames selected', (await selCount()) === 2);
+  const before = await domSnap(pg);
+  const desk = await pg.evaluate(() => {
+    const r = document.querySelector('#collage-paper').getBoundingClientRect();
+    return { x: r.x + 15, y: r.y + 15, tx: r.x + r.width / 2, ty: r.y + r.height / 2,
+      transform: getComputedStyle(document.querySelector('.canvas-desk-stage')).transform };
+  });
+  await pg.mouse.move(desk.x, desk.y); await pg.mouse.down();
+  await pg.mouse.move(desk.tx, desk.ty, { steps: 8 }); await sleep(300);
+  const during = await pg.evaluate(() => ({
+    marquee: Boolean(document.querySelector(
+      '[class*="marquee"],[class*="selection-rect"],[class*="rubber"]')),
+    selected: document.querySelectorAll('.collage-frame[data-selected="true"]').length,
+    transform: getComputedStyle(document.querySelector('.canvas-desk-stage')).transform,
+  }));
+  check('no marquee element during desk drag', !during.marquee);
+  check('desk pointerdown deselected', during.selected === 0);
+  check('desk drag does not pan', during.transform === desk.transform,
+    `${desk.transform} -> ${during.transform}`);
+  await pg.mouse.up(); await sleep(300);
+  check('frames unmoved by desk drag', (await domSnap(pg)) === before);
+  // Shift+desk drag preserves selection, still no marquee.
+  const s1 = await frameRect(pg, 'f1'); const s2 = await frameRect(pg, 'f2');
+  await pg.mouse.click(s1.cx, s1.cy); await sleep(250);
+  await pg.keyboard.down('Shift');
+  await pg.mouse.click(s2.cx, s2.cy); await sleep(250);
+  await pg.mouse.move(desk.x, desk.y); await pg.mouse.down();
+  await pg.mouse.move(desk.tx, desk.ty, { steps: 8 }); await sleep(300);
+  const shiftDuring = await pg.evaluate(() => ({
+    marquee: Boolean(document.querySelector('[class*="marquee"]')),
+    selected: document.querySelectorAll('.collage-frame[data-selected="true"]').length,
+  }));
+  await pg.mouse.up();
+  await pg.keyboard.up('Shift'); await sleep(300);
+  check('shift+desk drag preserves selection, no marquee',
+    shiftDuring.selected === 2 && !shiftDuring.marquee, JSON.stringify(shiftDuring));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Own edits must never look external: template apply + Smart Compose
+// produce no changed-on-disk / reload toast (watcher poll is gone).
+groups['no-external-toast'] = async (check) => {
+  const photos = [1, 2, 3, 4].map((i) => photo(i));
+  const rec = record({ photos, pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.05, 0.08, 0.4, 0.6, img('ph1')),
+    frame('f2', 0.55, 0.08, 0.35, 0.6, img('ph2')),
+  ])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(600);
+  const toasts = await collectToasts(pg, async () => {
+    await pg.evaluate(() =>
+      document.querySelector('[data-template-id="grid-2x2"]')?.click());
+    await sleep(800);
+    await pg.evaluate(() => {
+      [...document.querySelectorAll('button')]
+        .find((b) => b.textContent.includes('Smart Compose'))?.click();
+    });
+  }, 3600);
+  const external = toasts.filter((t) => /changed on disk|external|not reloading/i.test(t));
+  check('template+compose: no external-change toast', external.length === 0,
+    toasts.join(' | ') || '(no toasts)');
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Shuffle never drops: 17 placed frames stay 17, every photo still
+// placed exactly once, Used badges exact, unused photo not marked.
+groups['shuffle-17-used'] = async (check) => {
+  const photos = Array.from({ length: 18 }, (_, i) => photo(i + 1, {
+    width: 1600, height: 1200, aspectRatio: 4 / 3, orientationType: 'landscape',
+  }));
+  const frames = Array.from({ length: 17 }, (_, i) => frame(
+    'f' + i, 0.02 + (i % 5) * 0.19, 0.03 + Math.floor(i / 5) * 0.24,
+    0.17, 0.21, img('ph' + (i + 1))));
+  const rec = record({ photos, pages: [page('pg1', 'Page 1', frames)] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(700);
+  await pg.evaluate(() => document.querySelector('#btn-shuffle-layout')?.click());
+  await sleep(1000);
+  await pg.evaluate(() => document.querySelector('#btn-shuffle-layout')?.click());
+  await sleep(1000);
+  const domFrames = await pg.evaluate(() =>
+    document.querySelectorAll('.collage-frame').length);
+  check('shuffle keeps all 17 frames', domFrames === 17, `frames=${domFrames}`);
+  await sleep(900); // autosave debounce
+  const placed = await pg.evaluate(() => {
+    const r = JSON.parse(localStorage.getItem('folio.projects.v1'))[0];
+    return r.state.pages[0].document.frames.map((f) => f.image?.photoId).filter(Boolean);
+  });
+  check('all 17 photos placed exactly once',
+    placed.length === 17 && new Set(placed).size === 17
+    && !placed.includes('ph18'), placed.join(','));
+  const used = await pg.evaluate(() =>
+    [...document.querySelectorAll('.photo-card')].map((c) => ({
+      id: c.dataset.photoId, used: c.dataset.used,
+      badge: c.querySelector('.photo-used-count')?.textContent ?? null })));
+  const placedUsed = used.filter((u) => u.id !== 'ph18');
+  check('used badges exact (1x placed, unused unmarked)',
+    placedUsed.every((u) => u.used === 'true' && u.badge === 'Used 1×')
+    && used.find((u) => u.id === 'ph18')?.used === 'false',
+    JSON.stringify(used.slice(0, 3)));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Template with fewer slots than placed photos warns explicitly.
+groups['template-apply-warn'] = async (check) => {
+  const photos = [1, 2, 3].map((i) => photo(i));
+  const rec = record({ photos, pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.02, 0.05, 0.3, 0.9, img('ph1')),
+    frame('f2', 0.35, 0.05, 0.3, 0.9, img('ph2')),
+    frame('f3', 0.68, 0.05, 0.3, 0.9, img('ph3')),
+  ])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(600);
+  const toasts = await collectToasts(pg, async () => {
+    await pg.evaluate(() =>
+      document.querySelector('[data-template-id="single-full"]')?.click());
+  }, 1200);
+  check('fewer-slots template warns photos removed',
+    toasts.some((t) => /2 photos removed \(fewer slots, undo available\)/.test(t)),
+    toasts.join(' | '));
+  const frames = await pg.evaluate(() =>
+    document.querySelectorAll('.collage-frame').length);
+  check('template applied (1 frame)', frames === 1, `frames=${frames}`);
+  await ctrl(pg, 'z');
+  const restored = await pg.evaluate(() =>
+    document.querySelectorAll('.collage-frame').length);
+  check('undo restores dropped photos', restored === 3, `frames=${restored}`);
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Month search: january/Januar/jan filter by capture month, compose
+// with year, June photo named january-* excluded.
+groups['month-search'] = async (check) => {
+  const photos = [
+    photo(1, { captureDate: '2026-01-15T10:00:00.000Z' }),
+    photo(2, { captureDate: '2026-01-20T10:00:00.000Z' }),
+    photo(3, { captureDate: '2025-01-15T10:00:00.000Z' }),
+    photo(4, { captureDate: '2026-06-15T10:00:00.000Z', filename: 'january-trip.jpg' }),
+    photo(5, { captureDate: '2026-02-15T10:00:00.000Z' }),
+  ];
+  const rec = record({ photos, pages: [page('pg1', 'Page 1', [])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.photo-card'); await sleep(600);
+  const search = async (q) => {
+    await pg.click('#media-search-input');
+    await pg.keyboard.down('Control'); await pg.keyboard.press('a');
+    await pg.keyboard.up('Control');
+    await pg.keyboard.type(q); await sleep(500);
+    return pg.evaluate(() => ({
+      ids: [...document.querySelectorAll('.photo-card')].map((c) => c.dataset.photoId),
+      headers: [...document.querySelectorAll('.tray-group-header')]
+        .map((h) => h.textContent.trim()),
+      count: document.querySelector('#tray-photo-count')?.textContent,
+    }));
+  };
+  let s = await search('january');
+  check('january = Jan 2026+2025 only, June filename excluded',
+    s.ids.length === 3 && !s.ids.includes('ph4'), JSON.stringify(s));
+  s = await search('Januar 2026');
+  check('Januar 2026 composes month+year', s.ids.length === 2, JSON.stringify(s));
+  s = await search('jan');
+  check('jan abbreviation works', s.ids.length === 3, JSON.stringify(s));
+  s = await search('2026-02');
+  check('2026-02 numeric month', s.ids.length === 1 && s.ids[0] === 'ph5',
+    JSON.stringify(s));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Template slider range filter + reset.
+groups['template-slider-range'] = async (check) => {
+  const rec = record({ photos: [photo(1)],
+    pages: [page('pg1', 'Page 1', [frame('f1', 0.05, 0.08, 0.4, 0.6)])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('#tpl-count-min'); await sleep(600);
+  const state = () => pg.evaluate(() => ({
+    cards: document.querySelectorAll('.template-card').length,
+    label: document.body.textContent.match(/\d+ of \d+ layouts match/)?.[0] ?? null,
+    resetDisabled: document.querySelector('.tpl-range-reset')?.disabled,
+    max: document.querySelector('#tpl-count-max')?.max,
+  }));
+  let s = await state();
+  check('full range 1-16, 63 cards, reset disabled',
+    s.cards === 63 && s.resetDisabled === true && s.max === '16', JSON.stringify(s));
+  await setRange(pg, '#tpl-count-min', 5);
+  await setRange(pg, '#tpl-count-max', 10);
+  await sleep(500);
+  s = await state();
+  check('range 5-10 filters cards + label',
+    s.cards === 39 && /39 of 63/.test(s.label) && s.resetDisabled === false,
+    JSON.stringify(s));
+  await pg.click('.tpl-range-reset'); await sleep(500);
+  s = await state();
+  check('reset restores full range',
+    s.cards === 63 && s.resetDisabled === true, JSON.stringify(s));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Shift+Space marks for batch selection (not quick-look), toggles.
+groups['quick-look-mark'] = async (check) => {
+  const rec = record({ photos: [1, 2, 3].map((i) => photo(i)),
+    pages: [page('pg1', 'Page 1', [])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.photo-card'); await sleep(600);
+  await pg.keyboard.press('1'); await sleep(300);
+  const shiftSpace = async () => {
+    await pg.keyboard.down('Shift');
+    await pg.keyboard.press(' ');
+    await pg.keyboard.up('Shift'); await sleep(400);
+  };
+  await shiftSpace();
+  let s = await pg.evaluate(() => ({
+    quickLook: Boolean(document.querySelector('.quick-look')),
+    selected: document.querySelectorAll('.photo-card.selected').length,
+    bar: document.querySelector('.tray-selection-bar-count')?.textContent ?? null,
+    checked: document.querySelectorAll('.photo-select-badge.checked').length,
+  }));
+  check('Shift+Space marks, no quick-look',
+    !s.quickLook && s.selected === 1 && /1 selected/.test(s.bar) && s.checked === 1,
+    JSON.stringify(s));
+  await shiftSpace();
+  s = await pg.evaluate(() => ({
+    selected: document.querySelectorAll('.photo-card.selected').length,
+    bar: document.querySelector('.tray-selection-bar-count')?.textContent ?? null,
+  }));
+  check('Shift+Space again unmarks (explicit mode stays)',
+    s.selected === 0 && /0 selected/.test(s.bar), JSON.stringify(s));
+  await pg.keyboard.press('Escape'); await sleep(300);
+  s = await pg.evaluate(() => ({
+    bar: Boolean(document.querySelector('#tray-selection-bar')),
+    badges: document.querySelectorAll('.photo-select-badge').length,
+  }));
+  check('Esc exits selection mode', !s.bar && s.badges === 0, JSON.stringify(s));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Tray scrollbar must not overlap library resize handle; handle drags.
+groups['tray-scrollbar-resize'] = async (check) => {
+  const photos = Array.from({ length: 100 }, (_, i) => photo(i + 1));
+  const rec = record({ photos, pages: [page('pg1', 'Page 1', [])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.photo-card'); await sleep(700);
+  const geo = () => pg.evaluate(() => {
+    const tray = document.querySelector('#media-tray-panel').getBoundingClientRect();
+    const scroll = document.querySelector('#media-tray-panel .panel-scroll')
+      .getBoundingClientRect();
+    const resizer = document.querySelector('.panel-resizer[title="Drag to resize Media Tray"]')
+      .getBoundingClientRect();
+    const midY = tray.y + tray.height / 2;
+    return { trayRight: tray.right, scrollRight: scroll.right,
+      resizerLeft: resizer.left, resizerW: resizer.width,
+      atResizer: document.elementFromPoint(resizer.x + 3, midY)?.className,
+      atScrollbar: document.elementFromPoint(scroll.right - 3.5, midY)
+        ?.closest('.panel-resizer') !== null };
+  });
+  let g = await geo();
+  check('resizer right of tray/scrollbar, no overlap',
+    g.resizerLeft >= g.trayRight - 0.5 && g.resizerLeft >= g.scrollRight - 0.5,
+    JSON.stringify(g));
+  check('scrollbar strip is not the resizer', g.atScrollbar === false);
+  check('resizer hit-testable', String(g.atResizer).includes('panel-resizer'),
+    String(g.atResizer));
+  const before = g.trayRight;
+  await dragMouse(pg, g.resizerLeft + 3, 500, 60, 0);
+  await sleep(400);
+  g = await geo();
+  check('resize drag widens tray', g.trayRight > before + 30,
+    `${before} -> ${g.trayRight}`);
+  check('no overlap after resize', g.resizerLeft >= g.trayRight - 0.5);
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Corner radius apply-to-all-frames: locked unchanged, one undo.
+groups['corner-radius-apply'] = async (check) => {
+  const rec = record({ photos: [photo(1)], pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.02, 0.05, 0.3, 0.9, img('ph1'), { cornerRadiusMm: 5 }),
+    frame('f2', 0.35, 0.05, 0.3, 0.9, img('ph1'), { cornerRadiusMm: 0 }),
+    frame('f3', 0.68, 0.05, 0.3, 0.9, img('ph1'), { cornerRadiusMm: 2, locked: true }),
+  ])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(600);
+  const r1 = await frameRect(pg, 'f1');
+  await pg.mouse.click(r1.cx, r1.cy); await sleep(500);
+  const clicked = await pg.evaluate(() => {
+    const b = [...document.querySelectorAll('#inspector-panel button')]
+      .find((x) => x.textContent.trim() === 'Apply to all frames on page');
+    if (b && !b.disabled) { b.click(); return true; }
+    return false;
+  });
+  check('apply-radius button enabled+clicked', clicked);
+  await sleep(1200);
+  let radii = (await persisted(pg)).state.pages[0].document.frames
+    .map((f) => f.cornerRadiusMm);
+  check('radii applied, locked unchanged', JSON.stringify(radii) === '[5,5,2]',
+    JSON.stringify(radii));
+  await ctrl(pg, 'z'); await sleep(1200);
+  radii = (await persisted(pg)).state.pages[0].document.frames
+    .map((f) => f.cornerRadiusMm);
+  check('one undo restores radii', JSON.stringify(radii) === '[5,0,2]',
+    JSON.stringify(radii));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Watcher replacement: palette Reload Project From Disk exists, own
+// state reports unchanged instead of surprise reload.
+groups['watcher-reload-palette'] = async (check) => {
+  const rec = record({ photos: [photo(1)],
+    pages: [page('pg1', 'Page 1', [frame('f1', 0.05, 0.08, 0.4, 0.6, img('ph1'))])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(800);
+  const label = await paletteRun(pg, 'Reload Project From Disk');
+  check('palette command found', label === 'Reload Project From Disk', label || '');
+  await sleep(400);
+  const toast = await toastText(pg);
+  check('unchanged disk reported, no forced reload',
+    /unchanged|Reloaded/.test(toast), toast || '(none)');
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Stars toggle: palette flips persisted setting, compose toast follows.
+groups['stars-toggle'] = async (check) => {
+  const photos = [1, 2, 3].map((i) => photo(i, { rating: 5 }));
+  const rec = record({ photos, pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.05, 0.08, 0.4, 0.6, img('ph1')),
+    frame('f2', 0.55, 0.08, 0.35, 0.6, img('ph2')),
+  ])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(600);
+  const label = await paletteRun(pg, 'Toggle Smart Compose Stars');
+  check('palette shows current state on', label === 'Toggle Smart Compose Stars: on',
+    label || '');
+  const setting = await pg.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio.settings.v1') || '{}').smartComposeUseStars);
+  check('setting persisted off', setting === false, String(setting));
+  const toasts = await collectToasts(pg, async () => {
+    await pg.evaluate(() => {
+      [...document.querySelectorAll('button')]
+        .find((b) => b.textContent.includes('Smart Compose'))?.click();
+    });
+  }, 1200);
+  check('compose toast says stars ignored',
+    toasts.some((t) => /stars ignored/.test(t)), toasts.join(' | '));
+  const label2 = await paletteRun(pg, 'Toggle Smart Compose Stars');
+  check('toggle back on', label2 === 'Toggle Smart Compose Stars: off', label2 || '');
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Undo: library removal restores card + placed frame image.
+groups['undo-library-removal'] = async (check) => {
+  const rec = record({ photos: [photo(1), photo(2)], pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.05, 0.08, 0.4, 0.6, img('ph1')),
+  ])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.photo-card'); await sleep(600);
+  const card = await pg.$('.photo-card[data-photo-id="ph1"]');
+  await card.click({ button: 'right' }); await sleep(500);
+  await pg.evaluate(() => {
+    [...document.querySelectorAll('#context-menu button, #context-menu .ctx-item')]
+      .find((b) => /Remove from Library/.test(b.textContent))?.click();
+  });
+  await sleep(500);
+  await pg.click('#btn-confirm-delete-photos'); await sleep(700);
+  let s = await pg.evaluate(() => ({
+    card: Boolean(document.querySelector('.photo-card[data-photo-id="ph1"]')),
+    frameImg: Boolean(document.querySelector('[data-frame-id="f1"] img')),
+  }));
+  check('removal drops card + frame image', !s.card && !s.frameImg, JSON.stringify(s));
+  await ctrl(pg, 'z'); await sleep(500);
+  s = await pg.evaluate(() => ({
+    card: Boolean(document.querySelector('.photo-card[data-photo-id="ph1"]')),
+    frameImg: Boolean(document.querySelector('[data-frame-id="f1"] img')),
+  }));
+  check('undo restores card + frame image', s.card && s.frameImg, JSON.stringify(s));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Undo: relink missing photo (intercepted API), undo brings missing back.
+groups['undo-relink'] = async (check) => {
+  const gone = photo(1, { missing: true, filename: 'gone.jpg' });
+  const replacement = { ...gone, missing: false, filename: 'found.jpg',
+    relativePath: 'found.jpg', absolutePath: '/tmp/found.jpg' };
+  const rec = record({ photos: [gone], pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.05, 0.08, 0.4, 0.6, img('ph1')),
+  ])] });
+  const { pg, errors } = await openSeeded(rec, {
+    relinkResponse: { relinked: [{ id: 'ph1', item: replacement }] },
+  });
+  await pg.waitForSelector('.missing-banner'); await sleep(600);
+  await pg.evaluate(() => {
+    [...document.querySelectorAll('button')]
+      .find((b) => /Relink Missing Photos/.test(b.textContent))?.click();
+  });
+  await sleep(500);
+  await pg.type('.modal input[placeholder="/path/to/moved/photos"]', '/tmp');
+  await sleep(200);
+  await pg.evaluate(() => {
+    [...document.querySelectorAll('button')]
+      .find((b) => b.textContent.trim() === 'Scan & Relink')?.click();
+  });
+  await sleep(900);
+  let banner = await pg.evaluate(() => Boolean(document.querySelector('.missing-banner')));
+  check('relink clears missing banner', !banner);
+  await pg.keyboard.press('Escape'); await sleep(300);
+  await ctrl(pg, 'z'); await sleep(600);
+  banner = await pg.evaluate(() => Boolean(document.querySelector('.missing-banner')));
+  check('undo relink restores missing state', banner);
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Undo: rename project via title input.
+groups['undo-rename'] = async (check) => {
+  const rec = record({ photos: [], pages: [page('pg1', 'Page 1', [])] });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('#doc-title-input'); await sleep(600);
+  const before = await pg.evaluate(() =>
+    document.querySelector('#doc-title-input').value);
+  await pg.click('#doc-title-input');
+  await pg.keyboard.down('Control'); await pg.keyboard.press('a');
+  await pg.keyboard.up('Control');
+  await pg.keyboard.type('Renamed Calendar');
+  await sleep(700);
+  await pg.mouse.click(800, 500); await sleep(400); // blur to canvas
+  const renamed = await pg.evaluate(() =>
+    document.querySelector('#doc-title-input').value);
+  check('rename applied', renamed === 'Renamed Calendar', `${before} -> ${renamed}`);
+  await ctrl(pg, 'z'); await sleep(600);
+  const after = await pg.evaluate(() =>
+    document.querySelector('#doc-title-input').value);
+  check('undo rename restores title', after === before, `${renamed} -> ${after}`);
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Import errors never silent + AVIF in accept list (web-feasible part;
+// real AVIF decode is Tauri/Rust-side, see README).
+groups['import-errors-avif'] = async (check) => {
+  const okPhoto = photo(9, { filename: 'ok.avif', format: 'avif' });
+  const rec = record({ photos: [photo(1)], pages: [page('pg1', 'Page 1', [])] });
+  const { pg, errors } = await openSeeded(rec, {
+    uploadResponse: { photos: [okPhoto],
+      errors: [{ file: 'bad.avif', error: 'decode failed' },
+        { file: 'raw.cr2', error: 'unsupported format .cr2' }] },
+  });
+  await pg.waitForSelector('.photo-card'); await sleep(600);
+  const accept = await pg.evaluate(() =>
+    document.querySelector('#media-tray-panel input[type="file"]')?.accept || '');
+  check('accept list includes .avif', accept.includes('.avif'), accept);
+  const fs = await import('node:fs');
+  fs.writeFileSync('/tmp/folio-suite-bad.avif', 'not-an-image');
+  const input = await pg.$('#media-tray-panel input[type="file"]');
+  await input.uploadFile('/tmp/folio-suite-bad.avif');
+  await sleep(900);
+  let s = await pg.evaluate(() => ({
+    pill: document.querySelector('#tray-error-pill')?.textContent ?? null,
+    toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | '),
+    okCard: Boolean(document.querySelector('.photo-card[data-photo-id="ph9"]')),
+  }));
+  check('error pill + toast, success still imported',
+    /2 files not imported/.test(s.pill || '') && /not imported/.test(s.toast) && s.okCard,
+    JSON.stringify(s));
+  await pg.click('#btn-toggle-scan-errors'); await sleep(400);
+  s = await pg.evaluate(() => ({
+    items: [...document.querySelectorAll('.tray-error-item')]
+      .map((e) => e.textContent),
+  }));
+  check('details list filename + reason',
+    s.items.some((t) => t.includes('bad.avif') && t.includes('decode failed'))
+    && s.items.some((t) => t.includes('raw.cr2')), s.items.join(' | '));
+  await pg.click('#btn-dismiss-scan-errors'); await sleep(300);
+  const pillGone = await pg.evaluate(() =>
+    !document.querySelector('#tray-error-pill'));
+  check('dismiss clears pill', pillGone);
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
+// Project setup inheritance: new page inherits project (not active
+// page override), override reset-to-project, project change flows to
+// inheriting page but not overridden group.
+groups['project-setup-inheritance'] = async (check) => {
+  const p1 = page('pg1', 'Page 1', [frame('f1', 0.05, 0.08, 0.4, 0.6, img('ph1'))]);
+  p1.document.canvas = canvas({ gutterMm: 12 });
+  p1.pageSetupOverride = { spacing: { gutterMm: 12, outerMarginMm: 8, linkMargins: true } };
+  const rec = record({ photos: [photo(1)], pages: [p1],
+    extraState: { pageSetup: canvas({ gutterMm: 4 }) } });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(700);
+  await pg.evaluate(() => document.querySelector('#btn-add-page')?.click());
+  await sleep(800);
+  await sleep(900); // autosave
+  let state = (await persisted(pg)).state;
+  const newPage = state.pages[state.pages.length - 1];
+  check('new page inherits project setup (gutter 4, no override)',
+    newPage.document.canvas.gutterMm === 4 && newPage.pageSetupOverride === null,
+    JSON.stringify({ g: newPage.document.canvas.gutterMm, o: newPage.pageSetupOverride }));
+  // Change project gutter to 6: inheriting page follows, override stays 12.
+  await pg.evaluate(() => document.querySelector('#tab-inspector-project')?.click());
+  await sleep(500);
+  const hasSlider = await pg.evaluate(() =>
+    Boolean(document.querySelector('#canvas-gutter-slider')));
+  check('project tab gutter slider present', hasSlider);
+  await setRange(pg, '#canvas-gutter-slider', 6);
+  await sleep(1400);
+  state = (await persisted(pg)).state;
+  const gutters = state.pages.map((p) => p.document.canvas.gutterMm);
+  check('project change: inheriting follows, override stays',
+    JSON.stringify(gutters) === '[12,6]', JSON.stringify(gutters));
+  // Reset overridden page to project.
+  await pg.evaluate(() => document.querySelector('#tab-inspector-canvas')?.click());
+  await sleep(400);
+  await pg.evaluate(() => {
+    const thumbs = [...document.querySelectorAll('.page-thumb')];
+    thumbs[0]?.click();
+  });
+  await sleep(600);
+  await pg.evaluate(() => {
+    if (!document.querySelector('#canvas-gutter-slider')) {
+      [...document.querySelectorAll('.disclosure-trigger')]
+        .find((e) => /page setup/i.test(e.textContent))?.click();
+    }
+  });
+  await sleep(500);
+  const resetClicked = await pg.evaluate(() => {
+    const b = [...document.querySelectorAll('#inspector-panel button')]
+      .find((x) => x.textContent.trim() === 'Reset page setup to project');
+    if (b) { b.click(); return true; }
+    return false;
+  });
+  check('reset-to-project button present on overridden page', resetClicked);
+  await sleep(1400);
+  state = (await persisted(pg)).state;
+  check('reset clears override, gutter = project',
+    state.pages[0].pageSetupOverride === null
+    && state.pages[0].document.canvas.gutterMm === 6,
+    JSON.stringify({ g: state.pages[0].document.canvas.gutterMm,
+      o: state.pages[0].pageSetupOverride }));
   check('no page errors', errors.length === 0, errors.join(';'));
   await pg.close();
 };

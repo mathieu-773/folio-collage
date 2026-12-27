@@ -211,16 +211,16 @@ button {
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: rgba(128, 136, 150, 0.08);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 136, 150, 0.26);
+  background: rgba(128, 136, 150, 0.5);
   border-radius: 99px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 136, 150, 0.44);
+  background: rgba(128, 136, 150, 0.68);
 }
 
 @media (prefers-reduced-motion: reduce) {

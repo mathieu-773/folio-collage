@@ -383,7 +383,8 @@ export function generateHarmoniousRatioLayout(
   canvas: Pick<CanvasConfig, 'widthMm' | 'heightMm' | 'gutterMm' | 'outerMarginMm'>,
   seed = 1
 ): TemplateSlot[] {
-  const count = Math.max(1, Math.min(16, Math.round(frameCount)));
+  // No upper cap: capping silently dropped frames/photos above 16.
+  const count = Math.max(1, Math.round(frameCount));
   const ratiosPool = allowedRatios.length > 0 ? allowedRatios : [4 / 3, 3 / 4, 1];
   const rand = mulberry32(seed);
   const box = innerCanvasBox(canvas);
@@ -397,7 +398,7 @@ export function generateHarmoniousRatioLayout(
   // Multi-start search over candidate ratio combinations & slicing trees.
   // Note: exact ratio tiling + exact canvas fill is geometrically impossible
   // for most count/canvas combos, so this is a best-effort optimization.
-  const trials = count <= 2 ? 24 : 96;
+  const trials = count <= 2 ? 24 : count > 16 ? 32 : 96;
   for (let t = 0; t < trials; t++) {
     const picked: number[] = [];
     for (let i = 0; i < count; i++) {
@@ -668,10 +669,33 @@ export function generateSmartPhotoLayout(
   return { slots, score: bestScore };
 }
 
-export function photosToSmartSpecs(photos: PhotoItem[]): SmartPhotoSpec[] {
+export function photosToSmartSpecs(photos: PhotoItem[], useStars = true): SmartPhotoSpec[] {
   return photos.map((p) => ({
     photoId: p.id,
     aspectRatio: p.width / Math.max(1, p.height),
-    rating: p.rating,
+    // Stars off: every photo weighs equally, layout is ratio-driven only.
+    rating: useStars ? p.rating : 0,
   }));
+}
+
+/**
+ * Shuffle/BSP slot count that can never silently drop placed work:
+ * at least the current frame count (empty frames included), whatever
+ * stale generator count the UI asked for. Requesting more still works.
+ */
+export function resolveShuffleCount(requested: number | undefined, frameCount: number): number {
+  const floor = Math.max(2, frameCount || 4);
+  if (requested === undefined || !Number.isFinite(requested)) return floor;
+  return Math.max(floor, Math.round(requested));
+}
+
+/** Used counts derived from actual placements across all pages. */
+export function computeUsageCounts(
+  pages: Array<{ document: { frames: Array<{ image: { photoId: string } | null }> } }>
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const pg of pages)
+    for (const f of pg.document.frames)
+      if (f.image?.photoId) counts[f.image.photoId] = (counts[f.image.photoId] || 0) + 1;
+  return counts;
 }

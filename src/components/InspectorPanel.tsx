@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -402,7 +402,12 @@ export const InspectorPanel: React.FC = () => {
     inspectorPanelRef,
   } = useCollage();
 
-  const [genCount, setGenCount] = useState<number>(Math.max(2, Math.min(9, doc.frames.length || 4)));
+  const [genCount, setGenCount] = useState<number>(Math.max(2, doc.frames.length || 4));
+  // Never let a stale generator count sit below the placed frame count:
+  // shuffling with fewer slots than frames used to silently drop photos.
+  useEffect(() => {
+    setGenCount((c) => Math.max(c, doc.frames.length));
+  }, [doc.frames.length]);
   const [pageMode, setPageMode] = useState<'presets' | 'custom' | null>(null);
   const tplCountFloor = Math.min(...LAYOUT_TEMPLATES.map((t) => t.frameCount));
   const tplCountCeil = Math.max(...LAYOUT_TEMPLATES.map((t) => t.frameCount));
@@ -723,7 +728,7 @@ export const InspectorPanel: React.FC = () => {
                   className="range"
                   type="range"
                   min={1}
-                  max={12}
+                  max={Math.max(12, doc.frames.length)}
                   step={1}
                   value={genCount}
                   onChange={(e) => setGenCount(Number(e.target.value))}

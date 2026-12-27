@@ -12,6 +12,8 @@ import {
   generateHarmoniousRatioLayout,
   generateSmartPhotoLayout,
   photosToSmartSpecs,
+  resolveShuffleCount,
+  computeUsageCounts,
 } from '@shared/layouts';
 import {
   DEFAULT_CANVAS,
@@ -203,6 +205,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   showRuleOfThirds: true,
   smartCropEnabled: true,
+  smartComposeUseStars: true,
   smartDebugOverlay: false,
   allowAgentEdits: false,
 };
@@ -786,17 +789,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     historyPast: history.past.length,
   };
 
-  const usageCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const pg of pagesWithActive) {
-      for (const f of pg.document.frames) {
-        if (f.image?.photoId) {
-          counts[f.image.photoId] = (counts[f.image.photoId] || 0) + 1;
-        }
-      }
-    }
-    return counts;
-  }, [pagesWithActive]);
+  const usageCounts = useMemo(() => computeUsageCounts(pagesWithActive), [pagesWithActive]);
 
   const missingPhotos = useMemo(
     () => photos.filter((p) => p.missing),
@@ -2810,15 +2803,21 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ...prev, frames, activeTemplateId: templateId };
       }, `Apply ${tpl.name}`);
       setEditingFrameId(null);
-      pushToast(`Applied "${tpl.name}" (photos preserved)`, 'success');
+      const placedCount = doc.frames.filter((f) => f.image).length;
+      const dropped = Math.max(0, placedCount - tpl.frameCount);
+      if (dropped > 0)
+        pushToast(`Applied "${tpl.name}" — ${dropped} photo${dropped === 1 ? '' : 's'} removed (fewer slots, undo available)`, 'warn');
+      else pushToast(`Applied "${tpl.name}" (photos preserved)`, 'success');
     },
-    [commitDoc, photosById, pushToast, ui.autoAdaptTemplates, ui.autoMatchOrientation]
+    [commitDoc, doc.frames, photosById, pushToast, ui.autoAdaptTemplates, ui.autoMatchOrientation]
   );
 
   const generateBsp = useCallback(
     (count?: number) => {
+      if (count !== undefined && count < doc.frames.length)
+        pushToast(`Kept all ${doc.frames.length} frames — shuffle never drops placed photos`, 'warn');
       commitDoc((prev) => {
-        const n = count ?? Math.max(2, prev.frames.length || 4);
+        const n = resolveShuffleCount(count, prev.frames.length);
         const nextSeed = prev.layoutSeed + 17;
         const slots = generateBspLayout(n, prev.canvas, nextSeed);
         const frames = applyLayoutPreservingPhotos(
@@ -2836,13 +2835,15 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setEditingFrameId(null);
       pushToast('Generated BSP layout');
     },
-    [commitDoc, photosById, pushToast, ui.autoMatchOrientation]
+    [commitDoc, doc.frames.length, photosById, pushToast, ui.autoMatchOrientation]
   );
 
   const shuffleHarmonious = useCallback(
     (count?: number, allowedRatios?: number[], comboId?: string) => {
+      if (count !== undefined && count < doc.frames.length)
+        pushToast(`Kept all ${doc.frames.length} frames — shuffle never drops placed photos`, 'warn');
       commitDoc((prev) => {
-        const n = count ?? Math.max(2, prev.frames.length || 4);
+        const n = resolveShuffleCount(count, prev.frames.length);
         const cid = comboId ?? prev.ratioComboId ?? RATIO_COMBO_PRESETS[0].id;
         const preset = RATIO_COMBO_PRESETS.find((c) => c.id === cid) ?? RATIO_COMBO_PRESETS[0];
         const ratios = allowedRatios ?? preset.ratios;
@@ -2863,7 +2864,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setEditingFrameId(null);
       pushToast('Shuffled harmonious ratios');
     },
-    [commitDoc, photosById, pushToast, ui.autoMatchOrientation]
+    [commitDoc, doc.frames.length, photosById, pushToast, ui.autoMatchOrientation]
   );
 
   const smartCompose = useCallback(() => {
@@ -2880,7 +2881,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (sourcePhotos.length === 0) return prev;
       const nextSeed = prev.layoutSeed + 53;
       const res = generateSmartPhotoLayout(
-        photosToSmartSpecs(sourcePhotos),
+        photosToSmartSpecs(sourcePhotos, settings.smartComposeUseStars),
         prev.canvas,
         nextSeed
       );
@@ -2915,8 +2916,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { ...prev, frames, layoutSeed: nextSeed, activeTemplateId: null };
     }, 'Smart compose layout');
     setEditingFrameId(null);
-    pushToast('Smart-composed layout matching photo ratios & ratings', 'success');
-  }, [commitDoc, photos, photosById, pushToast, settings.defaultCoverLock]);
+    pushToast(settings.smartComposeUseStars ? 'Smart-composed layout matching photo ratios & ratings' : 'Smart-composed layout matching photo ratios (stars ignored)', 'success');
+  }, [commitDoc, photos, photosById, pushToast, settings.defaultCoverLock, settings.smartComposeUseStars]);
 
   const addEmptyFrame = useCallback(
     (normX = 0.3, normY = 0.25) => {
@@ -3007,7 +3008,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? firstRadius
             : 0;
         const res = generateSmartPhotoLayout(
-          photosToSmartSpecs(validPhotos),
+          photosToSmartSpecs(validPhotos, settings.smartComposeUseStars),
           prev.canvas,
           nextSeed
         );

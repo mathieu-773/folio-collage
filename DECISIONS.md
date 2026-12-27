@@ -177,3 +177,13 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   count, heroes distributed rather than always top-left. Template
   count slider range is derived from frameCount, so its max adapts
   12 -> 16 automatically; nothing hardcoded.
+- **Shuffle never drops placed work (2026-12-27).** Shuffle/BSP slot
+  count is floored at the current frame count; a stale generator
+  count (or the old harmonious 16-cap) can no longer silently remove
+  frames/photos. Template apply with fewer slots than placed photos
+  warns explicitly (undo available). Tray "Used" is derived from
+  actual placements across all pages, recomputed on every change.
+- **Smart Compose stars toggle (2026-12-27).** Palette command
+  "Toggle Smart Compose Stars" + Settings switch, default on,
+  persisted. Off = hero weighting ignores ratings (e.g. cover page),
+  layout driven by aspect ratios only.

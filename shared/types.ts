@@ -192,6 +192,8 @@ export interface AppSettings {
   theme: 'dark' | 'light';
   showRuleOfThirds: boolean;
   smartCropEnabled: boolean;
+  /** Smart Compose hero weighting from star ratings (default on). */
+  smartComposeUseStars: boolean;
   smartDebugOverlay: boolean;
   /** Allow external agents to mutate the live project via IPC (default off). */
   allowAgentEdits: boolean;

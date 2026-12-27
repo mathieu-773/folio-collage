@@ -285,3 +285,36 @@ describe('orientation-aware templates', () => {
     expect(templateFit(land, landscape).tunedFor).toBe('landscape');
   });
 });
+
+describe('shuffle safety + smart compose stars', () => {
+  it('17 frames: stale requested count never drops placed photos, used counts exact', async () => {
+    const { resolveShuffleCount, computeUsageCounts, photosToSmartSpecs } = await import('../../shared/layouts');
+    const photos = Array.from({ length: 17 }, (_, i) => makePhoto(`p${i}`, 4000, 3000, i % 6));
+    const byId = Object.fromEntries(photos.map((p) => [p.id, p]));
+    const frames: Frame[] = photos.map((p, i) => ({
+      id: `f${i}`, x: 0, y: 0, w: 0.1, h: 0.1, zIndex: i + 1, cornerRadiusMm: 0,
+      aspectLock: 'free',
+      image: { photoId: p.id, panX: 0, panY: 0, zoom: 1, rotation90: 0, fineRotationDeg: 0, coverLock: true },
+    }));
+    // Inspector stale count (capped 9 / slider 12) vs 17 placed frames.
+    expect(resolveShuffleCount(9, 17)).toBe(17);
+    expect(resolveShuffleCount(12, 17)).toBe(17);
+    expect(resolveShuffleCount(undefined, 17)).toBe(17);
+    expect(resolveShuffleCount(20, 17)).toBe(20);
+    const slots = generateHarmoniousRatioLayout(resolveShuffleCount(9, frames.length), [4 / 3, 3 / 4, 1], canvas, 99);
+    const next = applyLayoutPreservingPhotos(slots, frames, canvas, byId, true);
+    expect(next).toHaveLength(17);
+    expect(new Set(next.map((f) => f.image?.photoId))).toEqual(new Set(photos.map((p) => p.id)));
+    const usage = computeUsageCounts([
+      { document: { frames: next } },
+      { document: { frames: [{ image: { photoId: 'p0' } }, { image: null }] } },
+    ] as never);
+    expect(usage['p0']).toBe(2);
+    expect(usage['p16']).toBe(1);
+    expect(Object.keys(usage)).toHaveLength(17);
+    // Stars toggle: off zeroes ratings, on preserves.
+    expect(photosToSmartSpecs(photos, false).every((s) => s.rating === 0)).toBe(true);
+    expect(photosToSmartSpecs(photos, true).map((s) => s.rating)).toEqual(photos.map((p) => p.rating));
+    expect(photosToSmartSpecs(photos).map((s) => s.rating)).toEqual(photos.map((p) => p.rating));
+  });
+});

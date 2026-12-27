@@ -187,6 +187,18 @@ export const SettingsModal: React.FC = () => {
           </label>
 
           <label className="toggle-row">
+            <span>Smart Compose uses star ratings for hero size</span>
+            <button
+              id="settings-toggle-smart-compose-stars"
+              type="button"
+              role="switch"
+              aria-checked={settings.smartComposeUseStars}
+              className={`toggle-switch ${settings.smartComposeUseStars ? 'on' : ''}`}
+              onClick={() => updateSettings({ smartComposeUseStars: !settings.smartComposeUseStars })}
+            />
+          </label>
+
+          <label className="toggle-row">
             <span>Smart crop debug overlay (boxes + eyes, click to pin)</span>
             <button
               id="settings-toggle-smart-debug"

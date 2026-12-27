@@ -297,6 +297,14 @@ export const ProjectPicker: React.FC = () => {
       const inRename = target === renameRef.current;
       if (inRename) return; // rename input handles Enter/Esc itself
 
+      if (exportOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setExportOpen(false);
+        }
+        return;
+      }
+
       if (confirmDelete) {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -358,6 +366,7 @@ export const ProjectPicker: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     pickerOpen,
+    exportOpen,
     confirmDelete,
     canClose,
     closePicker,
@@ -812,7 +821,7 @@ export const ProjectPicker: React.FC = () => {
           >
             <div className="modal-header">
               <h2 className="modal-title">Export project</h2>
-              <button className="btn btn-sm" onClick={() => setExportOpen(false)} aria-label="Close">
+              <button className="btn btn-ghost btn-icon btn-sm" onClick={() => setExportOpen(false)} aria-label="Close">
                 <X size={14} />
               </button>
             </div>
@@ -838,7 +847,7 @@ export const ProjectPicker: React.FC = () => {
                   <span className="export-option-text">
                     <strong>
                       Project file only (.folio.json){' '}
-                      <span className="export-info" title="Stores pages, frames, crops, page setup and photo file paths — no image data. Restoring only works while the original photo files still exist at the same paths; if the photos are gone, frames point at missing files and need relinking.">
+                      <span className="export-info" title="Stores pages, frames, crops, page setup and photo file paths, without image data. Restoring only works while the original photo files still exist at the same paths; if the photos are gone, frames point at missing files and need relinking.">
                         <Info size={14} />
                       </span>
                     </strong>

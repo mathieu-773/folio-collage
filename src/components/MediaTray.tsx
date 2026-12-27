@@ -41,7 +41,7 @@ const EMPTY_USAGE: Record<string, number> = {};
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '–';
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -50,13 +50,13 @@ function formatShortDate(iso: string): string {
 
 function formatDayMonth(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '–';
   return `${d.getDate()} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]}`;
 }
 
 function formatHoverDate(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '–';
   const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
   return `${date} · ${time}`;
@@ -118,6 +118,20 @@ const clearHover = () => {
   hoverTimer.current = null;
   setHoverPos(null);
 };
+useEffect(() => {
+  const onScroll = () => {
+    if (hoverTimer.current) {
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+    setHoverPos(null);
+  };
+  window.addEventListener('scroll', onScroll, true);
+  return () => {
+    window.removeEventListener('scroll', onScroll, true);
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+  };
+}, []);
 return (
   <div
     key={photo.id}
@@ -141,6 +155,7 @@ return (
       }, 350);
     }}
     onMouseLeave={clearHover}
+    onWheel={clearHover}
   >
     <div className="photo-thumb-wrap">
       {selectionMode && (

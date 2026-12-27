@@ -1895,8 +1895,11 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (!matches || !id) return;
           // openProject same-id path: clean editor reloads, dirty
           // editor keeps GUI edits and warns. No silent clobber.
+          const prevSig = lastPersistedRef.current?.signature;
           void openProject(id).then((ok) => {
-            if (ok) pushToast('Reloaded agent project changes', 'success');
+            if (ok && lastPersistedRef.current?.signature !== prevSig) {
+              pushToast('Reloaded agent project changes', 'success');
+            }
           });
         }
       );

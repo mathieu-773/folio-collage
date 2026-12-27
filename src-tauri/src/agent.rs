@@ -3359,7 +3359,6 @@ mod tests {
         assert_eq!(ALL_TEMPLATES.iter().map(|(_, n)| *n).max(), Some(20));
     }
     #[test]
-    #[test]
     fn phone169_templates_headless_counts_bounds_ratios() {
         let canvas = json!({ "widthMm": 320.0, "heightMm": 180.0,
             "outerMarginMm": 2.5, "gutterMm": 2.5 });

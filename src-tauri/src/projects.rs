@@ -56,21 +56,42 @@ pub async fn write_text_file(
     .map_err(|e| e.to_string())?
 }
 
+fn export_project_file_sync(path: &str, contents: &str) -> Result<(), String> {
+    let dest = PathBuf::from(path);
+    if dest.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(format!("Project file path must not contain '..': {path}"));
+    }
+    if dest
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .as_deref()
+        != Some("json")
+    {
+        return Err(format!("Project file path must end in .json: {path}"));
+    }
+    let parsed: serde_json::Value = serde_json::from_str(contents)
+        .map_err(|e| format!("Invalid project JSON: {e}"))?;
+    let is_folio = parsed
+        .as_object()
+        .map(|obj| obj.contains_key("state") || obj.contains_key("document") || obj.contains_key("pages"))
+        .unwrap_or(false);
+    if !is_folio {
+        return Err("Export payload is not a valid Folio project JSON object".into());
+    }
+    write_atomic(&dest, contents.as_bytes())
+}
+
 /// User-picked project-file export (.folio.json, paths only). The path
-/// comes from the native save dialog; require a .json extension and
-/// write atomically. Unlike write_text_file this is not confined to
-/// app data — exporting to Downloads etc. is the point.
+/// comes from the native save dialog; require a safe .json path and a
+/// valid Folio JSON payload, and write atomically. Unlike write_text_file
+/// this is not confined to app data because exporting to Downloads etc.
+/// is the point.
 #[tauri::command]
 pub async fn export_project_file(path: String, contents: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dest = PathBuf::from(&path);
-        if dest.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() != Some("json") {
-            return Err(format!("Project file path must end in .json: {path}"));
-        }
-        write_atomic(&dest, contents.as_bytes())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || export_project_file_sync(&path, &contents))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -580,6 +601,26 @@ mod project_bundle_tests {
         assert!(validate_app_json_path(&base, "/etc/passwd").is_err());
         assert!(validate_app_json_path(&base, "/home/user/.bashrc").is_err());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn export_project_file_validates_path_and_shape() {
+        let dir = temp_dir("export-file");
+        let good = dir.join("out.folio.json");
+        let valid_payload = r#"{"id":"p1","title":"Demo","state":{"pages":[]}}"#;
+        assert!(export_project_file_sync(good.to_str().unwrap(), valid_payload).is_ok());
+        assert_eq!(std::fs::read_to_string(&good).unwrap(), valid_payload);
+
+        let legacy_payload = r#"{"document":{"frames":[]}}"#;
+        assert!(export_project_file_sync(good.to_str().unwrap(), legacy_payload).is_ok());
+
+        let traversal = format!("{}/../evil.json", dir.to_string_lossy());
+        assert!(export_project_file_sync(&traversal, valid_payload).is_err());
+        let bad_ext = dir.join("out.txt");
+        assert!(export_project_file_sync(bad_ext.to_str().unwrap(), valid_payload).is_err());
+        assert!(export_project_file_sync(good.to_str().unwrap(), r#"{"hello":"world"}"#).is_err());
+        assert!(export_project_file_sync(good.to_str().unwrap(), "not json").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

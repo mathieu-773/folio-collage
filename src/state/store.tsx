@@ -233,6 +233,7 @@ export interface UiPersistedState {
   autoMatchOrientation: boolean;
   autoAdaptTemplates: boolean;
   disclosures: Record<string, boolean>;
+  templatesHeight: number;
 }
 
 const DEFAULT_UI: UiPersistedState = {
@@ -242,6 +243,7 @@ const DEFAULT_UI: UiPersistedState = {
   filterDrawerOpen: false,
   autoMatchOrientation: true,
   autoAdaptTemplates: true,
+  templatesHeight: 290,
   disclosures: {
     canvasTemplates: true,
     canvasPageSetup: false,

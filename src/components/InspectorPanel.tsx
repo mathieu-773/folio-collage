@@ -38,7 +38,6 @@ import {
 import { LAYOUT_TEMPLATES, buildTemplateSlots, templateFit } from '@shared/templates';
 import { clampTemplateRange, templateInRange } from '../state/templateFilter';
 import type { CanvasConfig, Frame, Unit } from '@shared/types';
-import { overrideGroups } from '@shared/pageSetup';
 import { getImageUrl } from '../api/client';
 import { useCollage } from '../state/store';
 
@@ -553,6 +552,21 @@ export const InspectorPanel: React.FC = () => {
           </>
         ) : inspectorTab === 'canvas' ? (
           <>
+            <Disclosure
+              title="Page Setup"
+              open={Boolean(ui.disclosures.canvasPageSetup)}
+              onToggle={() => toggleDisclosure('canvasPageSetup')}
+            >
+              <PageSetupSection canvas={doc.canvas} onUpdate={updateCanvas} unit={unit} onUnitChange={(u) => updateSettings({ units: u })} />
+              {activePageSetupOverride && (
+                <button className="btn btn-sm btn-ghost" onClick={resetPageSetup}>Reset page setup to project</button>
+              )}
+              {!doc.activeTemplateId && doc.frames.length > 1 && (
+                <button className="btn btn-sm btn-ghost" onClick={() => generateBsp(doc.frames.length || 4)}>Re-apply spacing to current layout</button>
+              )}
+            </Disclosure>
+
+
             {/* Templates (collapsible, open by default) */}
             <Disclosure
               title="Templates"
@@ -639,7 +653,7 @@ export const InspectorPanel: React.FC = () => {
                   />
                 </label>
               </div>
-              <div style={{ maxHeight: 290, overflowY: 'auto', paddingRight: 2 }}>
+              <div className="templates-scroll" style={{ height: ui.templatesHeight ?? 290 }}>
                 <div className="template-grid">
                   {visibleTemplates
                     .map((tpl) => ({ tpl, fit: templateFit(tpl, doc.canvas, ui.autoAdaptTemplates) }))
@@ -713,21 +727,27 @@ export const InspectorPanel: React.FC = () => {
                     })}
                 </div>
               </div>
-            </Disclosure>
-
-            <Disclosure
-              title="Page Setup"
-              open={Boolean(ui.disclosures.canvasPageSetup)}
-              onToggle={() => toggleDisclosure('canvasPageSetup')}
-              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>{activePageSetupOverride ? `Custom · ${overrideGroups(activePageSetupOverride).join(', ')}` : 'Project'}</span>}
-            >
-              <PageSetupSection canvas={doc.canvas} onUpdate={updateCanvas} unit={unit} onUnitChange={(u) => updateSettings({ units: u })} />
-              {activePageSetupOverride && (
-                <button className="btn btn-sm btn-ghost" onClick={resetPageSetup}>Reset page setup to project</button>
-              )}
-              {!doc.activeTemplateId && doc.frames.length > 1 && (
-                <button className="btn btn-sm btn-ghost" onClick={() => generateBsp(doc.frames.length || 4)}>Re-apply spacing to current layout</button>
-              )}
+              <div
+                className="templates-resizer"
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize templates"
+                title="Drag to resize templates"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  const startY = e.clientY;
+                  const startH = ui.templatesHeight ?? 290;
+                  const onMove = (ev: PointerEvent) => {
+                    updateUi({ templatesHeight: Math.max(140, Math.min(720, startH + ev.clientY - startY)) });
+                  };
+                  const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                  };
+                  window.addEventListener('pointermove', onMove);
+                  window.addEventListener('pointerup', onUp);
+                }}
+              />
             </Disclosure>
 
             {/* Phased Layout Generator (hidden in disclosure to keep UI clean) */}

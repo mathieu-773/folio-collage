@@ -927,6 +927,35 @@ input[type='number']::-webkit-outer-spin-button {
   overflow: hidden;
 }
 
+.templates-scroll {
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.templates-resizer {
+  height: 8px;
+  margin: 2px -12px -10px;
+  cursor: row-resize;
+  position: relative;
+  touch-action: none;
+}
+.templates-resizer::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 3px;
+  border-radius: 2px;
+  transform: translate(-50%, -50%);
+  background: var(--border-strong);
+  opacity: 0.55;
+  transition: background var(--t-fast), opacity var(--t-fast);
+}
+.templates-resizer:hover::after,
+.templates-resizer:active::after {
+  background: var(--accent);
+  opacity: 1;
+}
 .template-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

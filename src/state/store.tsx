@@ -424,7 +424,7 @@ interface CollageContextValue {
   cancelSwapMode: () => void;
   swapFrames: (idA: string, idB: string) => void;
   activeZone: WorkspaceZone;
-  /** Pages-zone cursor: highlighted page, distinct from the open (active) page. */
+  /** Pages-zone cursor: always the open (active) page; moving it switches live. */
   focusedPageId: string | null;
   setFocusedPageId: React.Dispatch<React.SetStateAction<string | null>>;
   setActiveZone: (zone: WorkspaceZone, opts?: { focusControl?: boolean }) => void;
@@ -1403,9 +1403,11 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const switchPage = useCallback(
     (pageId: string) => {
-      if (pageId === activePageId) return;
       const target = pagesWithActive.find((pg) => pg.id === pageId);
       if (!target) return;
+      // Pages-zone cursor is the open page, whichever path switched it.
+      setFocusedPageId(pageId);
+      if (pageId === activePageId) return;
       pageHistories.current.set(activePageId, history);
       setPages(pagesWithActive);
       setActivePageId(pageId);
@@ -3027,10 +3029,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ) {
           document.activeElement.blur();
         }
-        // Cursor starts on the open page unless it already points at a page.
-        setFocusedPageId((prev) =>
-          prev && pagesWithActive.some((pg) => pg.id === prev) ? prev : activePageId
-        );
+        // Cursor is the open page.
+        setFocusedPageId(activePageId);
         return;
       }
       if (zone === 'inspector') {

@@ -9,7 +9,7 @@ const GROUPS = [
       ['1  or  t', 'Focus Library (Media Tray)'],
       ['2', 'Focus Canvas'],
       ['3', 'Focus Inspector'],
-      ['4', 'Focus Pages (hjkl / Arrows move, Enter opens page)'],
+      ['4', 'Focus Pages (hjkl / Arrows switch page live, Esc back)'],
       ['Ctrl + 1 / 2 / 3 / 4', 'Jump zone from inside any input'],
       ['/', 'Fuzzy search Library (Enter jumps to photo)'],
       ['Esc', 'Back out: modal → edit → zone → selection'],

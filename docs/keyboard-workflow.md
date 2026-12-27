@@ -29,10 +29,9 @@ where you are.
 
 ## Page flow
 Alt+Left / Alt+Right switches pages. **4** (or clicking the strip) enters
-the Pages zone: hjkl/arrows move a cursor over page thumbs (distinct from
-the open page), Enter opens that page and returns to Canvas, Esc returns
-without switching. Zone keys own hjkl/arrows, so they never nudge frames
-or move the tray cursor. Page strip: drag to reorder, lock icon
+the Pages zone: hjkl/arrows move the selected page and show it immediately
+(cursor is the open page, no Enter needed), Esc returns to Canvas. Zone
+keys own hjkl/arrows, so they never nudge frames or move the tray cursor. Page strip: drag to reorder, lock icon
 marks finished pages. Ctrl+E export (single page or all-pages ZIP),
 Ctrl+S save project, Ctrl+O open.
 

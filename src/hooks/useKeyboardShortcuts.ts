@@ -418,20 +418,23 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // 13b. Pages zone: cursor moves over page thumbs, Enter opens.
-      // Arrows/hjkl here never nudge frames or move the tray cursor.
+      // 13b. Pages zone: arrows/hjkl move the selected page and show it
+      // immediately (cursor = open page, no Enter needed). Arrows/hjkl
+      // here never nudge frames or move the tray cursor.
       if (ctx.activeZone === 'pages') {
         const list = ctx.pages;
         if (list.length === 0) return;
         const curIdx = Math.max(
           0,
-          list.findIndex((pg) => pg.id === (ctx.focusedPageId ?? ctx.activePageId))
+          list.findIndex((pg) => pg.id === ctx.activePageId)
         );
-        const move = (delta: number) => {
+        const select = (idx: number) => {
           e.preventDefault();
-          const next = list[Math.max(0, Math.min(list.length - 1, curIdx + delta))];
+          const next = list[Math.max(0, Math.min(list.length - 1, idx))];
           ctx.setFocusedPageId(next.id);
+          ctx.switchPage(next.id);
         };
+        const move = (delta: number) => select(curIdx + delta);
         if (key === 'ArrowLeft' || lower === 'h' || key === 'ArrowUp' || lower === 'k') {
           move(-1);
           return;
@@ -441,21 +444,11 @@ export function useKeyboardShortcuts() {
           return;
         }
         if (key === 'Home') {
-          e.preventDefault();
-          ctx.setFocusedPageId(list[0].id);
+          select(0);
           return;
         }
         if (key === 'End') {
-          e.preventDefault();
-          ctx.setFocusedPageId(list[list.length - 1].id);
-          return;
-        }
-        if (key === 'Enter') {
-          e.preventDefault();
-          const target = list[curIdx];
-          ctx.switchPage(target.id);
-          ctx.setFocusedPageId(target.id);
-          ctx.setActiveZone('canvas', { focusControl: true });
+          select(list.length - 1);
           return;
         }
         // Swallow other plain keys in this zone so canvas bindings

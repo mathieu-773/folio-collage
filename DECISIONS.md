@@ -167,8 +167,7 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   overrides. Agent op: `page_setup {scope:project|page|apply_all|reset,set?}`.
 - **Pages is keyboard zone 4.** Library 1 / Canvas 2 / Inspector 3 /
   Pages 4 (plain or Ctrl+number; clicking the page strip also enters
-  it). In the Pages zone hjkl/arrows move a cursor over page thumbs —
-  highlighted page distinct from the open page, like tray highlight vs
-  selection — Enter opens it and returns to Canvas, Esc returns without
-  switching. This keeps page navigation from colliding with frame
-  nudging (Canvas) and tray cursor movement (Library).
+  it). In the Pages zone hjkl/arrows move the selected page and show it
+  immediately — cursor is the open page, no Enter needed (Mathieu,
+  2026-12-27); Esc returns to Canvas. This keeps page navigation from
+  colliding with frame nudging (Canvas) and tray cursor movement (Library).

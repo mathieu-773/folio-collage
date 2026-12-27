@@ -1462,6 +1462,11 @@ input[type='number']::-webkit-outer-spin-button {
   color: var(--danger);
 }
 
+.ctx-item.danger:disabled {
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
 .ctx-item.danger:hover:not(:disabled) {
   background: var(--danger);
   color: #fff;
@@ -2644,11 +2649,12 @@ button { line-height: 1; }
    recessed inline wells for nested thresholds, and footer cache bar. */
 .settings-modal {
   max-width: 600px;
+  max-height: min(94vh, 880px);
   border-radius: var(--radius-xl);
 }
 .settings-header {
   align-items: center;
-  padding: 14px 20px;
+  padding: 11px 18px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .settings-modal .modal-title {
@@ -2657,13 +2663,13 @@ button { line-height: 1; }
   color: var(--text-primary);
 }
 .settings-body {
-  gap: 16px;
-  padding: 16px 20px 18px;
+  gap: 11px;
+  padding: 12px 18px 14px;
 }
 .settings-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .settings-section-title {
   margin: 0 2px;
@@ -2680,10 +2686,10 @@ button { line-height: 1; }
   overflow: hidden;
 }
 .settings-row {
-  padding: 11px 14px;
+  padding: 8px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 .settings-row + .settings-row {
   border-top: 1px solid var(--border-subtle);
@@ -2719,7 +2725,7 @@ button { line-height: 1; }
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: 8px 12px;
+  padding: 6px 10px;
   font-size: var(--text-label);
   color: var(--text-secondary);
   transition: opacity var(--t-fast);
@@ -2869,7 +2875,7 @@ button { line-height: 1; }
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 13px 20px;
+  padding: 10px 18px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-chrome);
 }

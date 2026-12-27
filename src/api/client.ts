@@ -133,6 +133,10 @@ export interface ScanResponse {
   skipped: number;
   errors: ScanErrorItem[];
   cancelled?: boolean;
+  /** Photos that needed a full pixel decode in this scan. */
+  fullDecodes?: number;
+  /** Photos refreshed from header metadata only (no decode). */
+  metadataRefreshes?: number;
 }
 
 export interface ScanProgressEvent {
@@ -212,6 +216,9 @@ export async function scanFolderStreamApi(
   recursive: boolean,
   opts: {
     scanId: string;
+    /** Rescan: EXIF/stars/dates from headers only, no pixel decode
+     *  for unchanged files. */
+    metadataOnly?: boolean;
     onProgress?: (ev: ScanProgressEvent) => void;
     onBatch?: (ev: ScanBatchEvent) => void;
   }
@@ -234,6 +241,7 @@ export async function scanFolderStreamApi(
       folder,
       recursive,
       scanId: opts.scanId,
+      metadataOnly: opts.metadataOnly ?? false,
     });
     setCacheDir(data.cacheDir);
     return data;

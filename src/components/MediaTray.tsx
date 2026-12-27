@@ -89,6 +89,7 @@ export const MediaTray: React.FC = () => {
     focusedPhotoId,
     setFocusedPhotoId,
     setVisibleTrayPhotoIds,
+    setViewportTrayPhotoIds,
     requestDeletePhotos,
     composeFromPhotos,
     activeZone,
@@ -337,6 +338,26 @@ export const MediaTray: React.FC = () => {
   useEffect(() => {
     setVisibleTrayPhotoIds(visiblePhotos.map((p) => p.id));
   }, [visiblePhotos, setVisibleTrayPhotoIds]);
+
+  // Viewport window for adhoc smart scope: virtual rows in/near the
+  // scroll viewport (600px overscan), or every rendered card when not
+  // virtualizing (<=80 photos). Deliberately separate from
+  // visiblePhotos (all filtered), which drives keyboard nav.
+  useEffect(() => {
+    const ids: string[] = [];
+    if (!virtualize) {
+      for (const p of visiblePhotos) ids.push(p.id);
+    } else {
+      for (const row of virtualRows) {
+        if (row.kind === 'row') for (const p of row.photos) ids.push(p.id);
+      }
+    }
+    // Identity guard: scrolling within the overscan window must not
+    // churn the smart-scope effect with an equal-but-new array.
+    setViewportTrayPhotoIds((prev) =>
+      prev.length === ids.length && prev.every((id, i) => id === ids[i]) ? prev : ids
+    );
+  }, [virtualize, virtualRows, visiblePhotos, setViewportTrayPhotoIds]);
 
   // Tray filter FLIP: visible cards glide to their new grid slots instead
   // of reshuffling instantly. Capped to ~60 cards, transform-only.

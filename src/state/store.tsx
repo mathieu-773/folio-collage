@@ -375,7 +375,7 @@ interface CollageContextValue {
   scanProgress: ScanProgressEvent | null;
   scanErrors: ScanErrorItem[];
   clearScanErrors: () => void;
-  startFolderScan: (folder: string, recursive: boolean, append: boolean) => Promise<boolean>;
+  startFolderScan: (folder: string, recursive: boolean, append: boolean, metadataOnly?: boolean) => Promise<boolean>;
   cancelFolderScan: () => void;
   reindexLibrary: () => Promise<boolean>;
   selectedPhotoIds: string[];
@@ -390,6 +390,11 @@ interface CollageContextValue {
   setFocusedPhotoId: React.Dispatch<React.SetStateAction<string | null>>;
   visibleTrayPhotoIds: string[];
   setVisibleTrayPhotoIds: React.Dispatch<React.SetStateAction<string[]>>;
+  /** Tray photos actually in/near the viewport (virtual rows), for
+   *  adhoc smart scope. NOT visibleTrayPhotoIds, which is every
+   *  filtered photo and drives keyboard nav / Ctrl+A. */
+  viewportTrayPhotoIds: string[];
+  setViewportTrayPhotoIds: React.Dispatch<React.SetStateAction<string[]>>;
   pendingDeletePhotoIds: string[] | null;
   requestDeletePhotos: (ids: string[]) => void;
   cancelDeletePhotos: () => void;
@@ -560,6 +565,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void autosaveClearApi().catch(() => {});
   }, []);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
+  const photosRef = useRef<PhotoItem[]>([]);
+  useEffect(() => { photosRef.current = photos; }, [photos]);
   const [sourceFolders, setSourceFolders] = useState<Array<{ path: string; recursive: boolean }>>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
   const [scanProgress, setScanProgress] = useState<ScanProgressEvent | null>(null);
@@ -590,6 +597,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
   const [focusedPhotoId, setFocusedPhotoId] = useState<string | null>(null);
   const [visibleTrayPhotoIds, setVisibleTrayPhotoIds] = useState<string[]>([]);
+  const [viewportTrayPhotoIds, setViewportTrayPhotoIds] = useState<string[]>([]);
   const [pendingDeletePhotoIds, setPendingDeletePhotoIds] = useState<string[] | null>(null);
 
   const [selectedFrameIds, setSelectedFrameIdsRaw] = useState<string[]>([]);
@@ -639,7 +647,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try { localStorage.setItem('folio.smartPins.v1', JSON.stringify(smartPins)); } catch { /* ignore */ }
   }, [smartPins]);
   const smartIndexedRef = useRef<Set<string>>(new Set());
-  const startFolderScanRef = useRef<(folder: string, recursive: boolean, append: boolean) => Promise<boolean>>(async () => false);
+  const startFolderScanRef = useRef<(folder: string, recursive: boolean, append: boolean, metadataOnly?: boolean) => Promise<boolean>>(async () => false);
   const [filters, setFilters] = useState<MediaFilterState>(() =>
     readStorage(FILTERS_KEY, DEFAULT_FILTERS)
   );
@@ -911,14 +919,19 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // the placement removes both).
   useEffect(() => {
     if (!settings.smartCropEnabled || !isTauri) return;
-    // Adhoc scope: only placed + visible-tray photos get ML. Indexing the
-    // whole tray (499 photos, ~50 ever placed) wastes ~8x compute and
-    // retains detections for photos that are never used.
+    // Adhoc scope: only placed + viewport-tray photos get ML. Indexing
+    // the whole tray (499 photos, ~50 ever placed) wastes ~8x compute
+    // and retains detections for photos that are never used.
+    // viewportTrayPhotoIds is the virtual-rows window; the similarly
+    // named visibleTrayPhotoIds is ALL filtered photos (keyboard nav)
+    // and must not drive ML scope.
     const placedIds = new Set<string>();
     for (const pg of pagesWithActive) for (const f of pg.document.frames) if (f.image) placedIds.add(f.image.photoId);
-    const wanted = new Set([...placedIds, ...visibleTrayPhotoIds]);
+    const wanted = new Set([...placedIds, ...viewportTrayPhotoIds]);
     const todo = photos.filter(
-      (ph) => !ph.missing && wanted.has(ph.id) && !smartIndexedRef.current.has(ph.id)
+      (ph) => !ph.missing && wanted.has(ph.id)
+        && !smartIndexedRef.current.has(ph.id)
+        && !smartDetectionsRef.current[ph.id]
     );
     if (todo.length === 0) return;
     let cancelled = false;
@@ -952,7 +965,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })();
     }, 350);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [photos, settings.smartCropEnabled, visibleTrayPhotoIds, pagesWithActive]);
+  }, [photos, settings.smartCropEnabled, viewportTrayPhotoIds, pagesWithActive]);
 
   const applySmartCrop = useCallback(
     (frameId: string) => {
@@ -2165,6 +2178,24 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const setLibrary = useCallback(
     (nextPhotos: PhotoItem[], folders?: Array<{ path: string; recursive: boolean }>, append = false) => {
+      // A photo whose content hash changed (file replaced/edited)
+      // invalidates its smart detections — that photo only. Unchanged
+      // hashes keep detections, so a metadata rescan re-runs no ML.
+      const prevById = new Map(photosRef.current.map((p) => [p.id, p]));
+      const changedIds = nextPhotos
+        .filter((p) => {
+          const prev = prevById.get(p.id);
+          return prev && prev.hash && p.hash && prev.hash !== p.hash;
+        })
+        .map((p) => p.id);
+      if (changedIds.length > 0) {
+        for (const id of changedIds) smartIndexedRef.current.delete(id);
+        setSmartDetections((prev) => {
+          const next = { ...prev };
+          for (const id of changedIds) delete next[id];
+          return next;
+        });
+      }
       if (append) {
         setPhotos((prev) => {
           const map = new Map(prev.map((p) => [p.id, p]));
@@ -2196,21 +2227,23 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void cancelScanApi(id);
   }, []);
 
-  // Rescan source folders in append mode: photo ids are path-stable, so
-  // EXIF/stars/dates refresh in place and placements/used state survive.
+  // Rescan source folders in append mode, metadata only: EXIF/stars/
+  // dates refresh from file headers, placements/used state survive,
+  // and unchanged photos keep thumbs + smart detections (no decode,
+  // no ML). Only a file whose size/mtime changed gets a full inspect,
+  // and setLibrary evicts smart detections for hash-changed photos.
   const reindexLibrary = useCallback(async (): Promise<boolean> => {
     if (sourceFolders.length === 0) { pushToast('No source folders to rescan', 'info'); return false; }
-    smartIndexedRef.current.clear();
     let ok = true;
     for (const f of sourceFolders) {
-      ok = (await startFolderScanRef.current(f.path, f.recursive, true)) && ok;
+      ok = (await startFolderScanRef.current(f.path, f.recursive, true, true)) && ok;
     }
     if (ok) pushToast('Library rescanned (EXIF/stars refreshed)', 'success');
     return ok;
   }, [sourceFolders, pushToast]);
 
   const startFolderScan = useCallback(
-    async (folder: string, recursive: boolean, append: boolean): Promise<boolean> => {
+    async (folder: string, recursive: boolean, append: boolean, metadataOnly = false): Promise<boolean> => {
       const prevId = activeScanIdRef.current;
       if (prevId) void cancelScanApi(prevId);
 
@@ -2235,6 +2268,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const res = await scanFolderStreamApi(folder, recursive, {
           scanId,
+          metadataOnly,
           onProgress: (ev) => {
             if (activeScanIdRef.current === scanId && projectSessionRef.current === session) {
               setScanProgress(ev);
@@ -3539,6 +3573,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFocusedPhotoId,
     visibleTrayPhotoIds,
     setVisibleTrayPhotoIds,
+    viewportTrayPhotoIds,
+    setViewportTrayPhotoIds,
     pendingDeletePhotoIds,
     requestDeletePhotos,
     cancelDeletePhotos,

@@ -104,6 +104,12 @@ pub struct ScanResponse {
     pub cache_dir: String,
     #[serde(default)]
     pub cancelled: bool,
+    /// Photos that needed a full pixel decode in this scan.
+    #[serde(default)]
+    pub full_decodes: usize,
+    /// Photos refreshed from header metadata only (no pixel decode).
+    #[serde(default)]
+    pub metadata_refreshes: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1069,7 +1075,53 @@ fn inspect_heic_cold(path: &Path) -> Result<(RgbaImage, bool, ExifInfo, u32), St
     Ok((img, has_icc, exif_info, xmp_rating))
 }
 
+/// Header-only EXIF + XMP rating. Never decodes pixels: HEIC reads
+/// container metadata blocks, other formats parse the EXIF container
+/// and scan the first 256 KiB for xmp:Rating.
+fn read_header_metadata(abs: &Path) -> (ExifInfo, u32) {
+    if is_heic(abs) {
+        #[cfg(feature = "libheif")]
+        {
+            if let Ok(ctx) = libheif_rs::HeifContext::read_from_file(abs.to_string_lossy().as_ref()) {
+                if let Ok(handle) = ctx.primary_image_handle() {
+                    let (info, rating) = read_heif_metadata_from_handle(&handle, abs);
+                    let rating = if rating > 0 { rating } else { scan_xmp_rating(abs) };
+                    return (info, rating);
+                }
+            }
+        }
+        (read_exif_container(abs), scan_xmp_rating(abs))
+    } else {
+        (read_exif_container(abs), scan_xmp_rating(abs))
+    }
+}
+
+/// How an inspect obtained its data, for scan accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InspectKind {
+    /// Warm meta cache, zero file reads.
+    Cached,
+    /// Header metadata only, no pixel decode.
+    Metadata,
+    /// Full pixel decode (thumb/preview regenerated as needed).
+    FullDecode,
+}
+
 fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Result<PhotoItem, String> {
+    inspect_photo_mode(path, base_folder, cache, false).map(|(item, _)| item)
+}
+
+/// `metadata_only` (Rescan Library): unchanged files (size+mtime match
+/// the meta cache, thumbs fresh) refresh EXIF/stars/dates from headers
+/// only — no pixel decode, hash/thumb/smart detections untouched.
+/// A changed file (size/mtime differ, dims differ, cache missing)
+/// falls through to the full inspect for that photo only.
+fn inspect_photo_mode(
+    path: &Path,
+    base_folder: Option<&Path>,
+    cache: &Path,
+    metadata_only: bool,
+) -> Result<(PhotoItem, InspectKind), String> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let meta = std::fs::metadata(&abs).map_err(|e| e.to_string())?;
     let file_size = meta.len();
@@ -1085,11 +1137,66 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
     let preview = cache.join(format!("{id}-preview.jpg"));
     let cache_ok = cache_fresh(&thumb, &abs) && cache_fresh(&preview, &abs);
 
+    if metadata_only && cache_ok {
+        if let Some(m) = read_meta_cache(cache, &id, file_size, mtime) {
+            // Header dims must still agree; a same-size/mtime swap with
+            // different dimensions is a changed photo, inspect fully.
+            let dims_ok = header_info(&abs).map(|(w, h, _)| w == m.width && h == m.height).unwrap_or(true);
+            if dims_ok {
+                let (exif_info, rating) = read_header_metadata(&abs);
+                let (capture_date, date_source) = match exif_info.capture_date {
+                    Some(d) => (d, "exif".to_string()),
+                    None => {
+                        let (d, src) = fallback_date_for(&filename, &meta);
+                        (d, src.to_string())
+                    }
+                };
+                if rating != m.rating || capture_date != m.capture_date {
+                    write_meta_cache(cache, &id, &CachedMeta {
+                        v: META_CACHE_VERSION,
+                        file_size,
+                        mtime_secs: mtime.0,
+                        mtime_nanos: mtime.1,
+                        width: m.width,
+                        height: m.height,
+                        capture_date: capture_date.clone(),
+                        date_source: date_source.clone(),
+                        rating,
+                        has_embedded_profile: m.has_embedded_profile,
+                        color_space: m.color_space.clone(),
+                        hash: m.hash.clone(),
+                    });
+                }
+                let ratio = m.width as f64 / m.height as f64;
+                return Ok((PhotoItem {
+                    id,
+                    filename,
+                    relative_path,
+                    absolute_path: abs.to_string_lossy().to_string(),
+                    subfolder,
+                    width: m.width,
+                    height: m.height,
+                    aspect_ratio: ratio,
+                    orientation_type: orientation_label(ratio).into(),
+                    capture_date,
+                    date_source,
+                    rating,
+                    format: ext_of(&abs),
+                    color_space: m.color_space,
+                    has_embedded_profile: m.has_embedded_profile,
+                    file_size,
+                    hash: m.hash,
+                    missing: false,
+                }, InspectKind::Metadata));
+            }
+        }
+    }
+
     // Fast warm path: sidecar meta + both fresh non-empty cache images -> zero file reads.
     if cache_ok {
         if let Some(m) = read_meta_cache(cache, &id, file_size, mtime) {
             let ratio = m.width as f64 / m.height as f64;
-            return Ok(PhotoItem {
+            return Ok((PhotoItem {
                 id,
                 filename,
                 relative_path,
@@ -1108,37 +1215,21 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
                 file_size,
                 hash: m.hash,
                 missing: false,
-            });
+            }, InspectKind::Cached));
         }
     }
 
-    let (width, height, has_icc, exif_info, rating) = if cache_ok {
+    let (width, height, has_icc, exif_info, rating, decoded) = if cache_ok {
         if let Some((w, h, icc)) = header_info(&abs) {
-            let ex = read_exif(&abs);
-            let rt = if is_heic(&abs) {
-                #[cfg(feature = "libheif")]
-                {
-                    libheif_rs::HeifContext::read_from_file(abs.to_string_lossy().as_ref())
-                        .ok()
-                        .and_then(|c| c.primary_image_handle().ok())
-                        .map(|hd| read_heif_metadata_from_handle(&hd, &abs).1)
-                        .unwrap_or_else(|| scan_xmp_rating(&abs))
-                }
-                #[cfg(not(feature = "libheif"))]
-                {
-                    scan_xmp_rating(&abs)
-                }
-            } else {
-                scan_xmp_rating(&abs)
-            };
-            (w, h, icc, ex, rt)
+            let (ex, rt) = read_header_metadata(&abs);
+            (w, h, icc, ex, rt, false)
         } else {
             let (img, has_icc) = decode_to_srgb_info(&abs)?;
             let (w, h) = img.dimensions();
             if let Err(e) = write_cache_images(&id, &abs, &img, cache) {
                 eprintln!("warn: cache write failed for {}: {e}", abs.display());
             }
-            (w, h, has_icc, read_exif(&abs), scan_xmp_rating(&abs))
+            (w, h, has_icc, read_exif(&abs), scan_xmp_rating(&abs), true)
         }
     } else if is_heic(&abs) {
         #[cfg(feature = "libheif")]
@@ -1149,7 +1240,7 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
                     eprintln!("warn: cache write failed for {}: {e}", abs.display());
                 }
                 let final_rating = if rt > 0 { rt } else { scan_xmp_rating(&abs) };
-                (w, h, has_icc, ex, final_rating)
+                (w, h, has_icc, ex, final_rating, true)
             }
             Err(e) => {
                 eprintln!("libheif-rs failed ({e}), falling back to heif-convert");
@@ -1158,7 +1249,7 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
                 if let Err(we) = write_cache_images(&id, &abs, &img, cache) {
                     eprintln!("warn: cache write failed for {}: {we}", abs.display());
                 }
-                (w, h, false, read_exif_container(&abs), scan_xmp_rating(&abs))
+                (w, h, false, read_exif_container(&abs), scan_xmp_rating(&abs), true)
             }
         }
         #[cfg(not(feature = "libheif"))]
@@ -1168,7 +1259,7 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
             if let Err(we) = write_cache_images(&id, &abs, &img, cache) {
                 eprintln!("warn: cache write failed for {}: {we}", abs.display());
             }
-            (w, h, false, read_exif_container(&abs), scan_xmp_rating(&abs))
+            (w, h, false, read_exif_container(&abs), scan_xmp_rating(&abs), true)
         }
     } else {
         let (img, has_icc) = decode_to_srgb_info(&abs)?;
@@ -1176,7 +1267,7 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
         if let Err(e) = write_cache_images(&id, &abs, &img, cache) {
             eprintln!("warn: cache write failed for {}: {e}", abs.display());
         }
-        (w, h, has_icc, read_exif_container(&abs), scan_xmp_rating(&abs))
+        (w, h, has_icc, read_exif_container(&abs), scan_xmp_rating(&abs), true)
     };
 
     let (capture_date, date_source) = match exif_info.capture_date {
@@ -1206,7 +1297,7 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
         },
     );
 
-    Ok(PhotoItem {
+    Ok((PhotoItem {
         id,
         filename,
         relative_path,
@@ -1225,7 +1316,7 @@ fn inspect_photo(path: &Path, base_folder: Option<&Path>, cache: &Path) -> Resul
         file_size,
         hash,
         missing: false,
-    })
+    }, if decoded { InspectKind::FullDecode } else { InspectKind::Metadata }))
 }
 
 fn dir_key(path: &Path) -> Option<(u64, u64)> {
@@ -1311,6 +1402,7 @@ pub(crate) fn scan_folder_with_callbacks(
     folder: &str,
     recursive: bool,
     cache: &Path,
+    metadata_only: bool,
     cancel: Option<&AtomicBool>,
     on_progress: Option<&(dyn Fn(usize, usize, usize, &str, &'static str, bool) + Sync)>,
     on_batch: Option<&(dyn Fn(Vec<PhotoItem>) + Sync)>,
@@ -1332,6 +1424,8 @@ pub(crate) fn scan_folder_with_callbacks(
     let workers = worker_pool_size().min(total.max(1));
     let cursor = AtomicUsize::new(0);
     let processed = AtomicUsize::new(0);
+    let full_decodes = AtomicUsize::new(0);
+    let metadata_refreshes = AtomicUsize::new(0);
     let last_progress = Mutex::new(Instant::now());
     let batch_buf: Mutex<(Vec<PhotoItem>, Instant)> = Mutex::new((Vec::new(), Instant::now()));
     let all_photos: Mutex<Vec<(usize, PhotoItem)>> = Mutex::new(Vec::with_capacity(total));
@@ -1354,8 +1448,13 @@ pub(crate) fn scan_folder_with_callbacks(
                 }
                 let f = &files[idx];
                 let fname = f.file_name().unwrap_or_default().to_string_lossy().to_string();
-                match inspect_photo(f, Some(resolved_ref), cache) {
-                    Ok(item) => {
+                match inspect_photo_mode(f, Some(resolved_ref), cache, metadata_only) {
+                    Ok((item, kind)) => {
+                        match kind {
+                            InspectKind::FullDecode => { full_decodes.fetch_add(1, Ordering::Relaxed); }
+                            InspectKind::Metadata => { metadata_refreshes.fetch_add(1, Ordering::Relaxed); }
+                            InspectKind::Cached => {}
+                        }
                         if let Ok(mut list) = all_photos.lock() {
                             list.push((idx, item.clone()));
                         }
@@ -1430,11 +1529,21 @@ pub(crate) fn scan_folder_with_callbacks(
         errors,
         cache_dir: cache.to_string_lossy().to_string(),
         cancelled: was_cancelled,
+        full_decodes: full_decodes.load(Ordering::Relaxed),
+        metadata_refreshes: metadata_refreshes.load(Ordering::Relaxed),
     })
 }
 
 pub(crate) fn scan_folder_impl(folder: &str, recursive: bool, cache: &Path) -> Result<ScanResponse, String> {
-    scan_folder_with_callbacks(folder, recursive, cache, None, None, None)
+    scan_folder_with_callbacks(folder, recursive, cache, false, None, None, None)
+}
+
+/// Rescan Library: EXIF/stars/dates from headers only for unchanged
+/// files; a changed file gets a full inspect, that photo only.
+/// (Production path is the scan_folder command with metadata_only.)
+#[cfg(test)]
+pub(crate) fn scan_folder_metadata_impl(folder: &str, recursive: bool, cache: &Path) -> Result<ScanResponse, String> {
+    scan_folder_with_callbacks(folder, recursive, cache, true, None, None, None)
 }
 
 fn find_sample_photos() -> Option<PathBuf> {
@@ -1472,7 +1581,9 @@ pub async fn scan_folder(
     folder: String,
     recursive: bool,
     scan_id: Option<String>,
+    metadata_only: Option<bool>,
 ) -> Result<ScanResponse, String> {
+    let metadata_only = metadata_only.unwrap_or(false);
     let cache = cache_dir(&app);
     let sid = scan_id.clone().unwrap_or_default();
     let flag = if !sid.is_empty() {
@@ -1524,6 +1635,7 @@ pub async fn scan_folder(
             &folder,
             recursive,
             &cache,
+            metadata_only,
             flag.as_deref(),
             (!sid_bg.is_empty()).then_some(&on_progress as _),
             (!sid_bg.is_empty()).then_some(&on_batch as _),
@@ -2155,6 +2267,127 @@ mod media_tests {
         assert_eq!(item.width, 100);
         std::fs::write(&photo, b"123456").unwrap();
         assert!(item_from_ref(&refv, &photo, &cache).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    fn jpeg_with_rating(color: [u8; 3], rating: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(64, 48, image::Rgb(color));
+        let mut jpeg = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        // Insert an XMP APP1 segment right after SOI (FF D8).
+        let xmp = format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description xmp:Rating=\"{rating}\"/></rdf:RDF></x:xmpmeta>"
+        );
+        let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+        payload.extend_from_slice(xmp.as_bytes());
+        let seg_len = (payload.len() + 2) as u16;
+        let mut out = jpeg[..2].to_vec();
+        out.extend_from_slice(&[0xff, 0xe1]);
+        out.extend_from_slice(&seg_len.to_be_bytes());
+        out.extend_from_slice(&payload);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    #[cfg(unix)]
+    fn restore_mtime(path: &Path, mtime: (i64, u32)) {
+        let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes()).unwrap();
+        let ts = libc::timespec { tv_sec: mtime.0 as libc::time_t, tv_nsec: mtime.1 as libc::c_long };
+        let times = [ts, ts];
+        let rc = unsafe { libc::utimensat(libc::AT_FDCWD, cpath.as_ptr(), times.as_ptr(), 0) };
+        assert_eq!(rc, 0, "utimensat failed");
+    }
+
+    /// Rescan scope: cached library rescans with zero full decodes and
+    /// zero smart inferences (hashes unchanged -> smart cache hits),
+    /// stars still refresh from headers, and one changed file costs
+    /// exactly one decode / one hash change.
+    #[cfg(unix)]
+    #[test]
+    fn metadata_rescan_zero_decode_zero_ml_changed_file_only() {
+        let dir = temp_dir("rescan-scope");
+        let photos = dir.join("photos");
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&photos).unwrap();
+        for (name, color, rating) in [
+            ("a.jpg", [255, 0, 0], 2),
+            ("b.jpg", [0, 255, 0], 3),
+            ("c.jpg", [0, 0, 255], 4),
+        ] {
+            std::fs::write(photos.join(name), jpeg_with_rating(color, rating)).unwrap();
+        }
+        let first = scan_folder_impl(photos.to_str().unwrap(), true, &cache).unwrap();
+        assert_eq!(first.photos.len(), 3);
+        assert_eq!(first.full_decodes, 3, "cold scan decodes each photo once");
+        let by_name = |resp: &ScanResponse, name: &str| {
+            resp.photos.iter().find(|p| p.filename == name).unwrap().clone()
+        };
+        assert_eq!(by_name(&first, "b.jpg").rating, 3);
+        let hashes_before: std::collections::HashMap<String, String> =
+            first.photos.iter().map(|p| (p.filename.clone(), p.hash.clone())).collect();
+        let thumbs_before: std::collections::HashMap<String, Vec<u8>> = first
+            .photos
+            .iter()
+            .map(|p| (p.filename.clone(), std::fs::read(cache.join(format!("{}-thumb.jpg", p.id))).unwrap()))
+            .collect();
+
+        // Seed smart detection cache for every hash, as a prior adhoc
+        // indexing pass would have. A rescan must hit all of these.
+        let smart_dir = cache.join("smart");
+        std::fs::create_dir_all(&smart_dir).unwrap();
+        for p in &first.photos {
+            std::fs::write(
+                smart_dir.join(format!("{}-v2.json", p.hash)),
+                "{\"faces\":[],\"objects\":[],\"pipelineVersion\":2}",
+            )
+            .unwrap();
+        }
+
+        // External rating edit preserving size + mtime (ExifTool-style):
+        // b.jpg 3 -> 5 stars. Rescan must see it from the header.
+        let b_path = photos.join("b.jpg");
+        let b_mtime = file_mtime_pair(&std::fs::metadata(&b_path).unwrap());
+        std::fs::write(&b_path, jpeg_with_rating([0, 255, 0], 5)).unwrap();
+        restore_mtime(&b_path, b_mtime);
+
+        let rescan = scan_folder_metadata_impl(photos.to_str().unwrap(), true, &cache).unwrap();
+        assert_eq!(rescan.full_decodes, 0, "metadata rescan must not decode");
+        assert_eq!(rescan.metadata_refreshes, 3);
+        assert_eq!(by_name(&rescan, "b.jpg").rating, 5, "stars refresh from header");
+        for p in &rescan.photos {
+            assert_eq!(hashes_before[&p.filename], p.hash, "hash unchanged for {}", p.filename);
+            assert_eq!(
+                thumbs_before[&p.filename],
+                std::fs::read(cache.join(format!("{}-thumb.jpg", p.id))).unwrap(),
+                "thumb untouched for {}",
+                p.filename
+            );
+        }
+        // Zero smart inferences: every photo is a cache hit, so
+        // index_photos returns available without spawning a worker.
+        let refs: Vec<crate::smart::PhotoRef> = rescan
+            .photos
+            .iter()
+            .map(|p| crate::smart::PhotoRef {
+                id: p.id.clone(),
+                path: p.absolute_path.clone(),
+                hash: p.hash.clone(),
+            })
+            .collect();
+        let smart = crate::smart::index_photos(refs, cache.to_str().unwrap());
+        assert!(smart.available, "all smart cache hits, no worker needed");
+        assert_eq!(smart.results.len(), 3);
+
+        // One genuinely changed file: exactly one decode, one hash
+        // change, the other two stay metadata-only.
+        std::fs::write(photos.join("c.jpg"), jpeg_with_rating([255, 255, 0], 4)).unwrap();
+        let rescan2 = scan_folder_metadata_impl(photos.to_str().unwrap(), true, &cache).unwrap();
+        assert_eq!(rescan2.full_decodes, 1, "only the changed file decodes");
+        assert_eq!(rescan2.metadata_refreshes, 2);
+        assert_ne!(hashes_before["c.jpg"], by_name(&rescan2, "c.jpg").hash);
+        assert_eq!(hashes_before["a.jpg"], by_name(&rescan2, "a.jpg").hash);
+        assert_eq!(hashes_before["b.jpg"], by_name(&rescan2, "b.jpg").hash);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

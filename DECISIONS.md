@@ -73,6 +73,11 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   Library (EXIF / Stars)" and similar infrequent actions live
   in the palette and context menus, not as permanent UI buttons —
   no clutter for things used rarely.
+- **Rescan is metadata only.** "Rescan Library (EXIF / Stars)"
+  re-checks EXIF/stars/dates from file headers; it must not
+  re-decode the library or re-run smart-crop ML. Unchanged photos
+  keep thumbs and detections; only a changed file is re-inspected,
+  and only that photo's detections are invalidated.
 - **Picker fan: big consistent fan (C1).** The cleaned-up small
   right-peek fan is too timid and inconsistent (empty/single-page
   cards don't move). Mathieu prefers the wide C1 fan for all page

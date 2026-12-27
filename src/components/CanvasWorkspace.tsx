@@ -490,6 +490,11 @@ export const CanvasWorkspace: React.FC = () => {
   // direction-signed tilt. Incoming 84px / outgoing 56px, 300ms, 4px
   // overshoot at 72%, 0.6deg tilt. State is final immediately; switching
   // again mid-flight cancels and restarts from the new page.
+  // The mockup page was 440px wide; the real paper is ~3x that, so the
+  // absolute distances are scaled by paper width (capped x2). Unscaled,
+  // the slide shrank to ~7% of paper width while the centre-origin tilt
+  // moved corners ~3x further than in the mockup — rotating in place
+  // instead of sliding, and slower-feeling at the same 300ms.
   useLayoutEffect(() => {
     const idx = pages.findIndex((pg) => pg.id === activePageId);
     const prev = prevPageRef.current;
@@ -509,6 +514,10 @@ export const CanvasWorkspace: React.FC = () => {
     if (prefersReducedMotion()) return;
 
     const dir = idx > prev.idx ? 1 : -1;
+    const k = Math.min(2, Math.max(1, paper.offsetWidth / 440));
+    const distIn = Math.round(84 * k);
+    const distOut = Math.round(56 * k);
+    const overshoot = Math.round(4 * k);
     const snapshot = paperSnapshotRef.current;
     let outgoingEl: HTMLElement | null = null;
     let outgoing: Animation | null = null;
@@ -527,21 +536,22 @@ export const CanvasWorkspace: React.FC = () => {
       outgoing = outgoingEl.animate(
         [
           { transform: 'translateX(0) scale(1)', opacity: 1 },
-          { transform: `translateX(${-dir * 56}px) scale(0.99)`, opacity: 0 },
+          { transform: `translateX(${-dir * distOut}px) scale(0.99)`, opacity: 0 },
         ],
         { duration: 300, easing: EASE_OUT, fill: 'forwards' }
       );
       const el = outgoingEl;
       outgoing.onfinish = () => el.remove();
     }
+    paper.classList.add('page-transition-incoming');
     const incoming = paper.animate(
       [
         {
-          transform: `translateX(${dir * 84}px) scale(0.99) rotate(${dir * 0.6}deg)`,
+          transform: `translateX(${dir * distIn}px) scale(0.99) rotate(${dir * 0.6}deg)`,
           opacity: 0.1,
         },
         {
-          transform: `translateX(${-dir * 4}px) scale(1.003) rotate(0deg)`,
+          transform: `translateX(${-dir * overshoot}px) scale(1.003) rotate(0deg)`,
           opacity: 1,
           offset: 0.72,
         },
@@ -549,6 +559,9 @@ export const CanvasWorkspace: React.FC = () => {
       ],
       { duration: 300, easing: EASE_OUT }
     );
+    const clearIncoming = () => paper.classList.remove('page-transition-incoming');
+    incoming.onfinish = clearIncoming;
+    incoming.oncancel = clearIncoming;
     pageTransitionRef.current = { incoming, outgoing, outgoingEl };
   }, [activePageId, pages]);
 

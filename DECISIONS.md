@@ -115,4 +115,6 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   0.6° tilt signed by direction, so switching feels like the page is
   swept away beneath you but stays fast enough not to annoy.
   Direction-awareness matters; interruptible, off under
-  prefers-reduced-motion.
+  prefers-reduced-motion. Distances scale with paper width (mockup
+  page was 440px, real paper ~3x; capped x2) — unscaled it rotated
+  in place instead of sliding (Mathieu, 2026-12-27).

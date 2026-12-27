@@ -38,6 +38,16 @@
   position: absolute;
   z-index: 0;
   pointer-events: none;
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
+/* Incoming page during the D5 transition. The mockup page carried
+   will-change; without it WebKitGTK repaints the full paper (every
+   frame image) each animation frame instead of compositing. */
+.collage-paper.page-transition-incoming {
+  transform-origin: center center;
+  will-change: transform, opacity;
 }
 
 /* Actual Physical Collage Page */

@@ -93,3 +93,8 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   badges and the smart-crop overlay (boxes, eyes, CropReason,
   subject/maybe/background colours) together; Esc or Alt+I turns
   it off. The Settings smart-debug toggle stays for smart-only.
+- **Lock icons: one orange, everywhere.** Locked state uses a single
+  orange token across frame badge, page overview badge, inspector,
+  context menu, status bar and Alt+I overlay. Locked pages get the
+  same top-left lock badge as locked frames in the bottom overview
+  bar, visible whether the page is active or not.

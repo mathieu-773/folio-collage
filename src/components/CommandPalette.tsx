@@ -36,7 +36,7 @@ export const CommandPalette: React.FC = () => {
     { id: 'shortcuts', label: 'Keyboard shortcuts', hint: '?', run: () => ctx.setActiveModal('shortcuts') },
     { id: 'smart', label: `Smart crop: ${ctx.settings.smartCropEnabled ? 'on' : 'off'} (toggle)`, hint: '', run: () => ctx.updateSettings({ smartCropEnabled: !ctx.settings.smartCropEnabled }) },
     { id: 'debug', label: `Smart debug overlay: ${ctx.settings.smartDebugOverlay ? 'on' : 'off'} (toggle)`, hint: '', run: () => ctx.updateSettings({ smartDebugOverlay: !ctx.settings.smartDebugOverlay }) },
-    { id: 'agentids', label: 'Toggle agent ID overlay', hint: 'Alt+I', run: () => ctx.toggleAgentIdOverlay() },
+    { id: 'debugview', label: 'Toggle debug view (agent IDs + smart crop)', hint: 'Alt+I', run: () => ctx.toggleDebugView() },
     { id: 'resetfilters', label: 'Reset tray filters', hint: '', run: () => ctx.resetFilters() },
     { id: 'resetview', label: 'Reset canvas view', hint: '', run: () => ctx.resetView() },
   ], [ctx]);

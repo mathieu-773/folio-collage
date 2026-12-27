@@ -14,6 +14,7 @@ import {
   Info,
   Link2,
   Lock,
+  Pencil,
   RotateCcw,
   RotateCw,
   Shuffle,
@@ -276,15 +277,37 @@ const PageSetupSection: React.FC<{
         onClick={() => onUpdate({ backgroundColor: s.value }, 'Change background')}
       />
     ))}
-    <input
-      type="color"
-      className="color-input-native"
-      aria-label="Custom background color"
-      value={canvas.backgroundColor}
-      onChange={(e) =>
-        onUpdate({ backgroundColor: e.target.value }, 'Change background', 'bg')
-      }
-    />
+    {/* Custom colour: rainbow circle + pencil, opens native picker.
+        Active ring when the current background is not a preset swatch;
+        centre dot shows the chosen custom colour. */}
+    <label
+      className={`swatch-btn swatch-custom ${
+        BACKGROUND_SWATCHES.some(
+          (sw) => sw.value.toLowerCase() === canvas.backgroundColor.toLowerCase()
+        ) ? '' : 'active'
+      }`}
+      title="Custom background color…"
+    >
+      <span
+        className="swatch-custom-centre"
+        style={
+          BACKGROUND_SWATCHES.some(
+            (sw) => sw.value.toLowerCase() === canvas.backgroundColor.toLowerCase()
+          ) ? undefined : { background: canvas.backgroundColor }
+        }
+      >
+        <Pencil size={10} strokeWidth={2.5} />
+      </span>
+      <input
+        type="color"
+        className="color-input-native"
+        aria-label="Custom background color"
+        value={canvas.backgroundColor}
+        onChange={(e) =>
+          onUpdate({ backgroundColor: e.target.value }, 'Change background', 'bg')
+        }
+      />
+    </label>
   </div>
 
   <div className="field">

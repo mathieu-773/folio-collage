@@ -2491,6 +2491,60 @@ groups['visual-baselines'] = async (check) => {
   await pick.pg.close();
 };
 
+// Background swatches: last circle is rainbow + pencil (custom
+// colour picker), active ring when a custom colour is selected.
+groups['background-swatch'] = async (check) => {
+  const rec = record({ photos: [photo(1)], pages: [page('pg1', 'Page 1', [
+    frame('f1', 0.05, 0.08, 0.4, 0.6, img('ph1')),
+  ])] });
+  rec.state.pages[0].document.canvas.backgroundColor = '#7c3aed';
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(700);
+  await pg.evaluate(() => {
+    const t = [...document.querySelectorAll('.disclosure-trigger')]
+      .find((e) => /page setup/i.test(e.textContent));
+    if (t && !document.querySelector('.swatch-custom')) t.click();
+  });
+  await sleep(600);
+  const state = () => pg.evaluate(() => {
+    const el = document.querySelector('.swatch-custom');
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    return {
+      active: el.classList.contains('active'),
+      rainbow: /conic-gradient/.test(cs.backgroundImage),
+      pencil: Boolean(el.querySelector('svg')),
+      colorInput: el.querySelector('input[type="color"]')?.value ?? null,
+      centreBg: getComputedStyle(el.querySelector('.swatch-custom-centre')).backgroundColor,
+      isLast: el === el.parentElement.lastElementChild,
+    };
+  });
+  let s = await state();
+  check('custom swatch is last circle, rainbow + pencil',
+    s && s.isLast && s.rainbow && s.pencil, JSON.stringify(s));
+  check('custom colour selected: active ring + centre shows colour',
+    s.active && s.centreBg === 'rgb(124, 58, 237)', JSON.stringify(s));
+  check('native colour input inside (click opens picker)',
+    s.colorInput === '#7c3aed', JSON.stringify(s));
+  const clip = await pg.evaluate(() => {
+    const r = document.querySelector('.swatch-row').getBoundingClientRect();
+    return { x: Math.max(0, r.x - 12), y: Math.max(0, r.y - 34),
+      width: r.width + 24, height: r.height + 48 };
+  });
+  await pg.screenshot({ path: path.join(OUT, 'background-swatch-custom.png'), clip });
+  // Pick a preset: custom deactivates, preset activates.
+  await pg.evaluate(() => document.querySelectorAll('.swatch-btn')[0]?.click());
+  await sleep(600);
+  s = await state();
+  const presetActive = await pg.evaluate(() =>
+    document.querySelectorAll('.swatch-btn')[0].classList.contains('active'));
+  check('preset click: preset active, custom inactive',
+    presetActive && !s.active, JSON.stringify(s));
+  await pg.screenshot({ path: path.join(OUT, 'background-swatch-preset.png'), clip });
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
 // ---------- main ----------
 const only = (process.env.ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 if (process.argv.includes('--list')) {

@@ -75,6 +75,7 @@ glob, then `chromium`/`google-chrome` on PATH.
 | keyboard-zones | 1/2/3 zones, tray cursor vs canvas nudge, / search |
 | palette-commands | palette fuzzy + run shortcuts/setup/toggles |
 | tray-scroll-deep | scrollTop invariant: drag phases/cancel, hide-used places, compose/shuffle/template, page switch, search; resize anchor; keyboard nav reveals |
+| background-swatch | rainbow+pencil custom colour circle, active state |
 | visual-baselines | screenshot states vs baselines/ PNGs, 0.5% pixel diff |
 
 ## Limits (honest)

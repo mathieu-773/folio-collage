@@ -643,6 +643,124 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
     description: 'Eight portrait frames in two rows (landscape page)',
     build: (c) => makeGrid(4, 2, c),
   },
+  // ---- 16:9 story pack ---------------------------------------------------
+  // Approved 2026-12-27: 2-4 heroes carry the month, smaller frames tell
+  // the rest; mixed landscape/portrait slots, bigger size variance,
+  // counts 7-10. Tuned for 16:9 landscape pages (story- prefix below).
+  {
+    id: 'story-twin-peaks-7',
+    name: 'Twin Peaks 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Two landscape heroes on top, alternating portrait/landscape trail below',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.35, cols: [1.25, 1] },
+        { weight: 0.85, cols: [0.62, 1, 0.62, 1, 0.62] },
+      ]),
+  },
+  {
+    id: 'story-bookends-7',
+    name: 'Bookends 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Full-height portrait hero, two stacked landscape heroes, four small landscapes',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 0.95, rows: [1] },
+        { weight: 1.55, rows: [1, 1] },
+        { weight: 0.8, rows: [1, 1, 1, 1] },
+      ]),
+  },
+  {
+    id: 'story-three-chapters-9',
+    name: 'Three Chapters 9',
+    category: 'Editorial',
+    frameCount: 9,
+    description: 'Three heroes as three moments of the month, six small frames underneath',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.25, cols: [1.2, 0.85, 1.05] },
+        { weight: 0.95, cols: [0.6, 1, 0.6, 1, 0.6, 1] },
+      ]),
+  },
+  {
+    id: 'story-staircase-9',
+    name: 'Staircase 9',
+    category: 'Editorial',
+    frameCount: 9,
+    description: 'Sizes step down left to right, seams never line up, portraits at the right edge',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.45, rows: [1.5, 0.9] },
+        { weight: 1.1, rows: [0.9, 1.5] },
+        { weight: 0.8, rows: [1, 1, 1] },
+        { weight: 0.62, rows: [1, 1] },
+      ]),
+  },
+  {
+    id: 'story-center-stage-8',
+    name: 'Center Stage 8',
+    category: 'Editorial',
+    frameCount: 8,
+    description: 'Big landscape flanked by two portrait heroes, five supporting frames as a base strip',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.55, cols: [0.75, 1.9, 0.75] },
+        { weight: 0.75, cols: [0.65, 1, 0.65, 1, 0.65] },
+      ]),
+  },
+  {
+    id: 'story-mosaic-month-9',
+    name: 'Mosaic Month 9',
+    category: 'Editorial',
+    frameCount: 9,
+    description: 'Scrapbook rhythm, tidy partition, portrait pair at the right',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 1.4, rows: [1.4, 1] },
+        { weight: 0.85, rows: [1, 1, 1] },
+        { weight: 1.15, rows: [1, 1.4] },
+        { weight: 0.85, rows: [1, 1] },
+      ]),
+  },
+  {
+    id: 'story-film-stills-10',
+    name: 'Film + Stills 10',
+    category: 'Editorial',
+    frameCount: 10,
+    description: 'Two heroes plus a portrait still on top, seven small stills below, for packed months',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.15, cols: [1.4, 1.1, 0.7] },
+        { weight: 0.85, cols: [0.65, 1, 0.65, 1, 0.65, 1, 0.65] },
+      ]),
+  },
+  {
+    id: 'story-quartet-trail-9',
+    name: 'Quartet + Trail 9',
+    category: 'Editorial',
+    frameCount: 9,
+    description: 'Four near-equal heroes, none demoted, trail below',
+    build: (c) =>
+      makeRows(c, [
+        { weight: 1.3, cols: [1.15, 0.85, 1.15, 0.85] },
+        { weight: 0.8, cols: [0.62, 1, 0.62, 1, 0.62] },
+      ]),
+  },
+  {
+    id: 'story-panorama-rail-7',
+    name: 'Panorama Rail 7',
+    category: 'Editorial',
+    frameCount: 7,
+    description: 'Two wide cinematic heroes stacked left, rail of smaller frames right',
+    build: (c) =>
+      makeColumns(c, [
+        { weight: 2.0, rows: [1, 1] },
+        { weight: 0.8, rows: [1, 1, 1] },
+        { weight: 0.65, rows: [1, 1] },
+      ]),
+  },
 ];
 
 // ---- Orientation awareness ----------------------------------------------
@@ -667,7 +785,7 @@ const TUNED_FOR: Record<string, TemplateOrientation> = {
 };
 
 export function templateTunedFor(tpl: LayoutTemplate): TemplateOrientation {
-  if (tpl.id.startsWith('land-')) return 'landscape';
+  if (tpl.id.startsWith('land-') || tpl.id.startsWith('story-')) return 'landscape';
   if (tpl.id.startsWith('phone-') || tpl.id.startsWith('trim-')) return 'portrait';
   return TUNED_FOR[tpl.id] ?? 'any';
 }

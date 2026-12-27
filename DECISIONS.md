@@ -130,3 +130,9 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   (desk pointerdown overwrote the move drag), so frames could not
   be dragged individually. Frame drag has absolute priority;
   multi-select is Shift/Ctrl+click, empty-desk click deselects.
+- **16:9 story layouts (approved 2026-12-27).** Nine templates
+  (story-*, 7-10 frames): 2-4 heroes carry the month plus smaller
+  supporting frames, mixed landscape/portrait slots, deliberately
+  bigger size variance — not one hero plus confetti. Tuned for
+  16:9 landscape pages; portrait pages transpose like other
+  landscape-tuned templates.

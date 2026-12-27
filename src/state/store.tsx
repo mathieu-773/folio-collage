@@ -157,6 +157,21 @@ function editorSignature(snap: Omit<EditorSnapshot, 'historyPast'>): string {
   });
 }
 
+/** Signature of a stored record as the editor would load it, for
+ * detecting external (headless agent / other process) edits. */
+function recordSignature(record: StoredProjectRecord): string {
+  const title = record.title.trim() ? record.title : 'Untitled project';
+  const pages = record.state.pages?.length ? withProjectTitle(record.state.pages, title) : [];
+  return editorSignature({
+    title, pages,
+    activePageId: pages.some((pg) => pg.id === record.state.activePageId)
+      ? record.state.activePageId : (pages[0]?.id ?? ''),
+    photos: record.state.photos ?? [],
+    sourceFolders: record.state.sourceFolders ?? [],
+    agentIds: record.state.agentIds ?? {},
+  });
+}
+
 function withProjectTitle(pages: CollagePage[], title: string): CollagePage[] {
   return pages.map((pg) =>
     pg.document.title === title ? pg : { ...pg, document: { ...pg.document, title } }
@@ -1553,9 +1568,28 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const openProject = useCallback(
     async (id: string): Promise<boolean> => {
+      // Same-project reopen reloads external (headless agent) edits,
+      // but never clobbers unsaved GUI edits: clean editor + changed
+      // disk record -> reload without flushing; dirty editor -> keep
+      // GUI state and say so; unchanged disk -> just close picker.
+      let skipFlush = false;
       if (id === currentProjectIdRef.current) {
-        setPickerOpen(false);
-        return true;
+        await refreshProjects();
+        const disk = projectsRef.current.find((e) => e.record.id === id)?.record;
+        if (!disk || recordSignature(disk) === lastPersistedRef.current?.signature) {
+          setPickerOpen(false);
+          return true;
+        }
+        const snap = latestEditorRef.current;
+        const localSig = snap
+          ? editorSignature({ ...snap, title: snap.title.trim() ? snap.title : 'Untitled project' })
+          : null;
+        if (localSig !== lastPersistedRef.current?.signature) {
+          pushToast('Project changed on disk, but you have unsaved edits here. Not reloading.', 'error');
+          setPickerOpen(false);
+          return false;
+        }
+        skipFlush = true; // flushing would overwrite the external edit
       }
       let entry = projectsRef.current.find((e) => e.record.id === id);
       if (!entry) {
@@ -1566,11 +1600,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pushToast('Project not found', 'error');
         return false;
       }
-      try {
-        await flushAutosave();
-      } catch {
-        pushToast('Could not save the current project. Not switching', 'error');
-        return false;
+      if (!skipFlush) {
+        try {
+          await flushAutosave();
+        } catch {
+          pushToast('Could not save the current project. Not switching', 'error');
+          return false;
+        }
       }
       const record = projectsRef.current.find((e) => e.record.id === id)?.record ?? entry.record;
       // Open instantly from stored metadata (thumbs are cache files keyed
@@ -1601,6 +1637,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           activePageId: nextActiveId,
           photos: storedPhotos,
           sourceFolders: nextFolders,
+          agentIds: record.state.agentIds ?? {},
           title,
         }),
       };
@@ -1621,6 +1658,40 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [abortActiveScan, flushAutosave, pushToast, refreshProjects, replaceProject, setCurrentProjectId, setPickerOpen]
   );
+
+  // Watch the active stored record for external edits (headless agent
+  // CLI/MCP on the app-data file). Safe rule: reload only when the GUI
+  // editor is clean (local signature == last persisted); if dirty,
+  // warn once per external version and keep GUI edits.
+  const externalWarnedRef = useRef<string>('');
+  useEffect(() => {
+    if (!isTauri) return;
+    let busy = false;
+    const timer = window.setInterval(() => {
+      const id = currentProjectIdRef.current;
+      if (!id || busy || !bootDoneRef.current) return;
+      busy = true;
+      void (async () => {
+        try {
+          const entries = await listProjectRecordsApi();
+          const disk = entries.find((e) => e.record.id === id)?.record;
+          if (!disk || currentProjectIdRef.current !== id) return;
+          if (recordSignature(disk) === lastPersistedRef.current?.signature) return;
+          const snap = latestEditorRef.current;
+          const localSig = snap
+            ? editorSignature({ ...snap, title: snap.title.trim() ? snap.title : 'Untitled project' })
+            : null;
+          if (localSig === lastPersistedRef.current?.signature) {
+            if (await openProject(id)) pushToast('Reloaded external project changes', 'success');
+          } else if (externalWarnedRef.current !== disk.modifiedAt) {
+            externalWarnedRef.current = disk.modifiedAt;
+            pushToast('Project changed on disk; unsaved edits here were kept, not reloaded.', 'error');
+          }
+        } catch { /* best-effort watch */ } finally { busy = false; }
+      })();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [openProject, pushToast]);
 
   const createProject = useCallback(async (): Promise<string | null> => {
     try {

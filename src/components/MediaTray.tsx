@@ -726,35 +726,6 @@ export const MediaTray: React.FC = () => {
     >
       <div className="panel-header">
         <div className="tray-search-row">
-          <div className="input-with-icon tray-search">
-            <Search size={13} />
-            <input
-              id="media-search-input"
-              ref={searchInputRef}
-              className="input"
-              placeholder="Search… (/)"
-              value={filters.search}
-              onChange={(e) => updateFilters({ search: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  e.currentTarget.blur();
-                  setActiveZone('tray');
-                }
-              }}
-            />
-            {filters.search && (
-              <button
-                className="input-clear-btn"
-                title="Clear search"
-                onClick={() => updateFilters({ search: '' })}
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
-
           <div className="tray-import-wrap" ref={importWrapRef}>
             <button
               id="btn-import"
@@ -811,6 +782,35 @@ export const MediaTray: React.FC = () => {
                 e.target.value = '';
               }}
             />
+          </div>
+
+          <div className="input-with-icon tray-search">
+            <Search size={13} />
+            <input
+              id="media-search-input"
+              ref={searchInputRef}
+              className="input"
+              placeholder="Search photos, folders, months..."
+              value={filters.search}
+              onChange={(e) => updateFilters({ search: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  setActiveZone('tray');
+                }
+              }}
+            />
+            {filters.search && (
+              <button
+                className="input-clear-btn"
+                title="Clear search"
+                onClick={() => updateFilters({ search: '' })}
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
         </div>
 

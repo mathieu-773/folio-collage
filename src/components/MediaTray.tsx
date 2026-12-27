@@ -445,13 +445,22 @@ export const MediaTray: React.FC = () => {
     }
   };
 
+  // Scroll the focused photo into view only when focus/zone actually
+  // changes. virtualLayout gets a new identity on every usage-count
+  // change (e.g. dropping a photo on the canvas); depending on it here
+  // yanked the tray back to the stale focused photo on every drop.
+  const virtualLayoutRef = useRef(virtualLayout);
+  virtualLayoutRef.current = virtualLayout;
+  const groupByRef = useRef(filters.groupBy);
+  groupByRef.current = filters.groupBy;
   useEffect(() => {
     if (activeZone !== 'tray' || !focusedPhotoId) return;
-    if (virtualLayout) {
-      const offset = virtualLayout.photoOffsets.get(focusedPhotoId);
+    const layout = virtualLayoutRef.current;
+    if (layout) {
+      const offset = layout.photoOffsets.get(focusedPhotoId);
       const el = panelScrollRef.current;
       if (offset !== undefined && el) {
-        const headerPad = filters.groupBy !== 'none' ? TRAY_GROUP_H + 8 : 8;
+        const headerPad = groupByRef.current !== 'none' ? TRAY_GROUP_H + 8 : 8;
         const rowBottom = offset + 180;
         if (offset < el.scrollTop + headerPad) {
           el.scrollTop = Math.max(0, offset - headerPad);
@@ -464,7 +473,7 @@ export const MediaTray: React.FC = () => {
       return;
     }
     document.querySelector(`[data-photo-id="${focusedPhotoId}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [activeZone, focusedPhotoId, virtualLayout, filters.groupBy]);
+  }, [activeZone, focusedPhotoId]);
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));

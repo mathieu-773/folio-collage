@@ -2174,10 +2174,23 @@ button { line-height: 1; }
 .quick-look-prev { left: 16px; top: 50%; transform: translateY(-50%); }
 .quick-look-next { right: 16px; top: 50%; transform: translateY(-50%); }
 /* Dual-range (template photo-count min/max) */
+.tpl-range-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .dual-range {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
   height: 18px;
   margin: 2px 0;
+}
+.tpl-range-reset {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
 }
 .dual-range::before {
   content: '';

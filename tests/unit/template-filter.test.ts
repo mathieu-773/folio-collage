@@ -4,20 +4,22 @@ import { clampTemplateRange, templateInRange } from '../../src/state/templateFil
 
 describe('template count slider filter', () => {
   it('full range keeps every template', () => {
-    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 1, max: 12 }, false));
+    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 1, max: 12 }));
     expect(kept.length).toBe(LAYOUT_TEMPLATES.length);
   });
 
   it('min removes layouts below N (5-10 story range)', () => {
-    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 5, max: 10 }, false));
+    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 5, max: 10 }));
     expect(kept.length).toBeGreaterThan(0);
     expect(kept.every((t) => t.frameCount >= 5 && t.frameCount <= 10)).toBe(true);
     expect(kept.some((t) => t.frameCount < 5)).toBe(false);
   });
 
-  it('overlap toggle composes with range', () => {
-    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 1, max: 12 }, true));
-    expect(kept.every((t) => t.category === 'Overlap')).toBe(true);
+  it('range bounds are inclusive', () => {
+    expect(templateInRange({ frameCount: 5 }, { min: 5, max: 10 })).toBe(true);
+    expect(templateInRange({ frameCount: 10 }, { min: 5, max: 10 })).toBe(true);
+    expect(templateInRange({ frameCount: 4 }, { min: 5, max: 10 })).toBe(false);
+    expect(templateInRange({ frameCount: 11 }, { min: 5, max: 10 })).toBe(false);
   });
 
   it('clamps and orders crossed thumbs', () => {

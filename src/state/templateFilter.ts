@@ -16,10 +16,8 @@ export function clampTemplateRange(
 }
 
 export function templateInRange(
-  tpl: { frameCount: number; category?: string },
+  tpl: { frameCount: number },
   range: TemplateCountRange,
-  overlapOnly: boolean,
 ): boolean {
-  if (overlapOnly && tpl.category !== 'Overlap') return false;
   return tpl.frameCount >= range.min && tpl.frameCount <= range.max;
 }

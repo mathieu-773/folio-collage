@@ -109,9 +109,8 @@ export const InspectorPanel: React.FC = () => {
   const tplCountFloor = Math.min(...LAYOUT_TEMPLATES.map((t) => t.frameCount));
   const tplCountCeil = Math.max(...LAYOUT_TEMPLATES.map((t) => t.frameCount));
   const [tplRange, setTplRange] = useState({ min: tplCountFloor, max: tplCountCeil });
-  const [tplOverlapOnly, setTplOverlapOnly] = useState(false);
   const visibleTemplates = LAYOUT_TEMPLATES.filter((tpl) =>
-    templateInRange(tpl, tplRange, tplOverlapOnly),
+    templateInRange(tpl, tplRange),
   );
   const ALLOWED_RATIO_OPTIONS: Array<{ id: string; label: string; value: number }> = [
     { id: '4:3', label: '4:3', value: 4 / 3 },
@@ -510,6 +509,7 @@ export const InspectorPanel: React.FC = () => {
                       {tplRange.min}–{tplRange.max}
                     </span>
                   </div>
+                  <div className="tpl-range-row">
                   <div
                     className="dual-range"
                     style={{
@@ -556,28 +556,16 @@ export const InspectorPanel: React.FC = () => {
                       }
                     />
                   </div>
-                  <div className="chip-row">
                     <button
-                      id="tpl-filter-overlap"
                       type="button"
-                      aria-pressed={tplOverlapOnly}
-                      className={`chip ${tplOverlapOnly ? 'active' : ''}`}
-                      onClick={() => setTplOverlapOnly((v) => !v)}
+                      className="btn btn-sm btn-icon btn-ghost tpl-range-reset"
+                      title="Reset photo count"
+                      aria-label="Reset photo count filter"
+                      disabled={tplRange.min === tplCountFloor && tplRange.max === tplCountCeil}
+                      onClick={() => setTplRange({ min: tplCountFloor, max: tplCountCeil })}
                     >
-                      Overlap only
+                      <RotateCcw size={13} />
                     </button>
-                    {(tplRange.min !== tplCountFloor || tplRange.max !== tplCountCeil || tplOverlapOnly) && (
-                      <button
-                        type="button"
-                        className="chip"
-                        onClick={() => {
-                          setTplRange({ min: tplCountFloor, max: tplCountCeil });
-                          setTplOverlapOnly(false);
-                        }}
-                      >
-                        Reset
-                      </button>
-                    )}
                   </div>
                 </div>
                 <label className="toggle-row" style={{ fontSize: 'var(--text-label)' }}>

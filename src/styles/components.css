@@ -501,7 +501,7 @@ input[type='number']::-webkit-outer-spin-button {
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
   cursor: grab;
-  transition: border-color var(--t-fast), transform var(--t-fast), box-shadow var(--t-fast);
+  transition: border-color var(--t-fast), box-shadow var(--t-fast);
 }
 
 .photo-card:hover {
@@ -537,7 +537,7 @@ input[type='number']::-webkit-outer-spin-button {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  backdrop-filter: blur(0.5px);
+  /* no backdrop-filter: per-card blur repainted on every scroll frame in WebKitGTK */
 }
 
 .photo-used-check {
@@ -2040,7 +2040,7 @@ button { line-height: 1; }
 }
 .tray-selection-bar { animation: barIn 140ms var(--ease-out); }
 .photo-select-badge.checked { animation: starPop 160ms var(--ease-pop); }
-.photo-thumb { animation: backdropIn 160ms var(--ease-out); }
+/* no mount fade on tray thumbs: virtualized cards remount constantly while scrolling */
 
 .export-progress {
   height: 4px;

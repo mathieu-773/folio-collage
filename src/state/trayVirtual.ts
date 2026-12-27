@@ -127,10 +127,14 @@ export function activeStickyGroupRow(
   scrollTop: number
 ): Extract<VirtualRow, { kind: 'group' }> | null {
   if (scrollTop <= 0) return null;
-  let active: Extract<VirtualRow, { kind: 'group' }> | null = null;
-  for (const r of rows) {
-    if (r.y > scrollTop) break;
-    if (r.kind === 'group') active = r;
+  let lo = 0, hi = rows.length - 1, idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].y <= scrollTop) { idx = mid; lo = mid + 1; } else hi = mid - 1;
   }
-  return active;
+  for (let i = idx; i >= 0; i--) {
+    const r = rows[i];
+    if (r.kind === 'group') return r;
+  }
+  return null;
 }

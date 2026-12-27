@@ -26,7 +26,7 @@ import {
   createFrameId,
   slotsToFrames,
 } from '@shared/templates';
-import { ensureAgentIds, executeAgentOps, type AgentOp } from '@shared/agent';
+import { agentIdsUpToDate, ensureAgentIds, executeAgentOps, type AgentOp } from '@shared/agent';
 import { canonicalJson } from '@shared/canonical';
 import {
   classifyDiskChange,
@@ -385,8 +385,10 @@ interface CollageContextValue {
   /** Tray photos actually in/near the viewport (virtual rows), for
    *  adhoc smart scope. NOT visibleTrayPhotoIds, which is every
    *  filtered photo and drives keyboard nav / Ctrl+A. */
-  viewportTrayPhotoIds: string[];
-  setViewportTrayPhotoIds: React.Dispatch<React.SetStateAction<string[]>>;
+  /** Setter only: viewport ids live in a ref inside the store, not in
+   *  React state. Scrolling the tray must not re-render the whole app
+   *  (unmemoized context) just to update the smart-crop scope. */
+  setViewportTrayPhotoIds: (ids: string[]) => void;
   pendingDeletePhotoIds: string[] | null;
   requestDeletePhotos: (ids: string[]) => void;
   cancelDeletePhotos: () => void;
@@ -606,7 +608,14 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [focusedPhotoId, setFocusedPhotoId] = useState<string | null>(null);
   const [quickLookPhotoId, setQuickLookPhotoId] = useState<string | null>(null);
   const [visibleTrayPhotoIds, setVisibleTrayPhotoIds] = useState<string[]>([]);
-  const [viewportTrayPhotoIds, setViewportTrayPhotoIds] = useState<string[]>([]);
+  const viewportTrayPhotoIdsRef = useRef<string[]>([]);
+  const scheduleSmartScopeRef = useRef<(() => void) | null>(null);
+  const setViewportTrayPhotoIds = useCallback((ids: string[]) => {
+    const prev = viewportTrayPhotoIdsRef.current;
+    if (prev.length === ids.length && prev.every((id, i) => id === ids[i])) return;
+    viewportTrayPhotoIdsRef.current = ids;
+    scheduleSmartScopeRef.current?.();
+  }, []);
   const [pendingDeletePhotoIds, setPendingDeletePhotoIds] = useState<string[] | null>(null);
 
   const [selectedFrameIds, setSelectedFrameIdsRaw] = useState<string[]>([]);
@@ -721,6 +730,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Stable agent short IDs: assign to anything new (frames/pages/photos
   // created in the GUI), persist via autosave/project records.
   useEffect(() => {
+    if (agentIdsUpToDate(pagesWithActive, photos, agentIds)) return;
     const nextPages = JSON.parse(JSON.stringify(pagesWithActive)) as CollagePage[];
     const nextPhotos = JSON.parse(JSON.stringify(photos)) as PhotoItem[];
     const nextIds = JSON.parse(JSON.stringify(agentIds)) as AgentIdState;
@@ -926,46 +936,42 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Background indexing: never blocks open/switch/placement. Detections
   // arrive async; placement patches in when ready (draftDoc, so undo of
   // the placement removes both).
-  useEffect(() => {
-    if (!settings.smartCropEnabled || !isTauri) return;
-    // Adhoc scope: only placed + viewport-tray photos get ML. Indexing
-    // the whole tray (499 photos, ~50 ever placed) wastes ~8x compute
-    // and retains detections for photos that are never used.
-    // viewportTrayPhotoIds is the virtual-rows window; the similarly
-    // named visibleTrayPhotoIds is ALL filtered photos (keyboard nav)
-    // and must not drive ML scope.
-    const placedIds = new Set<string>();
-    for (const pg of pagesWithActive) for (const f of pg.document.frames) if (f.image) placedIds.add(f.image.photoId);
-    const wanted = new Set([...placedIds, ...viewportTrayPhotoIds]);
-    const todo = photos.filter(
-      (ph) => !ph.missing && wanted.has(ph.id)
-        && !smartIndexedRef.current.has(ph.id)
-        && !smartDetectionsRef.current[ph.id]
-    );
-    if (todo.length === 0) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
+  // Inputs read via ref so tray scrolling (viewport ids) can schedule
+  // a scope check without any React state change / app re-render.
+  const smartScopeInputsRef = useRef({ photos, pagesWithActive, enabled: settings.smartCropEnabled });
+  smartScopeInputsRef.current = { photos, pagesWithActive, enabled: settings.smartCropEnabled };
+  const smartScopeTimerRef = useRef<number | null>(null);
+  const scheduleSmartScope = useCallback(() => {
+    if (!isTauri) return;
+    if (smartScopeTimerRef.current !== null) window.clearTimeout(smartScopeTimerRef.current);
+    smartScopeTimerRef.current = window.setTimeout(() => {
+      smartScopeTimerRef.current = null;
+      const { photos: phs, pagesWithActive: pgs, enabled } = smartScopeInputsRef.current;
+      if (!enabled) return;
+      // Adhoc scope: only placed + viewport-tray photos get ML.
+      const placedIds = new Set<string>();
+      for (const pg of pgs) for (const f of pg.document.frames) if (f.image) placedIds.add(f.image.photoId);
+      const wanted = new Set([...placedIds, ...viewportTrayPhotoIdsRef.current]);
+      const todo = phs.filter(
+        (ph) => !ph.missing && wanted.has(ph.id)
+          && !smartIndexedRef.current.has(ph.id)
+          && !smartDetectionsRef.current[ph.id]
+      );
+      if (todo.length === 0) return;
       todo.forEach((ph) => smartIndexedRef.current.add(ph.id));
       void (async () => {
         try {
           const results = await smartIndex(todo);
-          if (cancelled) {
-            todo.forEach((ph) => smartIndexedRef.current.delete(ph.id));
-            return;
-          }
-          // Allow retry later if a photo wasn't returned (e.g. worker temporarily unavailable).
           for (const ph of todo) {
             if (!results[ph.id]) smartIndexedRef.current.delete(ph.id);
           }
-          // Classify once (aspect = photo aspect) for the debug overlay.
           for (const ph of todo) {
             const det = results[ph.id];
             if (!det) continue;
             const solved = await smartSolve(det, 1, null); // classes only
             if (solved) det.classes = solved.classes;
           }
-          if (!cancelled && Object.keys(results).length > 0) {
+          if (Object.keys(results).length > 0) {
             setSmartDetections((prev) => ({ ...prev, ...results }));
           }
         } catch {
@@ -973,8 +979,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       })();
     }, 350);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [photos, settings.smartCropEnabled, viewportTrayPhotoIds, pagesWithActive]);
+  }, []);
+  scheduleSmartScopeRef.current = scheduleSmartScope;
+  useEffect(() => { scheduleSmartScope(); }, [photos, settings.smartCropEnabled, pagesWithActive, scheduleSmartScope]);
 
   const applySmartCrop = useCallback(
     (frameId: string) => {
@@ -3643,7 +3650,6 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setQuickLookPhotoId,
     visibleTrayPhotoIds,
     setVisibleTrayPhotoIds,
-    viewportTrayPhotoIds,
     setViewportTrayPhotoIds,
     pendingDeletePhotoIds,
     requestDeletePhotos,

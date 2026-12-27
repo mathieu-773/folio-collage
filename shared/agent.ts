@@ -20,6 +20,26 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
  * data / a sidecar file, not in the project file. base_rev protects
  * agents against renumbering between state and edit.
  */
+/** Read-only check mirroring ensureAgentIds: true when it would change
+ *  nothing. Lets the store skip deep-cloning pages+photos (499 items)
+ *  on every document edit just to discover IDs are already assigned. */
+export function agentIdsUpToDate(pages: CollagePage[], photos: PhotoItem[], ids: AgentIdState): boolean {
+  for (let i = 0; i < pages.length; i++) {
+    const pg = pages[i];
+    if (pg.agentId !== `pg${i + 1}` || pg.agentFrameNext !== undefined) return false;
+    for (let fi = 0; fi < pg.document.frames.length; fi++) {
+      if (pg.document.frames[fi].agentId !== `f${fi + 1}`) return false;
+    }
+  }
+  const map = ids.byInternalId?.photos;
+  if (!map) return photos.length === 0;
+  for (const ph of photos) {
+    if (!ph.agentId || map[ph.id] !== ph.agentId) return false;
+    if ((ids.nextPhoto || 1) <= Number(ph.agentId.slice(1))) return false;
+  }
+  return true;
+}
+
 export function ensureAgentIds(
   pages: CollagePage[],
   photos: PhotoItem[],

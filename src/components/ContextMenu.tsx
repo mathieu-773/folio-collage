@@ -14,6 +14,7 @@ import {
   Lock,
   Maximize2,
   Plus,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Shuffle,
@@ -54,6 +55,7 @@ export const ContextMenu: React.FC = () => {
     composeFromPhotos,
     requestDeletePhotos,
     pushToast,
+    reindexLibrary,
   } = useCollage();
 
   const [submenu, setSubmenu] = useState<'aspect' | 'layer' | null>(null);
@@ -471,6 +473,15 @@ export const ContextMenu: React.FC = () => {
         </>
       )}
       <div className="ctx-sep" />
+      <button
+        className="ctx-item"
+        onClick={() => { void reindexLibrary(); close(); }}
+      >
+        <span className="ctx-left">
+          <RefreshCw size={14} /> Reindex Library (EXIF / Stars)
+        </span>
+        <span className="ctx-shortcut">Ctrl+Shift+P</span>
+      </button>
       <button
         className="ctx-item"
         onClick={() => {

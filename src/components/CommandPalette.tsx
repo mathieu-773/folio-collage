@@ -1,0 +1,75 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useCollage } from '../state/store';
+
+/** Hidden command palette: Ctrl+Shift+P (or ':' outside text inputs).
+ *  Home for rare actions (reindex etc.) so the UI stays uncluttered. */
+export const CommandPalette: React.FC = () => {
+  const ctx = useCollage();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [sel, setSel] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault(); setOpen((v) => !v); setQuery(''); setSel(0); return;
+      }
+      const t = e.target as HTMLElement | null;
+      const editable = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+      if (e.key === ':' && !editable && !mod && !ctx.pickerOpen) {
+        e.preventDefault(); setOpen(true); setQuery(''); setSel(0);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [ctx.pickerOpen]);
+
+  useEffect(() => { if (open) inputRef.current?.focus(); }, [open]);
+
+  const actions = useMemo(() => [
+    { id: 'reindex', label: 'Reindex library (rescan EXIF / stars)', hint: `${ctx.photos.length} photos`, run: () => void ctx.reindexLibrary() },
+    { id: 'picker', label: 'Open project picker', hint: 'Ctrl+P', run: () => ctx.togglePicker() },
+    { id: 'export', label: 'Export collage', hint: 'Ctrl+E', run: () => ctx.setActiveModal('export') },
+    { id: 'settings', label: 'Settings', hint: '', run: () => ctx.setActiveModal('settings') },
+    { id: 'shortcuts', label: 'Keyboard shortcuts', hint: '?', run: () => ctx.setActiveModal('shortcuts') },
+    { id: 'smart', label: `Smart crop: ${ctx.settings.smartCropEnabled ? 'on' : 'off'} (toggle)`, hint: '', run: () => ctx.updateSettings({ smartCropEnabled: !ctx.settings.smartCropEnabled }) },
+    { id: 'debug', label: `Smart debug overlay: ${ctx.settings.smartDebugOverlay ? 'on' : 'off'} (toggle)`, hint: '', run: () => ctx.updateSettings({ smartDebugOverlay: !ctx.settings.smartDebugOverlay }) },
+    { id: 'agentids', label: 'Toggle agent ID overlay', hint: 'Alt+I', run: () => ctx.toggleAgentIdOverlay() },
+    { id: 'resetfilters', label: 'Reset tray filters', hint: '', run: () => ctx.resetFilters() },
+    { id: 'resetview', label: 'Reset canvas view', hint: '', run: () => ctx.resetView() },
+  ], [ctx]);
+
+  const filtered = actions.filter((a) => a.label.toLowerCase().includes(query.toLowerCase()));
+  if (!open) return null;
+  const runSel = (i: number) => { const a = filtered[i]; if (a) { setOpen(false); a.run(); } };
+
+  return (
+    <div className="modal-backdrop" onClick={() => setOpen(false)}>
+      <div className="modal" style={{ width: 460, alignSelf: 'flex-start', marginTop: '12vh' }} onClick={(e) => e.stopPropagation()}>
+        <input
+          ref={inputRef} value={query} placeholder="Type a command…"
+          onChange={(e) => { setQuery(e.target.value); setSel(0); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setOpen(false);
+            else if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, filtered.length - 1)); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+            else if (e.key === 'Enter') runSel(sel);
+          }}
+          style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--border)', color: 'var(--text)', outline: 'none', fontSize: 'var(--text-body)' }}
+        />
+        <div style={{ maxHeight: 320, overflowY: 'auto', padding: 6 }}>
+          {filtered.map((a, i) => (
+            <button key={a.id} className="ctx-item" style={{ width: '100%', background: i === sel ? 'var(--surface-hover, rgba(127,127,127,.15))' : undefined }}
+              onMouseEnter={() => setSel(i)} onClick={() => runSel(i)}>
+              <span className="ctx-left">{a.label}</span>
+              {a.hint && <span className="ctx-shortcut">{a.hint}</span>}
+            </button>
+          ))}
+          {filtered.length === 0 && <div style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>No matching command</div>}
+        </div>
+      </div>
+    </div>
+  );
+};

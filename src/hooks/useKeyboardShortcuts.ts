@@ -30,7 +30,7 @@ export function useKeyboardShortcuts() {
       const lower = key.toLowerCase();
 
       // 1. Ctrl/Cmd+P toggles the project picker (instead of printing).
-      if (mod && lower === 'p') {
+      if (mod && !e.shiftKey && lower === 'p') {
         e.preventDefault();
         ctx.togglePicker();
         return;

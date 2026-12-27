@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Minimize2 } from 'lucide-react';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
 import { ContextMenu } from './components/ContextMenu';
+import { CommandPalette } from './components/CommandPalette';
 import { InspectorPanel } from './components/InspectorPanel';
 import { MediaTray } from './components/MediaTray';
 import { PageStrip } from './components/PageStrip';
@@ -237,6 +238,7 @@ const StudioShell: React.FC = () => {
       )}
       <ProjectPicker />
       <ContextMenu />
+      <CommandPalette />
       <FolderBrowserModal />
       <ExportModal />
       <SettingsModal />

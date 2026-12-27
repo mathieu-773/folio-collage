@@ -157,12 +157,14 @@
 }
 
 .panel-resizer {
-  width: 5px;
+  width: 6px;
   cursor: col-resize;
   background: transparent;
   flex-shrink: 0;
-  margin-left: -2px;
-  margin-right: -3px;
+  /* Hit area sits right of the tray border, over the canvas edge —
+     never over the tray scrollbar (negative left margin did that). */
+  margin-left: 0;
+  margin-right: -6px;
   z-index: 25;
   position: relative;
   transition: background var(--t-fast);
@@ -205,6 +207,10 @@
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+  /* We anchor tray scroll manually by photo; browser scroll anchoring
+     adjusting scrollTop on virtual-row mount/unmount reads as jumps. */
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
 }
 
 /* Fullscreen Floating Exit Pill */

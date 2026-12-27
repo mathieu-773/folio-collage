@@ -490,6 +490,23 @@ export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
     build: (c) =>
       c.widthMm >= c.heightMm ? makeGrid(4, 3, c) : makeGrid(3, 4, c),
   },
+  {
+    id: 'grid-4x4',
+    name: '4 × 4 Grid',
+    category: 'Grid',
+    frameCount: 16,
+    description: 'Sixteen uniform frames, each cell keeps the page ratio',
+    build: (c) => makeGrid(4, 4, c),
+  },
+  {
+    id: 'grid-5x4',
+    name: '5 × 4 Grid',
+    category: 'Grid',
+    frameCount: 20,
+    description: 'Twenty uniform frames, grid orientation follows the page',
+    build: (c) =>
+      c.widthMm >= c.heightMm ? makeGrid(5, 4, c) : makeGrid(4, 5, c),
+  },
   // ---- Phone-ratio experiments -------------------------------------------
   // Tuned for A4 portrait with phone photos: mostly 4:3 / 3:4 / 16:9 /
   // 9:16 / 1:1 slots (the ratios phone cameras actually produce), with an

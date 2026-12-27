@@ -1282,7 +1282,7 @@ fn smart_place(pg: &Value, frame: &Value, photo: &mut Value) -> (f64, f64, f64, 
 const GRID_TEMPLATES: &[(&str, usize, usize)] = &[
     ("single-full", 1, 1), ("duo-horizontal", 2, 1), ("duo-vertical", 1, 2),
     ("triptych", 3, 1), ("grid-2x2", 2, 2), ("grid-3x2", 3, 2),
-    ("grid-3x3", 3, 3), ("land-grid-8", 4, 2),
+    ("grid-3x3", 3, 3), ("land-grid-8", 4, 2), ("grid-4x4", 4, 4), ("grid-5x4", 5, 4),
 ];
 const ALL_TEMPLATES: &[(&str, usize)] = &[
     ("single-full",1),("duo-horizontal",2),("duo-vertical",2),("hero-side-duo",3),
@@ -1304,6 +1304,7 @@ const ALL_TEMPLATES: &[(&str, usize)] = &[
     ("phone169-grid-8",8),("phone169-banner-trail-7",7),
     ("packed-chapters-13",13),("packed-right-anchor-14",14),("packed-center-film-15",15),
     ("packed-hero-column-15",15),("packed-mosaic-16",16),("packed-trail-columns-16",16),
+    ("grid-4x4",16),("grid-5x4",20),
 ];
 // 16:9 story pack, weights identical to shared/templates.ts makeRows/
 // makeColumns specs: each group is [weight, inner weights...]; `true` =
@@ -1487,7 +1488,10 @@ fn apply_layout(j: &mut Value, pg_idx: usize, op: &Value) -> Result<(), String> 
     if s(op, "op") == "layout" {
         let template = s(op, "template");
         if let Some((_, cols, rows)) = GRID_TEMPLATES.iter().find(|(id, _, _)| *id == template) {
-            let slots = grid_slots(*cols, *rows, &canvas);
+            let (cols, rows) = if template == "grid-5x4" && f(&canvas, "widthMm") < f(&canvas, "heightMm") {
+                (*rows, *cols)
+            } else { (*cols, *rows) };
+            let slots = grid_slots(cols, rows, &canvas);
             apply_slots(j, pg_idx, slots, None);
             j["pages"][pg_idx]["document"]["activeTemplateId"] = json!(template);
             return Ok(());
@@ -3332,7 +3336,7 @@ mod tests {
                 assert!(*w > 0.02 && *h > 0.02, "{id}");
             }
         }
-        assert_eq!(ALL_TEMPLATES.len(), 63);
+        assert_eq!(ALL_TEMPLATES.len(), 65);
     }
     #[test]
     fn packed_templates_headless_counts_and_bounds() {
@@ -3351,8 +3355,8 @@ mod tests {
                 assert!(*w > 0.02 && *h > 0.02, "{id}");
             }
         }
-        assert_eq!(ALL_TEMPLATES.len(), 63);
-        assert_eq!(ALL_TEMPLATES.iter().map(|(_, n)| *n).max(), Some(16));
+        assert_eq!(ALL_TEMPLATES.len(), 65);
+        assert_eq!(ALL_TEMPLATES.iter().map(|(_, n)| *n).max(), Some(20));
     }
     #[test]
     #[test]
@@ -3376,7 +3380,7 @@ mod tests {
             }
             assert!(phone >= frames - 2, "{id}: only {phone}/{frames} phone-ratio");
         }
-        assert_eq!(ALL_TEMPLATES.len(), 63);
+        assert_eq!(ALL_TEMPLATES.len(), 65);
     }
     #[test]
     fn instructions_about_120_words() {

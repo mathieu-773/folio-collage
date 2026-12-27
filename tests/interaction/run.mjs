@@ -1061,19 +1061,19 @@ groups['template-slider-range'] = async (check) => {
     max: document.querySelector('#tpl-count-max')?.max,
   }));
   let s = await state();
-  check('full range 1-16, 63 cards, reset disabled',
-    s.cards === 63 && s.resetDisabled === true && s.max === '16', JSON.stringify(s));
+  check('full range 1-20, 65 cards, reset disabled',
+    s.cards === 65 && s.resetDisabled === true && s.max === '20', JSON.stringify(s));
   await setRange(pg, '#tpl-count-min', 5);
   await setRange(pg, '#tpl-count-max', 10);
   await sleep(500);
   s = await state();
   check('range 5-10 filters cards + label',
-    s.cards === 39 && /39 of 63/.test(s.label) && s.resetDisabled === false,
+    s.cards === 39 && /39 of 65/.test(s.label) && s.resetDisabled === false,
     JSON.stringify(s));
   await pg.click('.tpl-range-reset'); await sleep(500);
   s = await state();
   check('reset restores full range',
-    s.cards === 63 && s.resetDisabled === true, JSON.stringify(s));
+    s.cards === 65 && s.resetDisabled === true, JSON.stringify(s));
   check('no page errors', errors.length === 0, errors.join(';'));
   await pg.close();
 };

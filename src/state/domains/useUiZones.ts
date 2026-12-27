@@ -28,6 +28,7 @@ export function useUiZones(zoneTargetsRef: React.MutableRefObject<{ visibleTrayP
   const [fullscreen, setFullscreen] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
+  const [renamingPageId, setRenamingPageId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [settings, setSettings] = useState<AppSettings>(() =>
@@ -202,6 +203,8 @@ export function useUiZones(zoneTargetsRef: React.MutableRefObject<{ visibleTrayP
     setActiveModal,
     contextMenu,
     setContextMenu,
+    renamingPageId,
+    setRenamingPageId,
     toasts,
     pushToast,
     settings,

@@ -533,10 +533,10 @@ export const InspectorPanel: React.FC = () => {
             id="tab-inspector-frame"
             role="tab"
             aria-selected={inspectorTab === 'frame'}
-            className={`seg-btn ${inspectorTab === 'frame' ? 'active' : ''}`}
+            className={`seg-btn ${inspectorTab === 'frame' ? 'active' : ''} ${!selectedFrame && inspectorTab !== 'frame' ? 'muted' : ''}`}
             onClick={() => setInspectorTab('frame')}
           >
-            Frame{selectedFrames.length > 1 ? `s (${selectedFrames.length})` : selectedFrame ? '' : ' (None)'}
+            Frame{selectedFrames.length > 1 ? ` (${selectedFrames.length})` : ''}
           </button>
           <button
             id="tab-inspector-project"

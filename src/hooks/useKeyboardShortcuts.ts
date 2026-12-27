@@ -203,13 +203,33 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // 8. Alt+Left/Right switches pages.
-      if (e.altKey && (key === 'ArrowLeft' || key === 'ArrowRight') && !editingInput) {
-        e.preventDefault();
-        const idx = ctx.pages.findIndex((pg) => pg.id === ctx.activePageId);
-        const next = ctx.pages[idx + (key === 'ArrowRight' ? 1 : -1)];
-        if (next) ctx.switchPage(next.id);
-        return;
+      // 8. Alt+Left/Right: reorder active page inside Pages zone (or Alt+h/l),
+      // switch pages outside Pages zone. Alt+Shift+Left/Right reorders anywhere.
+      if (e.altKey && !mod && !editingInput) {
+        if (e.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+          e.preventDefault();
+          const dir = key === 'ArrowRight' ? 1 : -1;
+          ctx.movePage(ctx.activePageId, dir);
+          ctx.setFocusedPageId(ctx.activePageId);
+          return;
+        }
+        if (
+          ctx.activeZone === 'pages' &&
+          (key === 'ArrowLeft' || key === 'ArrowRight' || lower === 'h' || lower === 'l')
+        ) {
+          e.preventDefault();
+          const dir = key === 'ArrowRight' || lower === 'l' ? 1 : -1;
+          ctx.movePage(ctx.activePageId, dir);
+          ctx.setFocusedPageId(ctx.activePageId);
+          return;
+        }
+        if (key === 'ArrowLeft' || key === 'ArrowRight') {
+          e.preventDefault();
+          const idx = ctx.pages.findIndex((pg) => pg.id === ctx.activePageId);
+          const next = ctx.pages[idx + (key === 'ArrowRight' ? 1 : -1)];
+          if (next) ctx.switchPage(next.id);
+          return;
+        }
       }
 
       // 9. Global Cmd/Ctrl shortcuts.

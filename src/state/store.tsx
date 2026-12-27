@@ -512,6 +512,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActiveModal: uiZones.setActiveModal,
     contextMenu: uiZones.contextMenu,
     setContextMenu: uiZones.setContextMenu,
+    renamingPageId: uiZones.renamingPageId,
+    setRenamingPageId: uiZones.setRenamingPageId,
     toasts: uiZones.toasts,
     pushToast: uiZones.pushToast,
     currentProjectPath,

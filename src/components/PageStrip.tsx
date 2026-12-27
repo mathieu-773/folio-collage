@@ -4,14 +4,20 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Copy,
   Layers,
   Lock,
   Plus,
-  Trash2,
 } from 'lucide-react';
 import { getImageUrl } from '../api/client';
 import { useCollage } from '../state/store';
+
+interface DragState {
+  pageId: string;
+  sourceIdx: number;
+  targetIdx: number;
+  dx: number;
+  stride: number;
+}
 
 /** Compact bottom page bar (1 page) / expandable thumbnail strip (multi-page or overview). */
 export const PageStrip: React.FC = () => {
@@ -20,10 +26,7 @@ export const PageStrip: React.FC = () => {
     activePageId,
     switchPage,
     addPage,
-    duplicatePage,
-    deletePage,
     renamePage,
-    movePage,
     reorderPage,
     togglePageLock,
     photosById,
@@ -31,53 +34,90 @@ export const PageStrip: React.FC = () => {
     setActiveZone,
     focusedPageId,
     setFocusedPageId,
+    setContextMenu,
+    renamingPageId,
+    setRenamingPageId,
   } = useCollage();
 
   const [expanded, setExpanded] = useState(pages.length > 1);
-  const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const prevCountRef = useRef(pages.length);
-  const [dragPageId, setDragPageId] = useState<string | null>(null);
-  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  dragRef.current = drag;
   const suppressClickRef = useRef(false);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const activeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeCleanupRef.current?.();
+    };
+  }, []);
 
   const startPageDrag = (e: React.PointerEvent, pageId: string) => {
-    if (e.button !== 0 || editingPageId) return;
+    if (e.button !== 0 || renamingPageId) return;
     if ((e.target as HTMLElement).closest('button, input')) return;
+    const strip = stripRef.current;
+    const thumbEls = strip ? Array.from(strip.querySelectorAll<HTMLElement>('[data-page-id]')) : [];
+    const sourceIdx = pages.findIndex((pg) => pg.id === pageId);
+    if (sourceIdx < 0 || pages.length < 2) return;
+
+    const firstEl = thumbEls[0];
+    const secondEl = thumbEls[1];
+    const stride =
+      firstEl && secondEl
+        ? Math.max(40, secondEl.offsetLeft - firstEl.offsetLeft)
+        : (firstEl?.offsetWidth ?? 100) + 8;
+
     const startX = e.clientX;
     const startY = e.clientY;
     let active = false;
-    const onMove = (ev: PointerEvent) => {
-      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
-      active = true;
-      setDragPageId(pageId);
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-page-id]') as HTMLElement | null;
-      if (el?.dataset.pageId) {
-        const targetIdx = pages.findIndex((pg) => pg.id === el.dataset.pageId);
-        const rect = el.getBoundingClientRect();
-        const after = ev.clientX > rect.left + rect.width / 2;
-        setDropIndex(Math.max(0, Math.min(pages.length - 1, targetIdx + (after ? 1 : 0) - (pages.findIndex(pg=>pg.id===pageId) < targetIdx + (after?1:0) ? 1 : 0))));
-      }
-    };
-    const onUp = () => {
+
+    const finish = (commit: boolean) => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      activeCleanupRef.current = null;
+      const cur = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
       if (active) {
         suppressClickRef.current = true;
-        window.setTimeout(() => { suppressClickRef.current = false; }, 50);
-        setDropIndex((di) => {
-          if (di !== null) reorderPage(pageId, di);
-          return null;
-        });
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 60);
+        if (commit && cur && cur.targetIdx !== cur.sourceIdx) {
+          reorderPage(pageId, cur.targetIdx);
+        }
       }
-      setDragPageId(null);
     };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!active && Math.hypot(dx, dy) < 6) return;
+      active = true;
+      const offsetSlots = Math.round(dx / stride);
+      const targetIdx = Math.max(0, Math.min(pages.length - 1, sourceIdx + offsetSlots));
+      const next: DragState = { pageId, sourceIdx, targetIdx, dx, stride };
+      dragRef.current = next;
+      setDrag(next);
+    };
+
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+
+    activeCleanupRef.current?.();
+    activeCleanupRef.current = () => finish(false);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
   };
-  const renameInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Auto-expand when user adds/duplicates/loads a second page; auto-collapse back only when dropping to 1 page if untouched? Keep explicit user toggle once >1, but expand on 1 -> 2+.
   useEffect(() => {
     if (pages.length > 1 && prevCountRef.current <= 1) {
       setExpanded(true);
@@ -85,15 +125,10 @@ export const PageStrip: React.FC = () => {
     prevCountRef.current = pages.length;
   }, [pages.length]);
 
-  // Pages keyboard zone (4): entering it expands the overview so the
-  // cursor is visible; leaving it does not collapse (user's toggle wins).
   useEffect(() => {
     if (activeZone === 'pages') setExpanded(true);
   }, [activeZone]);
 
-  // Keep the pages-zone cursor in view inside the strip (horizontal only,
-  // never scrolls the app vertically).
-  const stripRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (activeZone !== 'pages' || !focusedPageId) return;
     const strip = stripRef.current;
@@ -106,31 +141,48 @@ export const PageStrip: React.FC = () => {
     }
   }, [activeZone, focusedPageId, expanded]);
 
+  // Seed draft text whenever inline rename starts (double-click or context menu).
   useEffect(() => {
-    if (editingPageId) {
+    if (!renamingPageId) return;
+    const pg = pages.find((p) => p.id === renamingPageId);
+    if (!pg) {
+      setRenamingPageId(null);
+      return;
+    }
+    setDraftName(pg.name);
+    window.requestAnimationFrame(() => {
       renameInputRef.current?.focus();
       renameInputRef.current?.select();
-    }
-  }, [editingPageId]);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renamingPageId]);
 
   const startRename = (pageId: string, currentName: string) => {
-    setEditingPageId(pageId);
     setDraftName(currentName);
+    setRenamingPageId(pageId);
   };
 
   const commitRename = (pageId: string) => {
     const trimmed = draftName.trim();
     if (trimmed) renamePage(pageId, trimmed);
-    setEditingPageId(null);
+    setRenamingPageId(null);
   };
 
   const cancelRename = () => {
-    setEditingPageId(null);
+    setRenamingPageId(null);
     setDraftName('');
   };
 
   const activeIdx = Math.max(0, pages.findIndex((p) => p.id === activePageId));
   const activePage = pages[activeIdx] || pages[0];
+
+  const openPageContextMenu = (e: React.MouseEvent, pageId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setActiveZone('pages');
+    setFocusedPageId(pageId);
+    setContextMenu({ kind: 'page', x: e.clientX, y: e.clientY, pageId });
+  };
 
   if (!expanded) {
     return (
@@ -139,6 +191,9 @@ export const PageStrip: React.FC = () => {
         className="page-strip-compact"
         aria-label="Collage pages"
         onPointerDownCapture={() => setActiveZone('pages')}
+        onContextMenu={(e) => {
+          if (activePage) openPageContextMenu(e, activePage.id);
+        }}
       >
         <div className="page-strip-compact-left">
           <Layers size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
@@ -155,7 +210,7 @@ export const PageStrip: React.FC = () => {
           <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
             {activeIdx + 1}/{pages.length}
           </span>
-          {activePage && editingPageId === activePage.id ? (
+          {activePage && renamingPageId === activePage.id ? (
             <input
               ref={renameInputRef}
               className="page-thumb-input"
@@ -177,14 +232,23 @@ export const PageStrip: React.FC = () => {
           ) : (
             <span
               className="page-strip-active-name"
-              title="Double-click to rename page"
+              title="Double-click to rename, right-click for page actions"
               onDoubleClick={() => activePage && startRename(activePage.id, activePage.name)}
             >
               {activePage?.name ?? 'Page 1'}
             </span>
           )}
           {activePage?.locked && (
-            <Lock size={12} className="lock-icon" aria-label="Page locked" />
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              style={{ width: 20, height: 20 }}
+              title="Unlock page"
+              aria-label="Unlock page"
+              onClick={() => togglePageLock(activePage.id)}
+            >
+              <Lock size={12} className="lock-icon" />
+            </button>
           )}
           {pages.length > 1 && (
             <button
@@ -201,7 +265,7 @@ export const PageStrip: React.FC = () => {
           <button
             id="btn-add-page"
             className="btn btn-ghost btn-sm"
-            style={{ padding: '0 8px', fontSize: 'var(--text-label)' }}
+            style={{ padding: '0 8px', height: 'var(--control-h-sm)', fontSize: 'var(--text-label)' }}
             onClick={addPage}
             title="Add page (same canvas & layout, empty)"
           >
@@ -211,7 +275,7 @@ export const PageStrip: React.FC = () => {
           <button
             id="btn-toggle-page-strip"
             className="btn btn-ghost btn-sm"
-            style={{ padding: '0 8px', fontSize: 'var(--text-label)' }}
+            style={{ padding: '0 8px', height: 'var(--control-h-sm)', fontSize: 'var(--text-label)' }}
             onClick={() => setExpanded(true)}
             title="Expand pages overview"
           >
@@ -235,7 +299,7 @@ export const PageStrip: React.FC = () => {
         <button
           id="btn-toggle-page-strip"
           className="btn btn-ghost btn-sm"
-          style={{ padding: '0 6px', fontSize: 'var(--text-label)' }}
+          style={{ padding: '0 6px', height: 'var(--control-h-sm)', fontSize: 'var(--text-label)' }}
           onClick={() => setExpanded(false)}
           title="Collapse pages overview"
         >
@@ -247,14 +311,28 @@ export const PageStrip: React.FC = () => {
         {pages.map((page, idx) => {
           const { canvas, frames } = page.document;
           const active = page.id === activePageId;
-          const isEditing = editingPageId === page.id;
+          const isEditing = renamingPageId === page.id;
+          const isDragging = drag?.pageId === page.id;
+
+          let dragTransform: string | undefined;
+          if (drag) {
+            if (isDragging) {
+              dragTransform = `translateX(${drag.dx}px) scale(1.03)`;
+            } else if (drag.sourceIdx < drag.targetIdx && idx > drag.sourceIdx && idx <= drag.targetIdx) {
+              dragTransform = `translateX(${-drag.stride}px)`;
+            } else if (drag.sourceIdx > drag.targetIdx && idx >= drag.targetIdx && idx < drag.sourceIdx) {
+              dragTransform = `translateX(${drag.stride}px)`;
+            }
+          }
+
           return (
             <div
               key={page.id}
               data-page-id={page.id}
-              className={`page-thumb ${active ? 'active' : ''} ${activeZone === 'pages' && focusedPageId === page.id ? 'focused' : ''} ${dragPageId === page.id ? 'dragging' : ''} ${dragPageId && dropIndex === idx ? 'drop-target' : ''}`}
+              className={`page-thumb ${active ? 'active' : ''} ${activeZone === 'pages' && focusedPageId === page.id ? 'focused' : ''} ${isDragging ? 'dragging' : ''}`}
+              style={dragTransform ? { transform: dragTransform } : undefined}
               aria-current={active ? 'page' : undefined}
-              title={`${page.name}: ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Drag to reorder, double-click to rename.`}
+              title={`${page.name}: ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Drag or Alt+←/→ to reorder, double-click to rename, right-click for actions.`}
               onPointerDown={(e) => startPageDrag(e, page.id)}
               onClick={() => {
                 if (!isEditing && !suppressClickRef.current) {
@@ -263,6 +341,7 @@ export const PageStrip: React.FC = () => {
                 }
               }}
               onDoubleClick={() => startRename(page.id, page.name)}
+              onContextMenu={(e) => openPageContextMenu(e, page.id)}
             >
               <div
                 className="page-thumb-canvas"
@@ -318,58 +397,18 @@ export const PageStrip: React.FC = () => {
                   <span className="page-thumb-name">{page.name}</span>
                 </div>
               )}
-              {page.locked && (
-                <div className="lock-badge page-lock-badge" title="Page locked (finished)">
-                  <Lock size={12} className="lock-icon" />
-                </div>
-              )}
-              {active && (
-                <div className="page-thumb-actions" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    className={`btn btn-ghost btn-icon btn-sm ${page.locked ? 'lock-active' : ''}`}
-                    style={{ width: 20, height: 20, padding: 0 }}
-                    title={page.locked ? 'Unlock page' : 'Lock page (finished, block edits)'}
-                    onClick={() => togglePageLock(page.id)}
-                  >
-                    <Lock size={12} className={page.locked ? 'lock-icon' : undefined} />
-                  </button>
-                  <button
-                    className="btn btn-ghost btn-icon btn-sm"
-                    style={{ width: 20, height: 20, padding: 0 }}
-                    title="Move page left"
-                    disabled={idx === 0}
-                    onClick={() => movePage(page.id, -1)}
-                  >
-                    <ChevronLeft size={12} />
-                  </button>
-                  <button
-                    className="btn btn-ghost btn-icon btn-sm"
-                    style={{ width: 20, height: 20, padding: 0 }}
-                    title="Move page right"
-                    disabled={idx === pages.length - 1}
-                    onClick={() => movePage(page.id, 1)}
-                  >
-                    <ChevronRight size={12} />
-                  </button>
-                  <button
-                    className="btn btn-ghost btn-icon btn-sm"
-                    style={{ width: 20, height: 20, padding: 0 }}
-                    title="Duplicate page"
-                    onClick={() => duplicatePage(page.id)}
-                  >
-                    <Copy size={12} />
-                  </button>
-                  <button
-                    className="btn btn-ghost btn-icon btn-sm"
-                    style={{ width: 20, height: 20, padding: 0 }}
-                    title="Delete page"
-                    disabled={pages.length <= 1}
-                    onClick={() => deletePage(page.id)}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              )}
+              <button
+                type="button"
+                className={`page-lock-toggle ${page.locked ? 'lock-badge page-lock-badge locked' : ''}`}
+                title={page.locked ? 'Unlock page' : 'Lock page (finished, block edits)'}
+                aria-label={page.locked ? 'Unlock page' : 'Lock page'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePageLock(page.id);
+                }}
+              >
+                <Lock size={12} className={page.locked ? 'lock-icon' : undefined} />
+              </button>
             </div>
           );
         })}
@@ -381,4 +420,3 @@ export const PageStrip: React.FC = () => {
     </div>
   );
 };
-

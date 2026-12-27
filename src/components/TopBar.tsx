@@ -50,8 +50,8 @@ export const TopBar: React.FC = () => {
             className="brand-icon"
             src="/folio-icon.svg"
             alt=""
-            width={30}
-            height={30}
+            width={26}
+            height={26}
             draggable={false}
           />
           <span className="brand-title">Folio</span>

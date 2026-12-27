@@ -58,8 +58,8 @@
 }
 
 .brand-icon {
-  width: 30px;
-  height: var(--control-h);
+  width: 26px;
+  height: 26px;
   display: block;
   flex: none;
 }
@@ -74,74 +74,73 @@
 }
 
 .doc-title-input {
-  /* Slightly darker than the grey buttons, like the search field:
-     reads as a text input, not a button */
-  background: var(--bg-search);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   height: var(--control-h);
-  padding: 0 14px;
+  padding: 0 10px;
   line-height: 1.2;
-  font-size: var(--text-title);
-  font-weight: 650;
+  font-size: var(--text-body);
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
-  max-width: 230px;
+  max-width: 220px;
   transition: background var(--t-fast), border-color var(--t-fast);
 }
 
 .doc-title-input:hover {
-  background: var(--bg-search);
-  border-color: var(--border-default);
+  background: var(--bg-input);
+  border-color: var(--border-subtle);
 }
 
 .doc-title-input:focus {
   outline: none;
-  background: var(--bg-search);
+  background: var(--bg-input);
   border-color: var(--accent-border);
 }
 
 .toolbar-divider {
   width: 1px;
-  height: 18px;
+  height: 16px;
   background: var(--border-subtle);
   margin: 0 3px;
   flex-shrink: 0;
 }
 
-/* Undo/redo as one grouped grey pill (reference top bar) */
+/* Quiet grouped undo/redo container */
 .undo-group {
   display: inline-flex;
   align-items: center;
   height: var(--control-h);
   padding: 2px;
   gap: 2px;
-  background: var(--bg-control);
+  background: var(--bg-panel-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   flex-shrink: 0;
 }
 .undo-group .btn-ghost {
-  width: 30px;
+  width: 26px;
   height: calc(var(--control-h) - 6px);
-  border-radius: var(--radius-md);
-  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
 }
 .undo-group .btn-ghost:hover:not(:disabled) {
-  background: var(--bg-control-hover);
-}
-/* Top bar icon actions: same filled grey as other controls */
-.topbar .btn-ghost.btn-icon {
   background: var(--bg-control);
-  border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+}
+/* Quiet ghost icon buttons so cobalt Export leads visually */
+.topbar .btn-ghost.btn-icon {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
   height: var(--control-h);
-  width: 34px;
-  border-radius: var(--radius-lg);
+  width: var(--control-h);
+  border-radius: var(--radius-md);
 }
 .topbar .btn-ghost.btn-icon:hover:not(:disabled) {
-  background: var(--bg-control-hover);
+  background: var(--bg-control);
+  color: var(--text-primary);
 }
 .topbar .btn-ghost.btn-icon.active {
   background: var(--accent-soft);
@@ -150,12 +149,13 @@
 }
 .topbar-center .btn {
   height: var(--control-h);
-  padding: 0 13px;
-  border-radius: var(--radius-lg);
+  padding: 0 11px;
+  background: var(--bg-control);
+  border-radius: var(--radius-md);
 }
 .topbar .btn-primary {
   height: var(--control-h);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
 }
 
 /* Missing Photo Alert Banner */
@@ -463,7 +463,7 @@
 
 /* Compact single-row page bar (default for single-page or collapsed view) */
 .page-strip-compact {
-  height: var(--control-h);
+  height: 32px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -526,20 +526,23 @@
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  padding: 6px 12px 8px;
+  padding: 6px 12px 10px;
   overflow-x: auto;
   flex-shrink: 0;
 }
 
 .page-thumb {
-  width: 96px;
+  position: relative;
+  width: 100px;
   flex-shrink: 0;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
   border: 1.5px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  padding: 4px;
+  border-radius: var(--radius-lg);
+  padding: 5px;
   background: var(--bg-panel-elevated);
-  transition: border-color var(--t-fast), background var(--t-fast);
+  transition: border-color var(--t-fast), background var(--t-fast), transform 180ms var(--ease-out), box-shadow var(--t-fast);
+  will-change: transform;
 }
 
 .page-thumb:hover {
@@ -548,13 +551,21 @@
 
 .page-thumb.active {
   border-color: var(--accent);
-  background: var(--accent-soft, rgba(59, 130, 246, 0.1));
+  background: var(--accent-soft);
+}
+
+.page-thumb.dragging {
+  z-index: 10;
+  opacity: 0.96;
+  cursor: grabbing;
+  box-shadow: var(--shadow-floating);
+  transition: none;
 }
 
 .page-thumb-canvas {
   position: relative;
   width: 100%;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
@@ -579,7 +590,8 @@
   justify-content: center;
   gap: 5px;
   font-size: var(--text-label);
-  margin-top: 4px;
+  margin-top: 5px;
+  margin-bottom: 1px;
   color: var(--text-primary);
   line-height: 1.2;
 }
@@ -591,7 +603,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xs);
   background: var(--bg-input);
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
@@ -609,15 +621,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.page-thumb.dragging { opacity: 0.45; }
-.page-thumb.drop-target { border-color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
-.page-thumb { touch-action: none; }
 
 .page-thumb-input {
   width: 100%;
   font-size: var(--text-label);
   text-align: center;
-  margin-top: 3px;
+  margin-top: 4px;
   padding: 0 4px;
   line-height: 1.2;
   height: 20px;
@@ -628,17 +637,10 @@
   outline: none;
 }
 
-.page-thumb-actions {
-  display: flex;
-  justify-content: center;
-  gap: 2px;
-  margin-top: 2px;
-}
-
 .page-add {
   flex-shrink: 0;
-  width: 78px;
-  min-height: 68px;
+  width: 82px;
+  min-height: 76px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -646,7 +648,7 @@
   gap: 4px;
   background: transparent;
   border: 1.5px dashed var(--border-default);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
   cursor: pointer;
   font-size: var(--text-label);
@@ -660,8 +662,53 @@
   background: var(--bg-panel-elevated);
 }
 
-.page-thumb { position: relative; }
-.page-lock-badge { z-index: 3; } /* geometry/colour: .lock-badge, top-left like frames */
+/* Single top-left lock toggle: subtle on active/hover when unlocked, solid orange badge when locked */
+.page-lock-toggle {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-xs);
+  background: rgba(20, 24, 32, 0.68);
+  color: rgba(255, 255, 255, 0.86);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity var(--t-fast), background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+.page-thumb.active .page-lock-toggle {
+  opacity: 0.58;
+  pointer-events: auto;
+}
+.page-thumb:hover .page-lock-toggle,
+.page-thumb:focus-within .page-lock-toggle {
+  opacity: 0.96;
+  pointer-events: auto;
+}
+.page-lock-toggle:hover {
+  background: rgba(20, 24, 32, 0.88);
+  color: #fff;
+}
+.page-lock-toggle.locked {
+  top: 7px;
+  left: 7px;
+  opacity: 1;
+  pointer-events: auto;
+  background: var(--lock-badge-bg);
+  color: var(--lock);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.page-lock-badge {
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 3;
+}
 
 /* Pages keyboard zone (4): cursor ring distinct from open-page accent. */
 .page-thumb.focused {

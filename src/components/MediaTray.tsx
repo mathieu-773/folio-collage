@@ -186,7 +186,7 @@ return (
       {usedCount > 0 && !photo.missing && (
         <div className="photo-used-overlay" aria-label={`Used ${usedCount} times`}>
           <div className="photo-used-check">
-            <Check size={24} strokeWidth={3} />
+            <Check size={15} strokeWidth={2.8} />
             <span className="photo-used-check-count" aria-label={`Used ${usedCount} times`}>{usedCount}</span>
           </div>
         </div>
@@ -741,17 +741,46 @@ export const MediaTray: React.FC = () => {
     >
       <div className="panel-header">
         <div className="tray-search-row">
+          <div className="input-with-icon tray-search">
+            <Search size={13} />
+            <input
+              id="media-search-input"
+              ref={searchInputRef}
+              className="input"
+              placeholder="Search photos, folders, months..."
+              value={filters.search}
+              onChange={(e) => updateFilters({ search: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  setActiveZone('tray');
+                }
+              }}
+            />
+            {filters.search && (
+              <button
+                className="input-clear-btn"
+                title="Clear search"
+                onClick={() => updateFilters({ search: '' })}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
           <div className="tray-import-wrap" ref={importWrapRef}>
             <button
               id="btn-import"
-              className="btn btn-sm tray-import-btn"
+              className="btn tray-import-btn"
               aria-haspopup="menu"
               aria-expanded={importMenuOpen}
               onClick={() => setImportMenuOpen((open) => !open)}
             >
               <Plus size={13} />
               Import
-              <ChevronDown size={12} />
+              <ChevronDown size={11} />
             </button>
             {importMenuOpen && (
               <div className="tray-import-menu" role="menu">
@@ -798,35 +827,6 @@ export const MediaTray: React.FC = () => {
               }}
             />
           </div>
-
-          <div className="input-with-icon tray-search">
-            <Search size={13} />
-            <input
-              id="media-search-input"
-              ref={searchInputRef}
-              className="input"
-              placeholder="Search photos, folders, months..."
-              value={filters.search}
-              onChange={(e) => updateFilters({ search: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  e.currentTarget.blur();
-                  setActiveZone('tray');
-                }
-              }}
-            />
-            {filters.search && (
-              <button
-                className="input-clear-btn"
-                title="Clear search"
-                onClick={() => updateFilters({ search: '' })}
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
         </div>
 
         <div className="tray-controls-row">
@@ -860,7 +860,7 @@ export const MediaTray: React.FC = () => {
         <div className="tray-filter-bar">
           <button
             id="btn-hide-used"
-            className={`btn btn-sm ${filters.hideUsed ? 'active' : ''}`}
+            className={`btn btn-sm tray-util-btn ${filters.hideUsed ? 'active' : ''}`}
             title="Hide photos already placed on the canvas (U)"
             onClick={() => updateFilters({ hideUsed: !filters.hideUsed })}
           >
@@ -870,28 +870,19 @@ export const MediaTray: React.FC = () => {
 
           <button
             id="btn-toggle-filters"
-            className={`btn btn-sm ${ui.filterDrawerOpen || activeAdvancedFilterCount > 0 ? 'active' : ''}`}
+            className={`btn btn-sm tray-util-btn ${ui.filterDrawerOpen || activeAdvancedFilterCount > 0 ? 'active' : ''}`}
             onClick={() => updateUi({ filterDrawerOpen: !ui.filterDrawerOpen })}
           >
             <SlidersHorizontal size={12} />
             Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
-            {ui.filterDrawerOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {ui.filterDrawerOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
           </button>
 
           {photos.length > 0 && (
             <span
               id="tray-photo-count"
-              className="mono"
+              className="mono tray-photo-count"
               style={{
-                marginLeft: 'auto',
-                whiteSpace: 'nowrap',
-                flexShrink: 1,
-                display: 'inline-flex',
-                alignItems: 'center',
-                height: 'var(--control-h)',
-                lineHeight: 1,
-                transform: 'translateY(1px)',
-                fontSize: 'var(--text-micro)',
                 color: filteredPhotos.length < photos.length ? 'var(--text-primary)' : 'var(--text-muted)',
                 fontWeight: filteredPhotos.length < photos.length ? 600 : 400,
               }}
@@ -911,7 +902,6 @@ export const MediaTray: React.FC = () => {
             <button
               id="btn-tray-select-mode"
               className="btn btn-sm btn-ghost"
-              style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
               title="Select multiple photos for batch actions"
               onClick={enterPhotoSelectionMode}
             >
@@ -1144,7 +1134,6 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-auto-arrange"
             className="btn btn-sm btn-primary"
-            style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Auto-arrange selected photos into a draft layout"
             disabled={selectedPhotoIds.length === 0}
             onClick={() => {
@@ -1160,7 +1149,6 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-remove-selected"
             className="btn btn-sm btn-danger"
-            style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Remove selected photos from library (Del)"
             disabled={selectedPhotoIds.length === 0}
             onClick={() => requestDeletePhotos(selectedPhotoIds)}
@@ -1171,7 +1159,6 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-clear-selection"
             className="btn btn-sm btn-ghost"
-            style={{ padding: '0 7px', fontSize: 'var(--text-label)' }}
             title="Leave selection mode (Esc)"
             onClick={exitPhotoSelectionMode}
           >

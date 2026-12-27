@@ -28,12 +28,15 @@ where you are.
 - **Page Locked** — edits rejected with a toast until unlocked in the strip.
 
 ## Page flow
-Alt+Left / Alt+Right switches pages. **4** (or clicking the strip) enters
+Alt+Left / Alt+Right switches pages (and Alt+Shift+Left / Alt+Shift+Right
+reorders the active page from anywhere). **4** (or clicking the strip) enters
 the Pages zone: hjkl/arrows move the selected page and show it immediately
-(cursor is the open page, no Enter needed), Esc returns to Canvas. Zone
-keys own hjkl/arrows, so they never nudge frames or move the tray cursor. Page strip: drag to reorder, lock icon
-marks finished pages. Ctrl+E export (single page or all-pages ZIP),
-Ctrl+S save project, Ctrl+O open.
+(cursor is the open page, no Enter needed), Alt+Left / Alt+Right (or Alt+h/l)
+reorders the active page, and Esc returns to Canvas. Zone keys own hjkl/arrows,
+so they never nudge frames or move the tray cursor. Page strip: drag to reorder
+smoothly, click the top-left lock icon to lock finished pages, and right-click
+any page for rename, lock, duplicate, reorder, and delete. Ctrl+E export
+(single page or all-pages ZIP), Ctrl+S save project, Ctrl+O open.
 
 ## Frame ops
 Ctrl+C / Ctrl+X / Ctrl+V copy/cut/paste frame (photo + crop included),

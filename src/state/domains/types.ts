@@ -207,7 +207,8 @@ export type ContextMenuState =
   | null
   | { kind: 'frame'; x: number; y: number; frameId: string }
   | { kind: 'canvas'; x: number; y: number; normX: number; normY: number }
-  | { kind: 'photo'; x: number; y: number; photoId: string };
+  | { kind: 'photo'; x: number; y: number; photoId: string }
+  | { kind: 'page'; x: number; y: number; pageId: string };
 
 export interface ToastItem {
   id: number;
@@ -452,6 +453,8 @@ export interface CollageContextValue {
   setActiveModal: (m: ModalKind) => void;
   contextMenu: ContextMenuState;
   setContextMenu: (c: ContextMenuState) => void;
+  renamingPageId: string | null;
+  setRenamingPageId: (id: string | null) => void;
   toasts: ToastItem[];
   pushToast: (message: string, tone?: ToastItem['tone']) => void;
   currentProjectPath: string | null;

@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   ArrowUp,
   ArrowUpToLine,
+  ChevronLeft,
   ChevronRight,
   Copy,
   Crop,
@@ -13,6 +14,7 @@ import {
   ImageOff,
   Lock,
   Maximize2,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -56,6 +58,12 @@ export const ContextMenu: React.FC = () => {
     requestDeletePhotos,
     pushToast,
     reindexLibrary,
+    pages,
+    duplicatePage,
+    deletePage,
+    movePage,
+    togglePageLock,
+    setRenamingPageId,
   } = useCollage();
 
   const [submenu, setSubmenu] = useState<'aspect' | 'layer' | null>(null);
@@ -78,9 +86,13 @@ export const ContextMenu: React.FC = () => {
 
   if (!contextMenu) return null;
 
-  // Keep menu cleanly inside viewport
-  const left = Math.min(contextMenu.x, window.innerWidth - 235);
-  const top = Math.min(contextMenu.y, window.innerHeight - 360);
+  // Keep menu cleanly inside viewport; flip above pointer when near bottom (page strip).
+  const estHeight = contextMenu.kind === 'page' ? 236 : 360;
+  const left = Math.max(8, Math.min(contextMenu.x, window.innerWidth - 235));
+  const top =
+    contextMenu.y + estHeight > window.innerHeight
+      ? Math.max(8, contextMenu.y - estHeight)
+      : Math.max(8, contextMenu.y);
 
   const close = () => setContextMenu(null);
 
@@ -410,6 +422,101 @@ export const ContextMenu: React.FC = () => {
             <Download size={14} /> Export Collage…
           </span>
           <span className="ctx-shortcut">Ctrl+E</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (contextMenu.kind === 'page') {
+    const pageIdx = pages.findIndex((p) => p.id === contextMenu.pageId);
+    const page = pages[pageIdx];
+    if (!page) return null;
+
+    return (
+      <div
+        ref={menuRef}
+        id="context-menu"
+        className="context-menu"
+        style={{ left, top }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <button
+          className="ctx-item"
+          onClick={() => {
+            setRenamingPageId(page.id);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            <Pencil size={14} /> Rename Page
+          </span>
+        </button>
+        <button
+          className="ctx-item"
+          onClick={() => {
+            togglePageLock(page.id);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            {page.locked ? <Unlock size={14} className="lock-icon" /> : <Lock size={14} />}
+            {page.locked ? 'Unlock Page' : 'Lock Page'}
+          </span>
+        </button>
+        <button
+          className="ctx-item"
+          onClick={() => {
+            duplicatePage(page.id);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            <Copy size={14} /> Duplicate Page
+          </span>
+        </button>
+
+        <div className="ctx-sep" />
+
+        <button
+          className="ctx-item"
+          disabled={pageIdx <= 0}
+          onClick={() => {
+            movePage(page.id, -1);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            <ChevronLeft size={14} /> Move Left
+          </span>
+          <span className="ctx-shortcut">Alt+←</span>
+        </button>
+        <button
+          className="ctx-item"
+          disabled={pageIdx >= pages.length - 1}
+          onClick={() => {
+            movePage(page.id, 1);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            <ChevronRight size={14} /> Move Right
+          </span>
+          <span className="ctx-shortcut">Alt+→</span>
+        </button>
+
+        <div className="ctx-sep" />
+
+        <button
+          className="ctx-item danger"
+          disabled={pages.length <= 1 || Boolean(page.locked)}
+          onClick={() => {
+            deletePage(page.id);
+            close();
+          }}
+        >
+          <span className="ctx-left">
+            <Trash2 size={14} /> Delete Page
+          </span>
         </button>
       </div>
     );

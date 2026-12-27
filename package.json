@@ -20,7 +20,8 @@
     "test:integration": "vitest run tests/integration",
     "desktop:dev": "npm run build && cargo run --release --manifest-path src-tauri/Cargo.toml",
     "desktop:build": "npm run build && npx @tauri-apps/cli@^2 build",
-    "test:agent": "node --test tools/agent-cli/agent-cli.test.mjs"
+    "test:agent": "node --test tools/agent-cli/agent-cli.test.mjs",
+    "test:interaction": "node tests/interaction/run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

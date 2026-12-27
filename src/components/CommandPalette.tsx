@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCollage } from '../state/store';
+import { fuzzyMatch } from '@shared/fuzzy';
 
 /** Hidden command palette: Ctrl+Shift+P (or ':' outside text inputs).
  *  Home for rare actions (library rescan etc.) so the UI stays uncluttered. */
@@ -52,7 +53,12 @@ export const CommandPalette: React.FC = () => {
     { id: 'resetview', label: 'Reset canvas view', hint: '', run: () => ctx.resetView() },
   ], [ctx]);
 
-  const filtered = actions.filter((a) => a.label.toLowerCase().includes(query.toLowerCase()));
+  // Fuzzy like tray search: subsequence + multi-token, best score first.
+  const filtered = actions
+    .map((a) => ({ a, m: fuzzyMatch(query, a.label) }))
+    .filter((x) => x.m.matches)
+    .sort((x, y) => y.m.score - x.m.score)
+    .map((x) => x.a);
   if (!open) return null;
   const runSel = (i: number) => { const a = filtered[i]; if (a) { setOpen(false); a.run(); } };
 

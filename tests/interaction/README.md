@@ -9,6 +9,7 @@ it green, one slice per commit, no behaviour change mixed in.
 ```bash
 npm run test:interaction          # everything, ~3 min
 ONLY=frame-drag,pages-zone npm run test:interaction
+UPDATE_BASELINES=1 ONLY=visual-baselines npm run test:interaction  # refresh visual baselines
 node tests/interaction/run.mjs --list
 ```
 
@@ -59,6 +60,21 @@ glob, then `chromium`/`google-chrome` on PATH.
 | undo-rename | rename project, undo restores title |
 | import-errors-avif | .avif accepted, import errors pill/details/dismiss |
 | project-setup-inheritance | new page inherits, override stays, reset-to-project |
+| frame-rotate-flip | R/Shift+R rotation, fine rotation, W flip |
+| frame-swap | X swap mode click target, Esc cancel, undo |
+| frame-clipboard | duplicate/copy/paste/cut/delete + undo each |
+| frame-resize-aspect | handle drag, Alt+L resize, 1:1 aspect lock holds |
+| frame-lock | locked: no drag/handles/delete; unlock restores |
+| crop-controls | pan drag, M/N zoom, R rotate, B mirror, C reset |
+| compose-stars-hero | 5-star hero area stars on vs off (avg of 3) |
+| bsp-shuffle-template-match | BSP/shuffle preserve photos; template auto-match orientation |
+| page-ops | duplicate/reorder/rename/lock/delete + undo |
+| tray-filters | hide used, usage chips, min rating, folder grouping |
+| tray-search-fuzzy | subsequence + folder search, clear restores |
+| keyboard-zones | 1/2/3 zones, tray cursor vs canvas nudge, / search |
+| palette-commands | palette fuzzy + run shortcuts/setup/toggles |
+| tray-scroll-deep | scrollTop invariant: drag phases/cancel, hide-used places, compose/shuffle/template, page switch, search; resize anchor; keyboard nav reveals |
+| visual-baselines | screenshot states vs baselines/ PNGs, 0.5% pixel diff |
 
 ## Limits (honest)
 
@@ -80,3 +96,13 @@ glob, then `chromium`/`google-chrome` on PATH.
   the product, so only current-project rename is asserted.
 - Disk-watcher pre-write guard is Tauri-side; web mode asserts no
   false external toast on own edits + the reload command contract.
+
+- Visual baselines are Chromium-rendered; font/rendering changes on
+  another machine can diff. Refresh deliberately with
+  `UPDATE_BASELINES=1` and eyeball the PNGs before committing.
+  Failures write `test-results/interaction/visual-<state>.png` and a
+  `.diff.png` mask (red = differing pixels).
+- Rescan: the web suite cannot prove zero-decode/zero-ML — decode
+  happens in Rust/Tauri, which the browser harness never runs. It
+  asserts the observable contract only (scan issued, no ML endpoint,
+  placements preserved). The decode-count proof is Rust/unit.

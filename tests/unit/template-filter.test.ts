@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { LAYOUT_TEMPLATES } from '@shared/templates';
+import { clampTemplateRange, templateInRange } from '../../src/state/templateFilter';
+
+describe('template count slider filter', () => {
+  it('full range keeps every template', () => {
+    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 1, max: 12 }, false));
+    expect(kept.length).toBe(LAYOUT_TEMPLATES.length);
+  });
+
+  it('min removes layouts below N (5-10 story range)', () => {
+    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 5, max: 10 }, false));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.every((t) => t.frameCount >= 5 && t.frameCount <= 10)).toBe(true);
+    expect(kept.some((t) => t.frameCount < 5)).toBe(false);
+  });
+
+  it('overlap toggle composes with range', () => {
+    const kept = LAYOUT_TEMPLATES.filter((t) => templateInRange(t, { min: 1, max: 12 }, true));
+    expect(kept.every((t) => t.category === 'Overlap')).toBe(true);
+  });
+
+  it('clamps and orders crossed thumbs', () => {
+    expect(clampTemplateRange({ min: 9, max: 4 }, 1, 12)).toEqual({ min: 4, max: 9 });
+    expect(clampTemplateRange({ min: 0, max: 99 }, 1, 12)).toEqual({ min: 1, max: 12 });
+  });
+});

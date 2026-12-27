@@ -2173,3 +2173,54 @@ button { line-height: 1; }
 .quick-look-close { top: 16px; right: 16px; }
 .quick-look-prev { left: 16px; top: 50%; transform: translateY(-50%); }
 .quick-look-next { right: 16px; top: 50%; transform: translateY(-50%); }
+/* Dual-range (template photo-count min/max) */
+.dual-range {
+  position: relative;
+  height: 18px;
+  margin: 2px 0;
+}
+.dual-range::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: 99px;
+  background: linear-gradient(
+    to right,
+    var(--border-default) 0 var(--range-min, 0%),
+    var(--accent) var(--range-min, 0%) var(--range-max, 100%),
+    var(--border-default) var(--range-max, 100%) 100%
+  );
+}
+.dual-range-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 18px;
+  background: transparent;
+  pointer-events: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.dual-range-input::-webkit-slider-thumb {
+  pointer-events: auto;
+  position: relative;
+  z-index: 2;
+}
+.dual-range-input::-moz-range-thumb {
+  pointer-events: auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2px solid var(--accent);
+  cursor: pointer;
+}
+.dual-range-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 99px;
+}

@@ -35,6 +35,7 @@ import {
   unitToMm,
 } from '@shared/presets';
 import { LAYOUT_TEMPLATES, buildTemplateSlots, templateFit } from '@shared/templates';
+import { clampTemplateRange, templateInRange } from '../state/templateFilter';
 import type { Frame } from '@shared/types';
 import { getImageUrl } from '../api/client';
 import { useCollage } from '../state/store';
@@ -105,7 +106,13 @@ export const InspectorPanel: React.FC = () => {
 
   const [genCount, setGenCount] = useState<number>(Math.max(2, Math.min(9, doc.frames.length || 4)));
   const [pageMode, setPageMode] = useState<'presets' | 'custom' | null>(null);
-  const [templateFilter, setTemplateFilter] = useState<'all' | '1-3' | '4' | '5-6' | '7+' | 'overlap'>('all');
+  const tplCountFloor = Math.min(...LAYOUT_TEMPLATES.map((t) => t.frameCount));
+  const tplCountCeil = Math.max(...LAYOUT_TEMPLATES.map((t) => t.frameCount));
+  const [tplRange, setTplRange] = useState({ min: tplCountFloor, max: tplCountCeil });
+  const [tplOverlapOnly, setTplOverlapOnly] = useState(false);
+  const visibleTemplates = LAYOUT_TEMPLATES.filter((tpl) =>
+    templateInRange(tpl, tplRange, tplOverlapOnly),
+  );
   const ALLOWED_RATIO_OPTIONS: Array<{ id: string; label: string; value: number }> = [
     { id: '4:3', label: '4:3', value: 4 / 3 },
     { id: '3:4', label: '3:4', value: 3 / 4 },
@@ -493,30 +500,85 @@ export const InspectorPanel: React.FC = () => {
               title="Templates"
               open={Boolean(ui.disclosures.canvasTemplates)}
               onToggle={() => toggleDisclosure('canvasTemplates')}
-              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>{LAYOUT_TEMPLATES.length}</span>}
+              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>{visibleTemplates.length}/{LAYOUT_TEMPLATES.length}</span>}
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div className="chip-row">
-                  {(
-                    [
-                      ['all', 'All'],
-                      ['1-3', '1–3'],
-                      ['4', '4'],
-                      ['5-6', '5–6'],
-                      ['7+', '7+'],
-                      ['overlap', 'Overlap'],
-                    ] as const
-                  ).map(([id, label]) => (
+                <div className="field">
+                  <div className="field-label">
+                    <span>Photos per layout</span>
+                    <span className="mono" aria-live="polite">
+                      {tplRange.min}–{tplRange.max}
+                    </span>
+                  </div>
+                  <div
+                    className="dual-range"
+                    style={{
+                      ['--range-min' as string]: `${((tplRange.min - tplCountFloor) / Math.max(1, tplCountCeil - tplCountFloor)) * 100}%`,
+                      ['--range-max' as string]: `${((tplRange.max - tplCountFloor) / Math.max(1, tplCountCeil - tplCountFloor)) * 100}%`,
+                    }}
+                  >
+                    <input
+                      id="tpl-count-min"
+                      className="range dual-range-input"
+                      type="range"
+                      aria-label="Minimum photos per layout"
+                      min={tplCountFloor}
+                      max={tplCountCeil}
+                      step={1}
+                      value={tplRange.min}
+                      onChange={(e) =>
+                        setTplRange((r) =>
+                          clampTemplateRange(
+                            { min: Math.min(Number(e.target.value), r.max), max: r.max },
+                            tplCountFloor,
+                            tplCountCeil,
+                          ),
+                        )
+                      }
+                    />
+                    <input
+                      id="tpl-count-max"
+                      className="range dual-range-input"
+                      type="range"
+                      aria-label="Maximum photos per layout"
+                      min={tplCountFloor}
+                      max={tplCountCeil}
+                      step={1}
+                      value={tplRange.max}
+                      onChange={(e) =>
+                        setTplRange((r) =>
+                          clampTemplateRange(
+                            { min: r.min, max: Math.max(Number(e.target.value), r.min) },
+                            tplCountFloor,
+                            tplCountCeil,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="chip-row">
                     <button
-                      key={id}
-                      id={`tpl-filter-${id}`}
+                      id="tpl-filter-overlap"
                       type="button"
-                      className={`chip ${templateFilter === id ? 'active' : ''}`}
-                      onClick={() => setTemplateFilter(id)}
+                      aria-pressed={tplOverlapOnly}
+                      className={`chip ${tplOverlapOnly ? 'active' : ''}`}
+                      onClick={() => setTplOverlapOnly((v) => !v)}
                     >
-                      {label}
+                      Overlap only
                     </button>
-                  ))}
+                    {(tplRange.min !== tplCountFloor || tplRange.max !== tplCountCeil || tplOverlapOnly) && (
+                      <button
+                        type="button"
+                        className="chip"
+                        onClick={() => {
+                          setTplRange({ min: tplCountFloor, max: tplCountCeil });
+                          setTplOverlapOnly(false);
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <label className="toggle-row" style={{ fontSize: 'var(--text-label)' }}>
                   <span>Auto-adapt to page orientation</span>
@@ -532,14 +594,7 @@ export const InspectorPanel: React.FC = () => {
               </div>
               <div style={{ maxHeight: 290, overflowY: 'auto', paddingRight: 2 }}>
                 <div className="template-grid">
-                  {LAYOUT_TEMPLATES.filter((tpl) => {
-                    if (templateFilter === 'all') return true;
-                    if (templateFilter === 'overlap') return tpl.category === 'Overlap';
-                    if (templateFilter === '1-3') return tpl.frameCount <= 3;
-                    if (templateFilter === '4') return tpl.frameCount === 4;
-                    if (templateFilter === '5-6') return tpl.frameCount === 5 || tpl.frameCount === 6;
-                    return tpl.frameCount >= 7;
-                  })
+                  {visibleTemplates
                     .map((tpl) => ({ tpl, fit: templateFit(tpl, doc.canvas, ui.autoAdaptTemplates) }))
                     .sort((a, b) => b.fit.fitPercent - a.fit.fitPercent || a.fit.slivers - b.fit.slivers)
                     .map(({ tpl, fit }) => {

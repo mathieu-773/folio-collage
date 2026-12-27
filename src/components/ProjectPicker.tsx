@@ -481,7 +481,7 @@ export const ProjectPicker: React.FC = () => {
                         if (el) cardRefs.current.set(record.id, el);
                         else cardRefs.current.delete(record.id);
                       }}
-                      className={`picker-card ${isSelected ? 'selected' : ''} ${isMulti ? 'is-multi' : ''}`}
+                      className={`picker-card ${isSelected ? 'selected' : ''} ${isMulti ? 'is-multi' : 'is-solo'}`}
                       role="option"
                       aria-selected={isSelected}
                       aria-label={record.title || 'Untitled project'}
@@ -508,7 +508,11 @@ export const ProjectPicker: React.FC = () => {
                           />
                         )}
                         {first ? (
-                          <PagePreview page={first} className="picker-card-page" />
+                          <PagePreview
+                            page={first}
+                            className="picker-card-page"
+                            style={{ '--fan-pos': 0, '--fan-total': Math.min(pages.length, 5) } as React.CSSProperties}
+                          />
                         ) : (
                           <div className="picker-card-page picker-page-empty" aria-hidden="true" />
                         )}
@@ -523,6 +527,8 @@ export const ProjectPicker: React.FC = () => {
                                   {
                                     '--fan-i': i,
                                     '--fan-n': fanPages.length,
+                                    '--fan-pos': i + 1,
+                                    '--fan-total': Math.min(pages.length, 5),
                                   } as React.CSSProperties
                                 }
                               />

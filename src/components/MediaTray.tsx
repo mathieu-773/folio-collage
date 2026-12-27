@@ -676,7 +676,7 @@ export const MediaTray: React.FC = () => {
             id="media-search-input"
             ref={searchInputRef}
             className="input"
-            placeholder="Fuzzy search filename or folder… (/)"
+            placeholder="Fuzzy search filename, folder or month… (/)"
             value={filters.search}
             onChange={(e) => updateFilters({ search: e.target.value })}
             onKeyDown={(e) => {

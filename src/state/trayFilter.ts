@@ -65,6 +65,115 @@ export function buildPhotoIndex(photos: PhotoItem[]): IndexedPhoto[] {
   return out;
 }
 
+// Month search: a recognised month word in the tray search is a hard month
+// filter (so "january" shows the January section, not every filename whose
+// letters happen to contain j-a-n-u-a-r-y as a subsequence). English and
+// German full names, common abbreviations, and >=3-letter prefixes of a full
+// name ("janu", "febr", "sept") all count. Remaining tokens keep fuzzy
+// filename/folder matching, so "january trips" and "Januar 2026" compose.
+// A bare number is NOT a month (too ambiguous with filenames); numeric forms
+// need context: "2026-01", "01/2026", "month 1", "Monat 1".
+const MONTH_NAMES: ReadonlyArray<readonly string[]> = [
+  ['january', 'januar', 'jan'],
+  ['february', 'februar', 'feb'],
+  ['march', 'marz', 'maerz', 'mar', 'mrz'],
+  ['april', 'apr'],
+  ['may', 'mai'],
+  ['june', 'juni', 'jun'],
+  ['july', 'juli', 'jul'],
+  ['august', 'aug'],
+  ['september', 'sep', 'sept'],
+  ['october', 'oktober', 'oct', 'okt'],
+  ['november', 'nov'],
+  ['december', 'dezember', 'dec', 'dez'],
+];
+
+function normalizeSearchToken(token: string): string {
+  return token
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/** Month 1-12 for a search token, or null if it is not a month word. */
+export function monthFromSearchToken(token: string): number | null {
+  const t = normalizeSearchToken(token);
+  if (t.length < 3) return null;
+  for (let m = 0; m < MONTH_NAMES.length; m++) {
+    for (const name of MONTH_NAMES[m]) {
+      if (t === name) return m + 1;
+      // Prefix of a full name while typing ("janu" -> January). Only full
+      // names (>=5 letters) so abbreviations don't swallow longer words.
+      if (name.length >= 5 && t.length >= 3 && name.startsWith(t)) return m + 1;
+    }
+  }
+  return null;
+}
+
+export interface ParsedTraySearch {
+  /** Remaining fuzzy filename/folder query (month/year tokens removed). */
+  text: string;
+  month: number | null;
+  year: string | null;
+}
+
+export function parseTraySearch(search: string): ParsedTraySearch {
+  const q = search.trim();
+  if (!q) return { text: '', month: null, year: null };
+
+  // Numeric year-month forms: 2026-01, 2026/1, 01.2026, 1/2026.
+  const ym = q.match(/^(\d{4})[-/.](\d{1,2})$/) ?? q.match(/^(\d{1,2})[-/.](\d{4})$/);
+  if (ym) {
+    const yearFirst = ym[1].length === 4;
+    const month = Number(yearFirst ? ym[2] : ym[1]);
+    if (month >= 1 && month <= 12) {
+      return { text: '', month, year: yearFirst ? ym[1] : ym[2] };
+    }
+  }
+
+  const tokens = q.split(/\s+/).filter(Boolean);
+  let month: number | null = null;
+  let year: string | null = null;
+  const rest: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const norm = normalizeSearchToken(token);
+    // "month 1" / "Monat 1" numeric month with explicit context.
+    if ((norm === 'month' || norm === 'monat') && month === null) {
+      const next = tokens[i + 1] ? Number(normalizeSearchToken(tokens[i + 1])) : NaN;
+      if (Number.isInteger(next) && next >= 1 && next <= 12) {
+        month = next;
+        i++;
+        continue;
+      }
+    }
+    if (month === null) {
+      const m = monthFromSearchToken(token);
+      if (m !== null) {
+        month = m;
+        continue;
+      }
+    }
+    // A 4-digit year next to a month word filters the year ("Januar 2026");
+    // without a month it stays fuzzy text (filenames contain years too).
+    if (month !== null && year === null && /^(19|20)\d{2}$/.test(norm)) {
+      year = norm;
+      continue;
+    }
+    rest.push(token);
+  }
+  // Year token may precede the month ("2026 January"): second pass.
+  if (month !== null && year === null) {
+    const yi = rest.findIndex((t) => /^(19|20)\d{2}$/.test(normalizeSearchToken(t)));
+    if (yi !== -1) {
+      year = normalizeSearchToken(rest[yi]);
+      rest.splice(yi, 1);
+    }
+  }
+  return { text: rest.join(' '), month, year };
+}
+
 export function getAvailableYearsFromIndex(index: IndexedPhoto[]): string[] {
   const yrs = new Set<string>();
   for (let i = 0; i < index.length; i++) {
@@ -84,7 +193,8 @@ export function filterAndSortPhotos(
   search: string,
   usageCounts: Record<string, number>
 ): PhotoItem[] {
-  const q = search.trim();
+  const parsed = parseTraySearch(search);
+  const q = parsed.text;
   const checkUsage = filters.hideUsed || filters.usageFilter !== 'all';
   const checkOrient = filters.orientation !== 'all';
   const checkMinRating = filters.minRating > 0;
@@ -111,6 +221,8 @@ export function filterAndSortPhotos(
     if (checkAspect && item.aspectBucket !== filters.aspect) continue;
     if (checkFrom && (!item.validDate || item.dayStr < filters.dateFrom)) continue;
     if (checkTo && (!item.validDate || item.dayStr > filters.dateTo)) continue;
+    if (parsed.month !== null && (!item.validDate || item.monthStr !== String(parsed.month))) continue;
+    if (parsed.year !== null && item.yearStr !== parsed.year) continue;
 
     if (q) {
       const m = fuzzyMatch(q, item.hay);

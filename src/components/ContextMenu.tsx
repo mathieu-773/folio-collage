@@ -478,7 +478,7 @@ export const ContextMenu: React.FC = () => {
         onClick={() => { void reindexLibrary(); close(); }}
       >
         <span className="ctx-left">
-          <RefreshCw size={14} /> Reindex Library (EXIF / Stars)
+          <RefreshCw size={14} /> Rescan Library (EXIF / Stars)
         </span>
         <span className="ctx-shortcut">Ctrl+Shift+P</span>
       </button>

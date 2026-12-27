@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCollage } from '../state/store';
 
 /** Hidden command palette: Ctrl+Shift+P (or ':' outside text inputs).
- *  Home for rare actions (reindex etc.) so the UI stays uncluttered. */
+ *  Home for rare actions (library rescan etc.) so the UI stays uncluttered. */
 export const CommandPalette: React.FC = () => {
   const ctx = useCollage();
   const [open, setOpen] = useState(false);
@@ -29,7 +29,7 @@ export const CommandPalette: React.FC = () => {
   useEffect(() => { if (open) inputRef.current?.focus(); }, [open]);
 
   const actions = useMemo(() => [
-    { id: 'reindex', label: 'Reindex library (rescan EXIF / stars)', hint: `${ctx.photos.length} photos`, run: () => void ctx.reindexLibrary() },
+    { id: 'reindex', label: 'Rescan Library (EXIF / Stars)', hint: `${ctx.photos.length} photos`, run: () => void ctx.reindexLibrary() },
     { id: 'picker', label: 'Open project picker', hint: 'Ctrl+P', run: () => ctx.togglePicker() },
     { id: 'export', label: 'Export collage', hint: 'Ctrl+E', run: () => ctx.setActiveModal('export') },
     { id: 'settings', label: 'Settings', hint: '', run: () => ctx.setActiveModal('settings') },

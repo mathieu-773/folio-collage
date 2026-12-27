@@ -2199,13 +2199,13 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Rescan source folders in append mode: photo ids are path-stable, so
   // EXIF/stars/dates refresh in place and placements/used state survive.
   const reindexLibrary = useCallback(async (): Promise<boolean> => {
-    if (sourceFolders.length === 0) { pushToast('No source folders to reindex', 'info'); return false; }
+    if (sourceFolders.length === 0) { pushToast('No source folders to rescan', 'info'); return false; }
     smartIndexedRef.current.clear();
     let ok = true;
     for (const f of sourceFolders) {
       ok = (await startFolderScanRef.current(f.path, f.recursive, true)) && ok;
     }
-    if (ok) pushToast('Library reindexed (EXIF/stars refreshed)', 'success');
+    if (ok) pushToast('Library rescanned (EXIF/stars refreshed)', 'success');
     return ok;
   }, [sourceFolders, pushToast]);
 

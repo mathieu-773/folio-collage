@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Crop,
   FlipHorizontal2,
+  Info,
   Link2,
   Lock,
   RotateCcw,
@@ -478,6 +479,15 @@ export const InspectorPanel: React.FC = () => {
     }), label, coalesceKey);
   };
 
+  const applyRadiusToAllFrames = (radiusMm: number) => {
+    commitDoc((prev) => ({
+      ...prev,
+      frames: prev.frames.map((f) =>
+        f.locked ? f : { ...f, cornerRadiusMm: radiusMm }
+      ),
+    }), 'Apply corner radius to all frames');
+  };
+
   return (
     <aside
       ref={inspectorPanelRef}
@@ -531,7 +541,14 @@ export const InspectorPanel: React.FC = () => {
               <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
                 {pages.filter((pg) => pg.pageSetupOverride).length} custom page(s) · {pages.filter((pg) => pg.locked).length} locked. New pages inherit this setup.
               </div>
-              <button className="btn btn-sm btn-primary btn-full" onClick={applyProjectSetupToAll}>Apply to all pages (overrides custom, locked unchanged)</button>
+              <button
+                className="btn btn-sm btn-primary btn-full"
+                onClick={applyProjectSetupToAll}
+                title="Overrides custom page setups. Locked pages unchanged."
+              >
+                Apply to all pages
+                <Info size={13} aria-hidden />
+              </button>
             </Disclosure>
           </>
         ) : inspectorTab === 'canvas' ? (
@@ -945,6 +962,15 @@ export const InspectorPanel: React.FC = () => {
                         )
                       }
                     />
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-full"
+                      disabled={!sameRadius || !doc.frames.some((f) => !f.locked && Math.abs(f.cornerRadiusMm - firstRadius) >= 0.01)}
+                      title={sameRadius ? 'Locked frames unchanged' : 'Set a single radius first'}
+                      onClick={() => applyRadiusToAllFrames(firstRadius)}
+                    >
+                      Apply to all frames on page
+                    </button>
                   </div>
 
                   <div className="field">
@@ -1084,6 +1110,15 @@ export const InspectorPanel: React.FC = () => {
                     )
                   }
                 />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-full"
+                  disabled={!doc.frames.some((f) => !f.locked && Math.abs(f.cornerRadiusMm - selectedFrame.cornerRadiusMm) >= 0.01)}
+                  title="Locked frames unchanged"
+                  onClick={() => applyRadiusToAllFrames(selectedFrame.cornerRadiusMm)}
+                >
+                  Apply to all frames on page
+                </button>
               </div>
 
               <div className="field">

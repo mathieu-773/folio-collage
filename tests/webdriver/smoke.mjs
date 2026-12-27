@@ -139,6 +139,21 @@ try {
     await waitFor(async () =>
       (await exec(`return [...document.querySelectorAll('.picker-card img')].some(i => i.complete && i.naturalWidth > 0)`)),
       'picker thumbnail loaded', 15000);
+    const pickerCardCheck = await exec(`
+      const card = document.querySelector('.picker-card[aria-label="Alpine & Coast (Example)"]');
+      if (!card) return { ok: false, reason: 'missing card' };
+      const page = card.querySelector('.picker-card-page');
+      return {
+        ok: true,
+        isMulti: card.classList.contains('is-multi'),
+        sheets: card.querySelectorAll('.picker-sheet').length,
+        opacity: page ? getComputedStyle(page).opacity : null,
+      };
+    `);
+    assert(pickerCardCheck.ok, `Example picker card check failed: ${JSON.stringify(pickerCardCheck)}`);
+    assert(!pickerCardCheck.isMulti, 'Single-page example card must not have .is-multi');
+    assert(pickerCardCheck.sheets === 0, `Single-page example card must render 0 .picker-sheet elements, got ${pickerCardCheck.sheets}`);
+    assert(pickerCardCheck.opacity === '1', `Single-page .picker-card-page opacity should be '1', got ${JSON.stringify(pickerCardCheck.opacity)}`);
     await saveShot('webkit_picker.png');
 
     // Create a new project and verify it is genuinely blank (no inherited photos or missing links)
@@ -343,6 +358,77 @@ try {
       'confirm delete modal closed on Esc');
     const photoCount = await exec(`return document.querySelectorAll('.photo-card').length`);
     assert(photoCount === 9, `Expected 9 photos remaining after Esc, got ${photoCount}`);
+  });
+
+  await test('tray selection model: single click highlight only, ctrl+click multi, search Esc', async () => {
+    const cards = await els('.photo-card');
+    assert(cards.length === 9, `expected 9 cards, got ${cards.length}`);
+    await click(cards[0]);
+    await sleep(200);
+    let state = await exec(`return {
+      bar: !!document.querySelector('#tray-selection-bar'),
+      badges: document.querySelectorAll('.photo-select-badge').length,
+      focused: !!document.querySelector('.photo-card.tray-focused'),
+    }`);
+    assert(!state.bar && state.badges === 0, `single click must not open selection UI: ${JSON.stringify(state)}`);
+    assert(state.focused, 'single click should highlight the photo');
+
+    // Ctrl+click a second photo (synthetic event; React root listener).
+    await exec(`document.querySelectorAll('.photo-card')[1].dispatchEvent(
+      new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
+    await sleep(200);
+    state = await exec(`return {
+      bar: document.querySelector('#tray-selection-bar')?.innerText || '',
+      badges: document.querySelectorAll('.photo-select-badge').length,
+      checked: document.querySelectorAll('.photo-select-badge.checked').length,
+    }`);
+    assert(state.bar.includes('2 selected'), `ctrl+click should auto-enter selection: ${JSON.stringify(state)}`);
+    assert(state.badges === 9 && state.checked === 2, `checkboxes expected: ${JSON.stringify(state)}`);
+
+    await keys('\uE00C'); // Esc exits selection
+    await sleep(200);
+    assert(!(await exec(`return !!document.querySelector('#tray-selection-bar')`)), 'Esc should hide selection UI');
+
+    // Explicit Select stays until Done, even at 0 selected.
+    await click(await el('#btn-tray-select-mode'));
+    await sleep(200);
+    assert(await exec(`return (document.querySelector('#tray-selection-bar')?.innerText || '').includes('0 selected')`),
+      'explicit Select should show toolbar at 0 selected');
+    await click(await el('#btn-tray-clear-selection'));
+    await sleep(200);
+    assert(!(await exec(`return !!document.querySelector('#tray-selection-bar')`)), 'Done should hide selection UI');
+
+    // Enter places the hjkl-highlighted photo, not the earlier clicked one.
+    await click((await els('.photo-card'))[0]);
+    await sleep(150);
+    await keys('ll');
+    await sleep(150);
+    const highlighted = await exec(`return document.querySelector('.photo-card.tray-focused')?.dataset.filename || ''`);
+    await keys('\uE007'); // Enter -> placement
+    await sleep(250);
+    const banner = await exec(`return document.querySelector('.placement-banner')?.innerText || ''`);
+    assert(highlighted && banner.includes(highlighted),
+      `Enter should place highlighted '${highlighted}', banner: ${banner}`);
+    await keys('\uE00C'); // cancel placement
+    await sleep(150);
+
+    // Esc in fuzzy search unfocuses it (query kept), hjkl works again.
+    await keys('/');
+    await sleep(250);
+    assert(await exec(`return document.activeElement?.id === 'media-search-input'`), 'search should focus on /');
+    await keys('a');
+    await sleep(150);
+    await keys('\uE00C');
+    await sleep(200);
+    state = await exec(`return {
+      focused: document.activeElement?.id || '',
+      query: document.querySelector('#media-search-input')?.value || '',
+    }`);
+    assert(state.focused !== 'media-search-input', `Esc should blur search: ${JSON.stringify(state)}`);
+    assert(state.query.length > 0, 'Esc should keep the search query');
+    const clearBtn = await els('.input-clear-btn');
+    if (clearBtn.length) await click(clearBtn[0]);
+    await sleep(200);
   });
 
   await test('Alt+I agent ID overlay and Smart Crop / Allow Agent Edits settings', async () => {

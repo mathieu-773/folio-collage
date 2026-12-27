@@ -17,7 +17,19 @@ export const SUPPORTED_EXTENSIONS = new Set([
   '.webp',
   '.heic',
   '.heif',
+  '.avif',
 ]);
+
+/** Image formats Folio cannot decode — reported, not silently skipped. */
+export const UNSUPPORTED_IMAGE_EXTENSIONS = new Set([
+  '.bmp', '.gif', '.jxl', '.svg', '.ico', '.psd', '.apng', '.cr2', '.cr3',
+  '.nef', '.arw', '.dng', '.orf', '.rw2', '.raf', '.pef', '.srw', '.erf',
+  '.kdc', '.mrw', '.x3f', '.iiq',
+]);
+
+export function unsupportedFormatReason(ext: string): string {
+  return `unsupported format ${ext || '(no extension)'} (supported: JPG, PNG, WebP, TIFF, HEIC, AVIF)`;
+}
 
 export const CACHE_ROOT = path.resolve(process.cwd(), '.cache', 'folio-collage');
 export const UPLOAD_DIR = path.join(CACHE_ROOT, 'uploads');
@@ -49,7 +61,7 @@ async function hasHeifConvert(): Promise<boolean> {
 
 export function isHeicFile(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
-  return ext === '.heic' || ext === '.heif';
+  return ext === '.heic' || ext === '.heif' || ext === '.avif';
 }
 
 export async function ensureCacheDirs(): Promise<void> {

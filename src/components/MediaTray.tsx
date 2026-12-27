@@ -77,7 +77,7 @@ const PhotoCard = React.memo(function PhotoCard({ photo, usedCount, isSelected, 
 }) {
 
 const isSpecialFormat =
-  photo.format === 'heic' || photo.format === 'heif' || photo.format === 'png' || photo.format === 'webp';
+  photo.format === 'heic' || photo.format === 'heif' || photo.format === 'avif' || photo.format === 'png' || photo.format === 'webp';
 return (
   <div
     key={photo.id}
@@ -193,6 +193,7 @@ export const MediaTray: React.FC = () => {
     scanProgress,
     scanErrors,
     clearScanErrors,
+    reportImportErrors,
     cancelFolderScan,
     pushToast,
     setContextMenu,
@@ -508,7 +509,7 @@ export const MediaTray: React.FC = () => {
         pushToast(`Imported ${res.photos.length} photo${res.photos.length === 1 ? '' : 's'}`, 'success');
       }
       if (res.errors.length > 0) {
-        pushToast(`${res.errors.length} file(s) could not be decoded`, 'warn');
+        reportImportErrors(res.errors);
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Import failed', 'error');
@@ -651,7 +652,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-import-files"
             className="btn btn-sm"
-            title="Import image files (JPG, PNG, WebP, HEIC)"
+            title="Import image files (JPG, PNG, WebP, TIFF, HEIC, AVIF)"
             onClick={() => fileInputRef.current?.click()}
           >
             <Upload size={13} />
@@ -661,7 +662,7 @@ export const MediaTray: React.FC = () => {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".jpg,.jpeg,.png,.webp,.heic,.heif,image/*"
+            accept=".jpg,.jpeg,.png,.webp,.tif,.tiff,.heic,.heif,.avif,image/*"
             hidden
             onChange={(e) => {
               if (e.target.files) void handleImportFiles(e.target.files);
@@ -836,7 +837,7 @@ export const MediaTray: React.FC = () => {
             >
               {scanErrorsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <span>
-                {scanErrors.length} unreadable file{scanErrors.length === 1 ? '' : 's'} · Details
+                {scanErrors.length} file{scanErrors.length === 1 ? '' : 's'} not imported · Details
               </span>
             </button>
             <button
@@ -844,7 +845,7 @@ export const MediaTray: React.FC = () => {
               type="button"
               className="btn btn-ghost btn-icon btn-sm"
               style={{ width: 20, height: 20 }}
-              aria-label="Dismiss unreadable files warning"
+              aria-label="Dismiss not-imported files warning"
               onClick={() => {
                 setScanErrorsOpen(false);
                 clearScanErrors();
@@ -1062,7 +1063,7 @@ export const MediaTray: React.FC = () => {
             <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
               Drop photos here or open a folder
             </div>
-            <div style={{ fontSize: 'var(--text-label)' }}>Supports JPG, PNG, WebP, and HEIC</div>
+            <div style={{ fontSize: 'var(--text-label)' }}>Supports JPG, PNG, WebP, TIFF, HEIC, and AVIF</div>
             <button className="btn btn-sm btn-primary" onClick={() => void handleLoadSamples()}>
               Load Sample Library
             </button>

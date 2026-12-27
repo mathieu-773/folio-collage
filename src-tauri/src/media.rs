@@ -159,7 +159,19 @@ impl ScanCancelState {
     }
 }
 
-const SUPPORTED_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "tiff", "tif", "heic", "heif"];
+const SUPPORTED_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "tiff", "tif", "heic", "heif", "avif"];
+/// Image formats Folio cannot decode. In a folder scan these are reported
+/// (name + reason) instead of silently skipped; non-image files
+/// (.txt/.xmp/.json sidecars etc.) stay ignored.
+const UNSUPPORTED_IMAGE_EXTS: [&str; 22] = [
+    "bmp", "gif", "jxl", "svg", "ico", "psd", "apng", "cr2", "cr3", "nef", "arw", "dng", "orf",
+    "rw2", "raf", "pef", "srw", "erf", "kdc", "mrw", "x3f", "iiq",
+];
+pub(crate) fn unsupported_format_reason(ext: &str) -> String {
+    format!(
+        "unsupported format .{ext} (supported: JPG, PNG, WebP, TIFF, HEIC, AVIF)"
+    )
+}
 const META_CACHE_VERSION: u32 = 2;
 const MAX_HEIF_META_BYTES: usize = 4 * 1024 * 1024;
 const APP_IDENTIFIER: &str = "ch.mathieu.folio";
@@ -167,8 +179,11 @@ const APP_IDENTIFIER: &str = "ch.mathieu.folio";
 pub(crate) fn ext_of(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase()
 }
+/// HEIF-container formats decoded via libheif / heif-convert.
+/// AVIF is the same ISO-BMFF container with AV1 coding; libheif decodes
+/// it when built with an AV1 decoder (dav1d/aom plugin, present on Ubuntu).
 fn is_heic(path: &Path) -> bool {
-    matches!(ext_of(path).as_str(), "heic" | "heif")
+    matches!(ext_of(path).as_str(), "heic" | "heif" | "avif")
 }
 
 /// Stable FNV-1a 64-bit hash, hex.
@@ -1422,6 +1437,11 @@ fn collect_files(
             }
         } else if SUPPORTED_EXTS.contains(&ext_of(&path).as_str()) {
             acc.push(path);
+        } else if UNSUPPORTED_IMAGE_EXTS.contains(&ext_of(&path).as_str()) {
+            errors.push(ScanError {
+                file: name.clone(),
+                error: unsupported_format_reason(&ext_of(&path)),
+            });
         }
     }
 }
@@ -1731,12 +1751,25 @@ fn save_upload_to_dir(dir: &Path, cache: &Path, name: &str, bytes: &[u8]) -> Res
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "upload.jpg".into());
+    let ext = ext_of(Path::new(&safe));
+    if !SUPPORTED_EXTS.contains(&ext.as_str()) {
+        return Err(if ext.is_empty() {
+            "unsupported format (no file extension; supported: JPG, PNG, WebP, TIFF, HEIC, AVIF)"
+                .into()
+        } else {
+            unsupported_format_reason(&ext)
+        });
+    }
     let hash8 = &fnv1a_hex(bytes)[..8];
     let dest = dir.join(format!("{hash8}-{safe}"));
     if !dest.exists() {
         write_atomic(&dest, bytes)?;
     }
-    inspect_photo(&dest, Some(dir), cache)
+    let result = inspect_photo(&dest, Some(dir), cache);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&dest);
+    }
+    result
 }
 
 #[tauri::command]
@@ -2272,6 +2305,66 @@ mod media_tests {
         let p2 = save_upload_to_dir(&imports, &cache, "IMG_0001.png", &b2).unwrap();
         assert_ne!(p1.absolute_path, p2.absolute_path);
         assert_ne!(p1.id, p2.id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn avif_decodes_and_unsupported_formats_are_reported() {
+        // 16x16 red AVIF (libaom still picture), embedded so the test is
+        // self-contained. Decode goes through libheif/heif-convert (AV1).
+        const TINY_AVIF: &[u8] = &[
+            0, 0, 0, 32, 102, 116, 121, 112, 97, 118, 105, 102, 0, 0, 0, 0, 97, 118, 105, 102, 109, 105, 102, 49,
+            109, 105, 97, 102, 77, 65, 49, 66, 0, 0, 0, 249, 109, 101, 116, 97, 0, 0, 0, 0, 0, 0, 0, 47, 104,
+            100, 108, 114, 0, 0, 0, 0, 0, 0, 0, 0, 112, 105, 99, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 80,
+            105, 99, 116, 117, 114, 101, 72, 97, 110, 100, 108, 101, 114, 0, 0, 0, 0, 14, 112, 105, 116, 109, 0,
+            0, 0, 0, 0, 1, 0, 0, 0, 30, 105, 108, 111, 99, 0, 0, 0, 0, 68, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 1,
+            33, 0, 0, 0, 25, 0, 0, 0, 40, 105, 105, 110, 102, 0, 0, 0, 0, 0, 1, 0, 0, 0, 26, 105, 110, 102, 101,
+            2, 0, 0, 0, 0, 1, 0, 0, 97, 118, 48, 49, 67, 111, 108, 111, 114, 0, 0, 0, 0, 106, 105, 112, 114, 112,
+            0, 0, 0, 75, 105, 112, 99, 111, 0, 0, 0, 20, 105, 115, 112, 101, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0,
+            16, 0, 0, 0, 16, 112, 105, 120, 105, 0, 0, 0, 0, 3, 8, 8, 8, 0, 0, 0, 12, 97, 118, 49, 67, 129, 0,
+            12, 0, 0, 0, 0, 19, 99, 111, 108, 114, 110, 99, 108, 120, 0, 2, 0, 2, 0, 2, 0, 0, 0, 0, 23, 105, 112,
+            109, 97, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 4, 1, 2, 131, 4, 0, 0, 0, 33, 109, 100, 97, 116, 10, 6, 24,
+            12, 255, 218, 0, 128, 50, 15, 28, 128, 0, 0, 88, 0, 0, 0, 169, 143, 56, 120, 27, 20, 120,
+        ];
+        let bytes = TINY_AVIF;
+        let dir = temp_dir("avif");
+        std::fs::create_dir_all(&dir).unwrap();
+        let avif = dir.join("tiny.avif");
+        std::fs::write(&avif, bytes).unwrap();
+        assert!(is_heic(&avif));
+        match decode_to_srgb(&avif) {
+            Ok(img) => assert_eq!((img.width(), img.height()), (16, 16)),
+            Err(e) => {
+                // Only acceptable when no AV1-capable libheif/heif-convert
+                // exists on this machine at all.
+                assert!(
+                    e.contains("heif-convert") || e.contains("libheif"),
+                    "AVIF decode failed unexpectedly: {e}"
+                );
+                eprintln!("skipping AVIF decode assert, no decoder: {e}");
+            }
+        }
+        // Folder scan: unsupported image formats reported with reason,
+        // non-image sidecars ignored.
+        std::fs::write(dir.join("raw.cr2"), b"fake").unwrap();
+        std::fs::write(dir.join("anim.gif"), b"fake").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"hi").unwrap();
+        std::fs::write(dir.join("tiny.xmp"), b"<x/>").unwrap();
+        let cache = dir.join("cache");
+        let res = scan_folder_impl(dir.to_str().unwrap(), false, &cache).unwrap();
+        let reported: Vec<&str> = res.errors.iter().map(|e| e.file.as_str()).collect();
+        assert!(reported.contains(&"raw.cr2"), "errors: {:?}", res.errors);
+        assert!(reported.contains(&"anim.gif"), "errors: {:?}", res.errors);
+        assert!(!reported.contains(&"notes.txt"));
+        assert!(res
+            .errors
+            .iter()
+            .all(|e| e.error.contains("unsupported format")));
+        // Explicit upload of an unsupported format errors with the reason.
+        let err = save_upload_to_dir(&dir.join("imports"), &cache, "raw.cr2", b"fake")
+            .unwrap_err();
+        assert!(err.contains("unsupported format .cr2"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

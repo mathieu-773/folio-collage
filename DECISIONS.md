@@ -187,3 +187,12 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   "Toggle Smart Compose Stars" + Settings switch, default on,
   persisted. Off = hero weighting ignores ratings (e.g. cover page),
   layout driven by aspect ratios only.
+- **AVIF import (2026-12-27).** `.avif` joins HEIC/HEIF on the libheif
+  decode path (same ISO-BMFF container, AV1 coding; needs libheif's
+  dav1d/aom decoder plugin, present on Ubuntu). Import/decode/thumb/
+  preview only — no AVIF export. **Import errors are never silent:**
+  unsupported image formats (RAW, GIF, BMP, JXL, …) and undecodable
+  files are reported with count + filenames in the toast and name +
+  reason in the tray details panel, for folder scan and drag/drop
+  upload alike. Non-image sidecars (.xmp/.txt) in a scanned folder
+  stay ignored.

@@ -12,6 +12,7 @@ import {
   ensureCacheDirs,
   getCachedImagePath,
   inspectPhotoFile,
+  unsupportedFormatReason,
   type CacheTier,
 } from './imagePipeline';
 import {
@@ -64,6 +65,10 @@ const upload = multer({
     if (SUPPORTED_EXTENSIONS.has(ext)) {
       cb(null, true);
     } else {
+      // Never silent: remember the rejected name so the upload response
+      // can report it with a reason.
+      const req = _req as unknown as { rejectedUploads?: string[] };
+      (req.rejectedUploads ??= []).push(file.originalname);
       cb(null, false);
     }
   },
@@ -140,6 +145,12 @@ export function createApiRouter(): express.Router {
             error: err instanceof Error ? err.message : 'Decode failed',
           });
         }
+      }
+      const rejected =
+        (req as unknown as { rejectedUploads?: string[] }).rejectedUploads ?? [];
+      for (const name of rejected) {
+        const ext = path.extname(name).toLowerCase();
+        errors.push({ file: name, error: unsupportedFormatReason(ext) });
       }
       res.json({ photos, errors });
     } catch (err) {

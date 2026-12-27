@@ -82,7 +82,7 @@ export const RelinkModal: React.FC = () => {
             ref={fileRef}
             type="file"
             hidden
-            accept=".jpg,.jpeg,.png,.webp,.heic,.heif,image/*"
+            accept=".jpg,.jpeg,.png,.webp,.tif,.tiff,.heic,.heif,.avif,image/*"
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void handleSingleFile(f);

@@ -2,7 +2,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { PhotoItem } from '../shared/types';
-import { SUPPORTED_EXTENSIONS, inspectPhotoFile } from './imagePipeline';
+import {
+  SUPPORTED_EXTENSIONS,
+  UNSUPPORTED_IMAGE_EXTENSIONS,
+  inspectPhotoFile,
+  unsupportedFormatReason,
+} from './imagePipeline';
 
 export interface ScanResult {
   folder: string;
@@ -12,7 +17,12 @@ export interface ScanResult {
   errors: Array<{ file: string; error: string }>;
 }
 
-async function collectFiles(dir: string, recursive: boolean, acc: string[]): Promise<void> {
+async function collectFiles(
+  dir: string,
+  recursive: boolean,
+  acc: string[],
+  errors: Array<{ file: string; error: string }>
+): Promise<void> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
@@ -20,12 +30,14 @@ async function collectFiles(dir: string, recursive: boolean, acc: string[]): Pro
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (recursive) {
-        await collectFiles(full, true, acc);
+        await collectFiles(full, true, acc, errors);
       }
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       if (SUPPORTED_EXTENSIONS.has(ext)) {
         acc.push(full);
+      } else if (UNSUPPORTED_IMAGE_EXTENSIONS.has(ext)) {
+        errors.push({ file: entry.name, error: unsupportedFormatReason(ext) });
       }
     }
   }
@@ -39,10 +51,10 @@ export async function scanFolder(folderPath: string, recursive: boolean): Promis
   }
 
   const files: string[] = [];
-  await collectFiles(resolved, recursive, files);
+  const errors: Array<{ file: string; error: string }> = [];
+  await collectFiles(resolved, recursive, files, errors);
 
   const photos: PhotoItem[] = [];
-  const errors: Array<{ file: string; error: string }> = [];
 
   // Process in small concurrent batches for snappy folder loads
   const batchSize = 6;

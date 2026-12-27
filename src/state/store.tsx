@@ -379,6 +379,7 @@ interface CollageContextValue {
   scanProgress: ScanProgressEvent | null;
   scanErrors: ScanErrorItem[];
   clearScanErrors: () => void;
+  reportImportErrors: (errors: ScanErrorItem[]) => void;
   startFolderScan: (folder: string, recursive: boolean, append: boolean, metadataOnly?: boolean) => Promise<boolean>;
   cancelFolderScan: () => void;
   reindexLibrary: () => Promise<boolean>;
@@ -2403,6 +2404,22 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setScanErrors([]);
   }, []);
 
+  /// Unsupported / undecodable import files: count + names in the toast,
+  /// full name + reason list in the tray panel. Never a silent skip.
+  const reportImportErrors = useCallback(
+    (errors: ScanErrorItem[]) => {
+      if (errors.length === 0) return;
+      setScanErrors((prev) => [...prev, ...errors]);
+      const names = errors.slice(0, 3).map((e) => e.file).join(', ');
+      const more = errors.length > 3 ? ` +${errors.length - 3} more` : '';
+      pushToast(
+        `${errors.length} file${errors.length === 1 ? '' : 's'} not imported: ${names}${more} — details in tray`,
+        'warn'
+      );
+    },
+    [pushToast]
+  );
+
   const cancelFolderScan = useCallback(() => {
     const id = activeScanIdRef.current;
     if (!id) return;
@@ -2495,7 +2512,12 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           pushToast(`Loaded ${res.photos.length} photo${res.photos.length === 1 ? '' : 's'}`, 'success');
         }
         if (res.errors.length > 0) {
-          pushToast(`Skipped ${res.errors.length} unreadable file${res.errors.length === 1 ? '' : 's'}`, 'warn');
+          const names = res.errors.slice(0, 3).map((e) => e.file).join(', ');
+          const more = res.errors.length > 3 ? ` +${res.errors.length - 3} more` : '';
+          pushToast(
+            `${res.errors.length} file${res.errors.length === 1 ? '' : 's'} not imported: ${names}${more} — details in tray`,
+            'warn'
+          );
         } else if (res.skipped > 0) {
           pushToast(`Skipped ${res.skipped} unreadable file${res.skipped === 1 ? '' : 's'}`, 'warn');
         }
@@ -3825,6 +3847,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     scanProgress,
     scanErrors,
     clearScanErrors,
+    reportImportErrors,
     startFolderScan,
     cancelFolderScan,
     reindexLibrary,

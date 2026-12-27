@@ -42,6 +42,7 @@ import type {
 import {
   autosaveClearApi,
   autosaveReadApi,
+  cancelScanApi,
   deleteProjectRecordApi,
   ensurePhotoCacheApi,
   exportProjectBundleApi,
@@ -49,7 +50,10 @@ import {
   isTauri,
   listProjectRecordsApi,
   loadSamplePhotosApi,
+  scanFolderStreamApi,
   writeProjectRecordApi,
+  type ScanErrorItem,
+  type ScanProgressEvent,
   type StoredProjectRecord,
 } from '../api/client';
 
@@ -353,6 +357,11 @@ interface CollageContextValue {
   missingPhotos: PhotoItem[];
   loadingLibrary: boolean;
   setLoadingLibrary: (v: boolean) => void;
+  scanProgress: ScanProgressEvent | null;
+  scanErrors: ScanErrorItem[];
+  clearScanErrors: () => void;
+  startFolderScan: (folder: string, recursive: boolean, append: boolean) => Promise<boolean>;
+  cancelFolderScan: () => void;
   selectedPhotoIds: string[];
   photoSelectionMode: PhotoSelectionMode;
   /** Replace selection set (range/Ctrl+A); auto mode collapses at <=1. */
@@ -537,6 +546,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [sourceFolders, setSourceFolders] = useState<Array<{ path: string; recursive: boolean }>>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(false);
+  const [scanProgress, setScanProgress] = useState<ScanProgressEvent | null>(null);
+  const [scanErrors, setScanErrors] = useState<ScanErrorItem[]>([]);
+  const activeScanIdRef = useRef<string | null>(null);
   const [photoSelection, setPhotoSelection] = useState<PhotoSelectionState>(NO_PHOTO_SELECTION);
   const selectedPhotoIds = photoSelection.ids;
   const photoSelectionMode = photoSelection.mode;
@@ -1525,6 +1537,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [flushAutosave, pushToast]);
 
+  const abortActiveScan = useCallback(() => {
+    const id = activeScanIdRef.current;
+    if (!id) return;
+    activeScanIdRef.current = null;
+    void cancelScanApi(id);
+    setScanProgress(null);
+    setScanErrors([]);
+    setLoadingLibrary(false);
+  }, []);
+
   const openProject = useCallback(
     async (id: string): Promise<boolean> => {
       if (id === currentProjectIdRef.current) {
@@ -1559,6 +1581,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? record.state.activePageId
         : nextPages[0].id;
       const nextFolders = record.state.sourceFolders ?? [];
+      abortActiveScan();
       projectSessionRef.current++;
       replaceProject(nextPages, nextActiveId);
       setPhotos(storedPhotos);
@@ -1592,7 +1615,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       return true;
     },
-    [flushAutosave, pushToast, refreshProjects, replaceProject, setCurrentProjectId, setPickerOpen]
+    [abortActiveScan, flushAutosave, pushToast, refreshProjects, replaceProject, setCurrentProjectId, setPickerOpen]
   );
 
   const createProject = useCallback(async (): Promise<string | null> => {
@@ -1625,6 +1648,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('Could not create project', 'error');
       return null;
     }
+    abortActiveScan();
     projectSessionRef.current++;
     replaceProject([page], page.id);
     setPhotos([]);
@@ -1645,7 +1669,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     upsertProjectEntry(record);
     setPickerOpen(false);
     return record.id;
-  }, [flushAutosave, pushToast, replaceProject, setCurrentProjectId, setPickerOpen, upsertProjectEntry]);
+  }, [abortActiveScan, flushAutosave, pushToast, replaceProject, setCurrentProjectId, setPickerOpen, upsertProjectEntry]);
 
   const createExampleProject = useCallback(async (): Promise<string | null> => {
     try {
@@ -1695,6 +1719,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
       };
       await writeProjectRecordApi(record);
+      abortActiveScan();
       projectSessionRef.current++;
       replaceProject([page], page.id);
       setPhotos(res.photos);
@@ -1721,7 +1746,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } finally {
       setLoadingLibrary(false);
     }
-  }, [flushAutosave, pushToast, replaceProject, setCurrentProjectId, setPickerOpen, settings.defaultCoverLock, upsertProjectEntry]);
+  }, [abortActiveScan, flushAutosave, pushToast, replaceProject, setCurrentProjectId, setPickerOpen, settings.defaultCoverLock, upsertProjectEntry]);
 
   const duplicateProject = useCallback(
     async (id: string): Promise<string | null> => {
@@ -2075,6 +2100,100 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     },
     []
+  );
+
+  const clearScanErrors = useCallback(() => {
+    setScanErrors([]);
+  }, []);
+
+  const cancelFolderScan = useCallback(() => {
+    const id = activeScanIdRef.current;
+    if (!id) return;
+    setScanProgress((prev) => (prev && prev.scanId === id ? { ...prev, cancelled: true } : prev));
+    void cancelScanApi(id);
+  }, []);
+
+  const startFolderScan = useCallback(
+    async (folder: string, recursive: boolean, append: boolean): Promise<boolean> => {
+      const prevId = activeScanIdRef.current;
+      if (prevId) void cancelScanApi(prevId);
+
+      const scanId = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const session = projectSessionRef.current;
+      activeScanIdRef.current = scanId;
+      let firstBatch = true;
+      let streamedAny = false;
+
+      setLoadingLibrary(true);
+      setScanErrors([]);
+      setScanProgress({
+        scanId,
+        phase: 'discovering',
+        discovered: 0,
+        processed: 0,
+        total: 0,
+        currentFile: '',
+        cancelled: false,
+      });
+
+      try {
+        const res = await scanFolderStreamApi(folder, recursive, {
+          scanId,
+          onProgress: (ev) => {
+            if (activeScanIdRef.current === scanId && projectSessionRef.current === session) {
+              setScanProgress(ev);
+            }
+          },
+          onBatch: (ev) => {
+            if (activeScanIdRef.current !== scanId || projectSessionRef.current !== session || ev.photos.length === 0) return;
+            streamedAny = true;
+            if (!append && firstBatch) {
+              firstBatch = false;
+              setLibrary(ev.photos, [{ path: folder, recursive }], false);
+            } else {
+              firstBatch = false;
+              setLibrary(ev.photos, undefined, true);
+            }
+          },
+        });
+        if (activeScanIdRef.current !== scanId || projectSessionRef.current !== session) return false;
+        if (res.errors && res.errors.length > 0) {
+          setScanErrors(res.errors);
+        }
+        if (res.cancelled) {
+          if (streamedAny || res.photos.length > 0) {
+            setLibrary(res.photos, [{ path: res.folder, recursive: res.recursive }], append);
+          }
+          pushToast(
+            res.photos.length > 0
+              ? `Scan cancelled (${res.photos.length} loaded)`
+              : 'Scan cancelled',
+            'info'
+          );
+        } else {
+          setLibrary(res.photos, [{ path: res.folder, recursive: res.recursive }], append);
+          pushToast(`Loaded ${res.photos.length} photo${res.photos.length === 1 ? '' : 's'}`, 'success');
+          if (res.errors.length > 0) {
+            pushToast(`Skipped ${res.errors.length} unreadable file${res.errors.length === 1 ? '' : 's'}`, 'warn');
+          } else if (res.skipped > 0) {
+            pushToast(`Skipped ${res.skipped} unreadable file${res.skipped === 1 ? '' : 's'}`, 'warn');
+          }
+        }
+        return true;
+      } catch (err) {
+        if (activeScanIdRef.current === scanId && projectSessionRef.current === session) {
+          pushToast(err instanceof Error ? err.message : 'Scan failed', 'error');
+        }
+        return false;
+      } finally {
+        if (activeScanIdRef.current === scanId && projectSessionRef.current === session) {
+          activeScanIdRef.current = null;
+          setScanProgress(null);
+          setLoadingLibrary(false);
+        }
+      }
+    },
+    [pushToast, setLibrary]
   );
 
   const updatePhotoItem = useCallback((updated: PhotoItem) => {
@@ -3306,6 +3425,11 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     missingPhotos,
     loadingLibrary,
     setLoadingLibrary,
+    scanProgress,
+    scanErrors,
+    clearScanErrors,
+    startFolderScan,
+    cancelFolderScan,
     selectedPhotoIds,
     photoSelectionMode,
     setSelectedPhotoIds,

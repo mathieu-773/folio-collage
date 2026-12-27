@@ -121,12 +121,34 @@ function buildProjectFile(payload: {
 }
 
 
+export interface ScanErrorItem {
+  file: string;
+  error: string;
+}
+
 export interface ScanResponse {
   folder: string;
   recursive: boolean;
   photos: PhotoItem[];
   skipped: number;
-  errors: Array<{ file: string; error: string }>;
+  errors: ScanErrorItem[];
+  cancelled?: boolean;
+}
+
+export interface ScanProgressEvent {
+  scanId: string;
+  phase: 'discovering' | 'scanning' | 'done';
+  discovered: number;
+  processed: number;
+  total: number;
+  currentFile: string;
+  cancelled: boolean;
+}
+
+export interface ScanBatchEvent {
+  scanId: string;
+  photos: PhotoItem[];
+  cacheDir: string;
 }
 
 export interface DirectoryListing {
@@ -174,6 +196,51 @@ export async function scanFolderApi(folder: string, recursive: boolean): Promise
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Failed to scan folder');
   return data;
+}
+
+export async function cancelScanApi(scanId: string): Promise<void> {
+  if (!isTauri || !scanId) return;
+  try {
+    await invoke('cancel_scan', { scanId });
+  } catch {
+    // ignore if scan already finished
+  }
+}
+
+export async function scanFolderStreamApi(
+  folder: string,
+  recursive: boolean,
+  opts: {
+    scanId: string;
+    onProgress?: (ev: ScanProgressEvent) => void;
+    onBatch?: (ev: ScanBatchEvent) => void;
+  }
+): Promise<ScanResponse> {
+  if (!isTauri) {
+    return scanFolderApi(folder, recursive);
+  }
+  const { listen } = await import('@tauri-apps/api/event');
+  const unProgress = await listen<ScanProgressEvent>('scan:progress', (e) => {
+    if (e.payload.scanId === opts.scanId) opts.onProgress?.(e.payload);
+  });
+  const unBatch = await listen<ScanBatchEvent>('scan:batch', (e) => {
+    if (e.payload.scanId === opts.scanId) {
+      setCacheDir(e.payload.cacheDir);
+      opts.onBatch?.(e.payload);
+    }
+  });
+  try {
+    const data = await invoke<ScanResponse & { cacheDir?: string }>('scan_folder', {
+      folder,
+      recursive,
+      scanId: opts.scanId,
+    });
+    setCacheDir(data.cacheDir);
+    return data;
+  } finally {
+    unProgress();
+    unBatch();
+  }
 }
 
 export async function loadSamplePhotosApi(): Promise<ScanResponse> {

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Check,
@@ -21,6 +21,12 @@ import { getImageUrl, loadSamplePhotosApi, uploadPhotosApi } from '../api/client
 import { useCollage } from '../state/store';
 import { consumeDragClickSuppression, startPointerDrag } from '../state/pointerDrag';
 import { EASE_OUT, prefersReducedMotion } from '../state/motion';
+import {
+  TRAY_GROUP_H,
+  activeStickyGroupRow,
+  buildVirtualTrayLayout,
+  sliceVisibleRows,
+} from '../state/trayVirtual';
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -64,6 +70,10 @@ export const MediaTray: React.FC = () => {
     setLibrary,
     loadingLibrary,
     setLoadingLibrary,
+    scanProgress,
+    scanErrors,
+    clearScanErrors,
+    cancelFolderScan,
     pushToast,
     setContextMenu,
     selectedFrameId,
@@ -88,7 +98,49 @@ export const MediaTray: React.FC = () => {
 
   const [dragOver, setDragOver] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [scanErrorsOpen, setScanErrorsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const panelScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [trayViewport, setTrayViewport] = useState({ width: ui.trayWidth || 300, height: 600 });
+  const deferredSearch = useDeferredValue(filters.search);
+
+  useEffect(() => {
+    if (scanErrors.length === 0) setScanErrorsOpen(false);
+  }, [scanErrors.length]);
+
+  useEffect(() => {
+    const el = panelScrollRef.current;
+    if (!el) return;
+    const update = () => {
+      setTrayViewport((prev) => {
+        const width = el.clientWidth || ui.trayWidth || 300;
+        const height = el.clientHeight || 600;
+        if (prev.width === width && prev.height === height) return prev;
+        return { width, height };
+      });
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ui.trayWidth, ui.leftCollapsed]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
+
+  const handlePanelScroll = () => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      setScrollTop(panelScrollRef.current?.scrollTop ?? 0);
+    });
+  };
 
   const availableYears = useMemo(() => {
     const yrs = new Set<string>();
@@ -113,6 +165,7 @@ export const MediaTray: React.FC = () => {
   }, [filters]);
 
   const filteredPhotos = useMemo(() => {
+    const q = deferredSearch.trim();
     const list: Array<{ photo: PhotoItem; score: number }> = [];
     for (const p of photos) {
       const used = usageCounts[p.id] || 0;
@@ -159,9 +212,9 @@ export const MediaTray: React.FC = () => {
         if (dayStr > filters.dateTo) continue;
       }
 
-      if (filters.search.trim()) {
+      if (q) {
         const hay = `${p.subfolder ? `${p.subfolder}/` : ''}${p.filename}`;
-        const m = fuzzyMatch(filters.search, hay);
+        const m = fuzzyMatch(q, hay);
         if (!m.matches) continue;
         list.push({ photo: p, score: m.score });
       } else {
@@ -170,7 +223,7 @@ export const MediaTray: React.FC = () => {
     }
 
     list.sort((a, b) => {
-      if (filters.search.trim() && Math.abs(b.score - a.score) > 5) {
+      if (q && Math.abs(b.score - a.score) > 5) {
         return b.score - a.score;
       }
       const pa = a.photo;
@@ -195,7 +248,7 @@ export const MediaTray: React.FC = () => {
     });
 
     return list.map((x) => x.photo);
-  }, [filters, photos, usageCounts]);
+  }, [deferredSearch, filters, photos, usageCounts]);
 
   const groups = useMemo<PhotoGroup[]>(() => {
     if (filters.groupBy === 'none') {
@@ -240,6 +293,47 @@ export const MediaTray: React.FC = () => {
     return out;
   }, [groups, collapsedGroups]);
 
+  const virtualize = filteredPhotos.length > 80;
+
+  const virtualLayout = useMemo(() => {
+    if (!virtualize) return null;
+    return buildVirtualTrayLayout(
+      groups.map((grp) => ({
+        key: grp.key,
+        year: grp.year,
+        label: grp.label,
+        photos: grp.photos,
+        collapsed: Boolean(collapsedGroups[grp.key]),
+      })),
+      trayViewport.width,
+      filters.groupBy !== 'none'
+    );
+  }, [virtualize, groups, collapsedGroups, trayViewport.width, filters.groupBy]);
+
+  const maxScrollTop = virtualLayout ? Math.max(0, virtualLayout.totalHeight - trayViewport.height) : 0;
+  const effectiveScrollTop = Math.min(scrollTop, maxScrollTop);
+
+  useEffect(() => {
+    const el = panelScrollRef.current;
+    if (!el || !virtualLayout) return;
+    if (el.scrollTop > maxScrollTop) {
+      el.scrollTop = maxScrollTop;
+    }
+    if (scrollTop > maxScrollTop) {
+      setScrollTop(el.scrollTop);
+    }
+  }, [virtualLayout, maxScrollTop, scrollTop]);
+
+  const virtualRows = useMemo(() => {
+    if (!virtualLayout) return [];
+    return sliceVisibleRows(virtualLayout.rows, effectiveScrollTop, trayViewport.height, 600);
+  }, [virtualLayout, effectiveScrollTop, trayViewport.height]);
+
+  const stickyGroup = useMemo(() => {
+    if (!virtualLayout || filters.groupBy === 'none') return null;
+    return activeStickyGroupRow(virtualLayout.rows, effectiveScrollTop);
+  }, [virtualLayout, filters.groupBy, effectiveScrollTop]);
+
   useEffect(() => {
     setVisibleTrayPhotoIds(visiblePhotos.map((p) => p.id));
   }, [visiblePhotos, setVisibleTrayPhotoIds]);
@@ -247,8 +341,12 @@ export const MediaTray: React.FC = () => {
   // Tray filter FLIP: visible cards glide to their new grid slots instead
   // of reshuffling instantly. Capped to ~60 cards, transform-only.
   const prevCardRectsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
-  const visibleKey = visiblePhotos.map((p) => p.id).join(',');
+  const visibleKey = virtualize ? '' : visiblePhotos.map((p) => p.id).join(',');
   useLayoutEffect(() => {
+    if (virtualize) {
+      prevCardRectsRef.current = new Map();
+      return;
+    }
     const cards = Array.from(
       document.querySelectorAll<HTMLElement>('#media-tray-panel .photo-card[data-photo-id]')
     ).slice(0, 60);
@@ -273,7 +371,7 @@ export const MediaTray: React.FC = () => {
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleKey]);
+  }, [visibleKey, virtualize]);
 
   const selectedPhotoSet = useMemo(() => new Set(selectedPhotoIds), [selectedPhotoIds]);
 
@@ -349,11 +447,172 @@ export const MediaTray: React.FC = () => {
 
   useEffect(() => {
     if (activeZone !== 'tray' || !focusedPhotoId) return;
+    if (virtualLayout) {
+      const offset = virtualLayout.photoOffsets.get(focusedPhotoId);
+      const el = panelScrollRef.current;
+      if (offset !== undefined && el) {
+        const headerPad = filters.groupBy !== 'none' ? TRAY_GROUP_H + 8 : 8;
+        const rowBottom = offset + 180;
+        if (offset < el.scrollTop + headerPad) {
+          el.scrollTop = Math.max(0, offset - headerPad);
+          setScrollTop(el.scrollTop);
+        } else if (rowBottom > el.scrollTop + el.clientHeight) {
+          el.scrollTop = Math.max(0, rowBottom - el.clientHeight);
+          setScrollTop(el.scrollTop);
+        }
+      }
+      return;
+    }
     document.querySelector(`[data-photo-id="${focusedPhotoId}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [activeZone, focusedPhotoId]);
+  }, [activeZone, focusedPhotoId, virtualLayout, filters.groupBy]);
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const renderPhotoCard = (photo: PhotoItem) => {
+    const usedCount = usageCounts[photo.id] || 0;
+    const isSelected = photoSelectionMode !== 'none' && selectedPhotoSet.has(photo.id);
+    const isFocused = activeZone === 'tray' && focusedPhotoId === photo.id;
+    const isSpecialFormat =
+      photo.format === 'heic' || photo.format === 'heif' || photo.format === 'png' || photo.format === 'webp';
+    return (
+      <div
+        key={photo.id}
+        className={`photo-card ${isSelected ? 'selected' : ''} ${isFocused ? 'tray-focused' : ''}`}
+        data-photo-id={photo.id}
+        data-filename={photo.filename}
+        data-used={usedCount > 0 ? 'true' : 'false'}
+        data-selected={isSelected ? 'true' : 'false'}
+        onClick={(e) => handlePhotoClick(e, photo)}
+        onPointerDown={(e) => {
+          if (e.button === 0 && !photo.missing && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+            if (isSelected && selectedPhotoIds.length > 1) {
+              const validIds = selectedPhotoIds.filter((id) =>
+                photos.some((p) => p.id === id && !p.missing)
+              );
+              if (validIds.length > 1) {
+                startPointerDrag(
+                  {
+                    kind: 'photos',
+                    id: validIds[0],
+                    ids: validIds,
+                    label: `${validIds.length} photos`,
+                    thumbUrls: validIds.slice(0, 3).map((id) => getImageUrl(id, 'thumb')),
+                  },
+                  e.nativeEvent
+                );
+                return;
+              }
+            }
+            startPointerDrag({ kind: 'photo', id: photo.id, label: photo.filename, thumbUrls: [getImageUrl(photo.id, 'thumb')] }, e.nativeEvent);
+          }
+        }}
+        onDoubleClick={() => {
+          if (photo.missing) return;
+          if (selectedFrameId) {
+            placePhotoInFrame(selectedFrameId, photo.id);
+          } else {
+            addFrameWithPhoto(photo.id);
+          }
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (!selectedPhotoSet.has(photo.id)) {
+            trayAnchorPhotoIdRef.current = photo.id;
+            setFocusedPhotoId(photo.id);
+          }
+          setContextMenu({
+            kind: 'photo',
+            x: e.clientX,
+            y: e.clientY,
+            photoId: photo.id,
+          });
+        }}
+        title={`${photo.filename}\n${photo.width}×${photo.height} px • ${photo.orientationType}${
+          photo.dateSource === 'file'
+            ? ' • Date from file mtime'
+            : photo.dateSource === 'filename'
+              ? ' • Date from filename (no EXIF date)'
+              : ''
+        }${photo.hasEmbeddedProfile ? ' • Color-managed sRGB' : ''}`}
+      >
+        <div className="photo-thumb-wrap">
+          {photoSelectionMode !== 'none' && (
+            <span
+              className={`photo-select-badge ${isSelected ? 'checked' : 'unchecked'}`}
+              aria-label={isSelected ? 'Selected' : 'Not selected'}
+            >
+              {isSelected && <Check size={11} strokeWidth={3} />}
+            </span>
+          )}
+          {photo.missing ? (
+            <div className="photo-missing-box">
+              <ImageOff size={18} />
+              <span>Missing</span>
+            </div>
+          ) : (
+            <img
+              className="photo-thumb"
+              src={getImageUrl(photo.id, 'thumb')}
+              alt={photo.filename}
+              loading="lazy"
+              draggable={false}
+            />
+          )}
+
+          {isSpecialFormat && !photo.missing && (
+            <span className="photo-format-pill">{photo.format}</span>
+          )}
+
+          {/* Required visual spec: semi-transparent white film + large centered checkmark when selected/used */}
+          {usedCount > 0 && !photo.missing && (
+            <div className="photo-used-overlay" aria-label={`Used ${usedCount} times`}>
+              <div className="photo-used-check">
+                <Check size={24} strokeWidth={3} />
+              </div>
+            </div>
+          )}
+          {usedCount > 0 && (
+            <span className="photo-used-count">Used {usedCount}×</span>
+          )}
+        </div>
+
+        <div className="photo-meta">
+          <div className="photo-meta-row">
+            <span className="photo-filename">{photo.filename}</span>
+            {photo.rating > 0 ? (
+              <span key={photo.rating} className="photo-stars" title={`${photo.rating} stars`}>
+                <Star size={10} fill="currentColor" stroke="none" />
+                {photo.rating}
+              </span>
+            ) : (
+              <span style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>—</span>
+            )}
+          </div>
+          <div className="photo-meta-row">
+            <span className="photo-date">
+              {formatShortDate(photo.captureDate)}
+              {photo.dateSource !== 'exif' && (
+                <span
+                  className="photo-date-fallback"
+                  title={
+                    photo.dateSource === 'filename'
+                      ? 'Date inferred from filename (no EXIF date)'
+                      : 'Date inferred from file modification time (no EXIF date)'
+                  }
+                >
+                  <CalendarClock size={10} />
+                </span>
+              )}
+            </span>
+            <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
+              {photo.orientationType[0].toUpperCase()}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   let lastYearRendered = '';
@@ -531,6 +790,80 @@ export const MediaTray: React.FC = () => {
           )}
         </div>
       </div>
+
+      {scanProgress !== null && (
+        <div id="tray-scan-banner" className="tray-scan-banner" role="status" aria-live="polite">
+          <div className="tray-scan-banner-top">
+            <span className="tray-scan-banner-text" title={scanProgress.currentFile || undefined}>
+              {scanProgress.phase === 'discovering'
+                ? `Finding photos (${scanProgress.discovered})…`
+                : scanProgress.total > 0
+                  ? `Scanning ${scanProgress.processed} / ${scanProgress.total}${scanProgress.currentFile ? ` · ${scanProgress.currentFile}` : ''}`
+                  : `Scanning ${scanProgress.processed}${scanProgress.currentFile ? ` · ${scanProgress.currentFile}` : ''}`}
+            </span>
+            <button
+              id="btn-cancel-scan"
+              className="btn btn-sm btn-ghost"
+              style={{ height: 22, padding: '0 7px', fontSize: 'var(--text-label)' }}
+              disabled={scanProgress.cancelled}
+              onClick={cancelFolderScan}
+            >
+              {scanProgress.cancelled ? 'Stopping…' : 'Cancel'}
+            </button>
+          </div>
+          <div className="tray-scan-progress-track">
+            <div
+              className={`tray-scan-progress-fill ${scanProgress.phase === 'discovering' || scanProgress.total === 0 ? 'indeterminate' : ''}`}
+              style={
+                scanProgress.phase !== 'discovering' && scanProgress.total > 0
+                  ? { width: `${Math.min(100, Math.round((scanProgress.processed / scanProgress.total) * 100))}%` }
+                  : undefined
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {scanErrors.length > 0 && (
+        <div id="tray-error-pill" className="tray-error-pill" role="alert">
+          <div className="tray-error-pill-bar">
+            <button
+              id="btn-toggle-scan-errors"
+              type="button"
+              className="tray-error-pill-toggle"
+              aria-expanded={scanErrorsOpen}
+              onClick={() => setScanErrorsOpen((v) => !v)}
+            >
+              {scanErrorsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <span>
+                {scanErrors.length} unreadable file{scanErrors.length === 1 ? '' : 's'} · Details
+              </span>
+            </button>
+            <button
+              id="btn-dismiss-scan-errors"
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              style={{ width: 20, height: 20 }}
+              aria-label="Dismiss unreadable files warning"
+              onClick={() => {
+                setScanErrorsOpen(false);
+                clearScanErrors();
+              }}
+            >
+              <X size={12} />
+            </button>
+          </div>
+          {scanErrorsOpen && (
+            <div className="tray-error-list mono">
+              {scanErrors.map((err, i) => (
+                <div key={`${err.file}-${i}`} className="tray-error-item">
+                  {err.file}: {err.error}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {ui.filterDrawerOpen && (
         <div id="media-filter-drawer" className="filter-drawer">
@@ -718,8 +1051,8 @@ export const MediaTray: React.FC = () => {
         </div>
       )}
 
-      <div className="panel-scroll">
-        {loadingLibrary && photos.length === 0 ? (
+      <div ref={panelScrollRef} className="panel-scroll" onScroll={handlePanelScroll}>
+        {loadingLibrary && photos.length === 0 && !scanProgress ? (
           <div className="tray-drop-hint">
             <span>Scanning photos & metadata…</span>
           </div>
@@ -741,6 +1074,70 @@ export const MediaTray: React.FC = () => {
               Clear filters
             </button>
           </div>
+        ) : virtualLayout ? (
+          <>
+            {stickyGroup && (
+              <div
+                className="tray-group-header tray-virtual-sticky"
+                style={{ height: TRAY_GROUP_H, marginBottom: -TRAY_GROUP_H }}
+                onClick={() => toggleGroup(stickyGroup.groupKey)}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  {stickyGroup.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                  {stickyGroup.label}
+                </span>
+                <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 'var(--text-micro)' }}>
+                  {stickyGroup.count}
+                </span>
+              </div>
+            )}
+            <div className="tray-virtual-root" style={{ height: virtualLayout.totalHeight }}>
+              {virtualRows.map((row) => {
+                if (row.kind === 'year') {
+                  return (
+                    <div
+                      key={row.key}
+                      className="tray-year-label tray-virtual-row"
+                      style={{ top: row.y, height: row.height }}
+                    >
+                      {row.year}
+                    </div>
+                  );
+                }
+                if (row.kind === 'group') {
+                  return (
+                    <div
+                      key={row.key}
+                      className="tray-group-header tray-virtual-row"
+                      style={{ top: row.y, height: row.height, position: 'absolute' }}
+                      onClick={() => toggleGroup(row.groupKey)}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        {row.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                        {row.label}
+                      </span>
+                      <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 'var(--text-micro)' }}>
+                        {row.count}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={row.key}
+                    className="tray-virtual-row tray-virtual-grid"
+                    style={{
+                      top: row.y,
+                      height: row.height,
+                      gridTemplateColumns: `repeat(${virtualLayout.cols}, minmax(0, 1fr))`,
+                    }}
+                  >
+                    {row.photos.map(renderPhotoCard)}
+                  </div>
+                );
+              })}
+            </div>
+          </>
         ) : (
           groups.map((grp) => {
             const showYear = Boolean(grp.year && grp.year !== lastYearRendered);
@@ -762,150 +1159,7 @@ export const MediaTray: React.FC = () => {
                 )}
                 {!isCollapsed && (
                   <div className="tray-grid">
-                    {grp.photos.map((photo) => {
-                      const usedCount = usageCounts[photo.id] || 0;
-                      const isSelected = photoSelectionMode !== 'none' && selectedPhotoSet.has(photo.id);
-                      const isFocused = activeZone === 'tray' && focusedPhotoId === photo.id;
-                      const isSpecialFormat =
-                        photo.format === 'heic' || photo.format === 'heif' || photo.format === 'png' || photo.format === 'webp';
-                      return (
-                        <div
-                          key={photo.id}
-                          className={`photo-card ${isSelected ? 'selected' : ''} ${isFocused ? 'tray-focused' : ''}`}
-                          data-photo-id={photo.id}
-                          data-filename={photo.filename}
-                          data-used={usedCount > 0 ? 'true' : 'false'}
-                          data-selected={isSelected ? 'true' : 'false'}
-                          onClick={(e) => handlePhotoClick(e, photo)}
-                          onPointerDown={(e) => {
-                            if (e.button === 0 && !photo.missing && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-                              if (isSelected && selectedPhotoIds.length > 1) {
-                                const validIds = selectedPhotoIds.filter((id) =>
-                                  photos.some((p) => p.id === id && !p.missing)
-                                );
-                                if (validIds.length > 1) {
-                                  startPointerDrag(
-                                    {
-                                      kind: 'photos',
-                                      id: validIds[0],
-                                      ids: validIds,
-                                      label: `${validIds.length} photos`,
-                                      thumbUrls: validIds.slice(0, 3).map((id) => getImageUrl(id, 'thumb')),
-                                    },
-                                    e.nativeEvent
-                                  );
-                                  return;
-                                }
-                              }
-                              startPointerDrag({ kind: 'photo', id: photo.id, label: photo.filename, thumbUrls: [getImageUrl(photo.id, 'thumb')] }, e.nativeEvent);
-                            }
-                          }}
-                          onDoubleClick={() => {
-                            if (photo.missing) return;
-                            if (selectedFrameId) {
-                              placePhotoInFrame(selectedFrameId, photo.id);
-                            } else {
-                              addFrameWithPhoto(photo.id);
-                            }
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            if (!selectedPhotoSet.has(photo.id)) {
-                              trayAnchorPhotoIdRef.current = photo.id;
-                              setFocusedPhotoId(photo.id);
-                            }
-                            setContextMenu({
-                              kind: 'photo',
-                              x: e.clientX,
-                              y: e.clientY,
-                              photoId: photo.id,
-                            });
-                          }}
-                          title={`${photo.filename}\n${photo.width}×${photo.height} px • ${photo.orientationType}${
-                            photo.dateSource === 'file'
-                              ? ' • Date from file mtime'
-                              : photo.dateSource === 'filename'
-                                ? ' • Date from filename (no EXIF date)'
-                                : ''
-                          }${photo.hasEmbeddedProfile ? ' • Color-managed sRGB' : ''}`}
-                        >
-                          <div className="photo-thumb-wrap">
-                            {photoSelectionMode !== 'none' && (
-                              <span
-                                className={`photo-select-badge ${isSelected ? 'checked' : 'unchecked'}`}
-                                aria-label={isSelected ? 'Selected' : 'Not selected'}
-                              >
-                                {isSelected && <Check size={11} strokeWidth={3} />}
-                              </span>
-                            )}
-                            {photo.missing ? (
-                              <div className="photo-missing-box">
-                                <ImageOff size={18} />
-                                <span>Missing</span>
-                              </div>
-                            ) : (
-                              <img
-                                className="photo-thumb"
-                                src={getImageUrl(photo.id, 'thumb')}
-                                alt={photo.filename}
-                                loading="lazy"
-                                draggable={false}
-                              />
-                            )}
-
-                            {isSpecialFormat && !photo.missing && (
-                              <span className="photo-format-pill">{photo.format}</span>
-                            )}
-
-                            {/* Required visual spec: semi-transparent white film + large centered checkmark when selected/used */}
-                            {usedCount > 0 && !photo.missing && (
-                              <div className="photo-used-overlay" aria-label={`Used ${usedCount} times`}>
-                                <div className="photo-used-check">
-                                  <Check size={24} strokeWidth={3} />
-                                </div>
-                              </div>
-                            )}
-                            {usedCount > 0 && (
-                              <span className="photo-used-count">Used {usedCount}×</span>
-                            )}
-                          </div>
-
-                          <div className="photo-meta">
-                            <div className="photo-meta-row">
-                              <span className="photo-filename">{photo.filename}</span>
-                              {photo.rating > 0 ? (
-                                <span key={photo.rating} className="photo-stars" title={`${photo.rating} stars`}>
-                                  <Star size={10} fill="currentColor" stroke="none" />
-                                  {photo.rating}
-                                </span>
-                              ) : (
-                                <span style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>—</span>
-                              )}
-                            </div>
-                            <div className="photo-meta-row">
-                              <span className="photo-date">
-                                {formatShortDate(photo.captureDate)}
-                                {photo.dateSource !== 'exif' && (
-                                  <span
-                                    className="photo-date-fallback"
-                                    title={
-                                      photo.dateSource === 'filename'
-                                        ? 'Date inferred from filename (no EXIF date)'
-                                        : 'Date inferred from file modification time (no EXIF date)'
-                                    }
-                                  >
-                                    <CalendarClock size={10} />
-                                  </span>
-                                )}
-                              </span>
-                              <span className="mono" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
-                                {photo.orientationType[0].toUpperCase()}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {grp.photos.map(renderPhotoCard)}
                   </div>
                 )}
               </div>

@@ -1,16 +1,54 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUp, Folder, FolderOpen, Sparkles, X } from 'lucide-react';
-import { isTauri, listFs, loadSamplePhotosApi, pickFolder, scanFolderApi, type DirectoryListing } from '../../api/client';
+import { isTauri, listFs, loadSamplePhotosApi, pickFolder, type DirectoryListing } from '../../api/client';
 import { useCollage } from '../../state/store';
 
+const RECURSIVE_PREF_KEY = 'folio_import_recursive';
+const APPEND_PREF_KEY = 'folio_import_append';
+
+function readBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  try {
+    localStorage.setItem(key, value ? 'true' : 'false');
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export const FolderBrowserModal: React.FC = () => {
-  const { activeModal, setActiveModal, setLibrary, setLoadingLibrary, pushToast } = useCollage();
+  const { activeModal, setActiveModal, setLibrary, setLoadingLibrary, startFolderScan, pushToast } = useCollage();
   const [listing, setListing] = useState<DirectoryListing | null>(null);
   const [manualPath, setManualPath] = useState('');
-  const [recursive, setRecursive] = useState(true);
-  const [append, setAppend] = useState(false);
+  const [pickedFolder, setPickedFolder] = useState<string | null>(null);
+  const [recursive, setRecursive] = useState(() => readBoolPref(RECURSIVE_PREF_KEY, true));
+  const [append, setAppend] = useState(() => readBoolPref(APPEND_PREF_KEY, false));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const toggleRecursive = () => {
+    setRecursive((prev) => {
+      const next = !prev;
+      writeBoolPref(RECURSIVE_PREF_KEY, next);
+      return next;
+    });
+  };
+
+  const toggleAppend = () => {
+    setAppend((prev) => {
+      const next = !prev;
+      writeBoolPref(APPEND_PREF_KEY, next);
+      return next;
+    });
+  };
 
   const loadDir = async (target?: string) => {
     setError(null);
@@ -24,45 +62,58 @@ export const FolderBrowserModal: React.FC = () => {
   };
 
   useEffect(() => {
-    if (activeModal === 'folder') {
-      if (isTauri) {
-        // Native folder dialog instead of the in-app browser.
-        void (async () => {
+    if (activeModal !== 'folder') {
+      setPickedFolder(null);
+      setError(null);
+      return;
+    }
+    if (isTauri) {
+      // Open native folder picker first; show confirmation modal only after a folder is chosen.
+      let cancelled = false;
+      setPickedFolder(null);
+      setError(null);
+      void (async () => {
+        try {
           const folder = await pickFolder();
+          if (cancelled) return;
           if (folder) {
+            setPickedFolder(folder);
             setManualPath(folder);
-            await handleScan(folder);
           } else {
             setActiveModal(null);
           }
-        })();
-      } else {
-        void loadDir();
-      }
+        } catch {
+          if (!cancelled) setActiveModal(null);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
+    void loadDir();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeModal]);
 
   if (activeModal !== 'folder') return null;
+  if (isTauri && !pickedFolder) return null;
 
-  const handleScan = async (targetPath: string) => {
-    setBusy(true);
-    setError(null);
-    setLoadingLibrary(true);
+  const handleChangeFolder = async () => {
     try {
-      const res = await scanFolderApi(targetPath, recursive);
-      setLibrary(res.photos, [{ path: res.folder, recursive: res.recursive }], append);
-      pushToast(`Loaded ${res.photos.length} photo${res.photos.length === 1 ? '' : 's'}`, 'success');
-      if (res.skipped > 0) {
-        pushToast(`Skipped ${res.skipped} unreadable file(s)`, 'warn');
+      const folder = await pickFolder();
+      if (folder) {
+        setPickedFolder(folder);
+        setManualPath(folder);
+        setError(null);
       }
-      setActiveModal(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Scan failed');
-    } finally {
-      setBusy(false);
-      setLoadingLibrary(false);
+      setError(err instanceof Error ? err.message : 'Unable to open folder dialog');
     }
+  };
+
+  const handleConfirmImport = (targetPath: string) => {
+    if (!targetPath) return;
+    setActiveModal(null);
+    void startFolderScan(targetPath, recursive, append);
   };
 
   const handleSample = async () => {
@@ -80,6 +131,88 @@ export const FolderBrowserModal: React.FC = () => {
       setLoadingLibrary(false);
     }
   };
+
+  if (isTauri) {
+    return (
+      <div className="modal-backdrop" onClick={() => setActiveModal(null)}>
+        <div
+          className="modal"
+          style={{ maxWidth: 440 }}
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-label="Import Photo Folder"
+        >
+          <div className="modal-header">
+            <h3 className="modal-title">
+              <FolderOpen size={17} />
+              Import Photo Folder
+            </h3>
+            <button className="btn btn-ghost btn-icon btn-sm" onClick={() => setActiveModal(null)} aria-label="Close">
+              <X size={15} />
+            </button>
+          </div>
+
+          <div className="modal-body">
+            <div className="folder-picked-row">
+              <Folder size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
+              <span className="mono folder-picked-path" title={pickedFolder ?? ''}>
+                {pickedFolder}
+              </span>
+              <button
+                id="btn-change-picked-folder"
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleChangeFolder()}
+              >
+                Change…
+              </button>
+            </div>
+
+            {error && <div className="callout danger">{error}</div>}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label className="toggle-row">
+                <span>Include subfolders</span>
+                <button
+                  id="toggle-recursive-scan"
+                  type="button"
+                  role="switch"
+                  aria-checked={recursive}
+                  className={`toggle-switch ${recursive ? 'on' : ''}`}
+                  onClick={toggleRecursive}
+                />
+              </label>
+              <label className="toggle-row">
+                <span>Add to existing tray</span>
+                <button
+                  id="toggle-append-scan"
+                  type="button"
+                  role="switch"
+                  aria-checked={append}
+                  className={`toggle-switch ${append ? 'on' : ''}`}
+                  onClick={toggleAppend}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="modal-footer" style={{ justifyContent: 'flex-end' }}>
+            <button className="btn btn-sm" onClick={() => setActiveModal(null)}>
+              Cancel
+            </button>
+            <button
+              id="btn-scan-selected-folder"
+              className="btn btn-sm btn-primary"
+              disabled={!pickedFolder}
+              onClick={() => handleConfirmImport(pickedFolder!)}
+            >
+              Import Folder
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="modal-backdrop" onClick={() => setActiveModal(null)}>
@@ -163,24 +296,25 @@ export const FolderBrowserModal: React.FC = () => {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <label className="toggle-row">
-              <span>Recursively scan subfolders</span>
+              <span>Include subfolders</span>
               <button
                 id="toggle-recursive-scan"
                 type="button"
                 role="switch"
                 aria-checked={recursive}
                 className={`toggle-switch ${recursive ? 'on' : ''}`}
-                onClick={() => setRecursive(!recursive)}
+                onClick={toggleRecursive}
               />
             </label>
             <label className="toggle-row">
-              <span>Append to existing tray (instead of replacing)</span>
+              <span>Add to existing tray</span>
               <button
+                id="toggle-append-scan"
                 type="button"
                 role="switch"
                 aria-checked={append}
                 className={`toggle-switch ${append ? 'on' : ''}`}
-                onClick={() => setAppend(!append)}
+                onClick={toggleAppend}
               />
             </label>
           </div>
@@ -203,9 +337,9 @@ export const FolderBrowserModal: React.FC = () => {
               id="btn-scan-selected-folder"
               className="btn btn-sm btn-primary"
               disabled={busy || !manualPath}
-              onClick={() => void handleScan(manualPath)}
+              onClick={() => handleConfirmImport(manualPath)}
             >
-              {busy ? 'Scanning…' : 'Import Folder'}
+              Import Folder
             </button>
           </div>
         </div>

@@ -472,7 +472,8 @@ export const ProjectPicker: React.FC = () => {
                   const canvas = first?.document.canvas;
                   const isSelected = record.id === selectedId;
                   const isCurrent = record.id === currentProjectId;
-                  const fanPages = pages.slice(0, 5);
+                  const isMulti = pages.length > 1;
+                  const fanPages = isMulti ? pages.slice(1, 5) : [];
                   return (
                     <div
                       key={record.id}
@@ -480,7 +481,7 @@ export const ProjectPicker: React.FC = () => {
                         if (el) cardRefs.current.set(record.id, el);
                         else cardRefs.current.delete(record.id);
                       }}
-                      className={`picker-card ${isSelected ? 'selected' : ''}`}
+                      className={`picker-card ${isSelected ? 'selected' : ''} ${isMulti ? 'is-multi' : ''}`}
                       role="option"
                       aria-selected={isSelected}
                       aria-label={record.title || 'Untitled project'}
@@ -492,14 +493,26 @@ export const ProjectPicker: React.FC = () => {
                       onDoubleClick={() => void openSelected(record.id)}
                     >
                       <div className="picker-card-preview">
-                        <div className="picker-sheet picker-sheet-back-2" aria-hidden="true" />
-                        <div className="picker-sheet picker-sheet-back-1" aria-hidden="true" />
+                        {pages.length >= 3 && (
+                          <div
+                            className="picker-sheet picker-sheet-back-2"
+                            style={{ background: pages[2]?.document.canvas.backgroundColor || undefined }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        {pages.length >= 2 && (
+                          <div
+                            className="picker-sheet picker-sheet-back-1"
+                            style={{ background: pages[1]?.document.canvas.backgroundColor || undefined }}
+                            aria-hidden="true"
+                          />
+                        )}
                         {first ? (
                           <PagePreview page={first} className="picker-card-page" />
                         ) : (
                           <div className="picker-card-page picker-page-empty" aria-hidden="true" />
                         )}
-                        {fanPages.length > 1 && (
+                        {fanPages.length > 0 && (
                           <div className="picker-fan" aria-hidden="true">
                             {fanPages.map((page, i) => (
                               <PagePreview

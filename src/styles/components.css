@@ -570,6 +570,143 @@ input[type='number']::-webkit-outer-spin-button {
   white-space: nowrap;
 }
 
+.folder-picked-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.folder-picked-path {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-label);
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.tray-scan-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  background: var(--bg-panel-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  font-size: var(--text-label);
+  color: var(--text-secondary);
+}
+
+.tray-scan-banner-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tray-scan-banner-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tray-scan-progress-track {
+  height: 3px;
+  border-radius: 99px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.tray-scan-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.tray-scan-progress-fill.indeterminate {
+  width: 38%;
+  animation: exportSlide 900ms var(--ease) infinite;
+}
+
+.tray-error-pill {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(239, 68, 68, 0.08);
+  flex-shrink: 0;
+}
+
+.tray-error-pill-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: var(--text-label);
+  color: var(--text-primary);
+}
+
+.tray-error-pill-toggle {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tray-error-list {
+  max-height: 140px;
+  overflow-y: auto;
+  padding: 0 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-micro);
+  color: var(--text-secondary);
+}
+
+.tray-error-item {
+  word-break: break-all;
+  line-height: 1.35;
+}
+
+.tray-virtual-root {
+  position: relative;
+  width: 100%;
+}
+
+.tray-virtual-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+}
+
+.tray-virtual-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+}
+
+.tray-virtual-grid {
+  display: grid;
+  padding: 0 10px;
+  gap: 8px;
+  align-items: start;
+}
+
 .photo-format-pill {
   position: absolute;
   bottom: 5px;
@@ -1483,7 +1620,7 @@ button { line-height: 1; }
   margin-top: 14px;
 }
 
-/* Cards: stacked-pages look with a real first-page preview */
+/* Cards: single-page stays crisp; multi-page fans extra pages behind front */
 .picker-card {
   position: relative;
   padding: 14px 14px 12px;
@@ -1493,7 +1630,9 @@ button { line-height: 1; }
   cursor: pointer;
   transition: border-color var(--t-fast), box-shadow var(--t-med), transform var(--t-med);
 }
-.picker-card:hover {
+.picker-card:hover,
+.picker-card:focus-visible,
+.picker-card:focus-within {
   z-index: 6;
   transform: translateY(-2px);
   border-color: var(--border-strong);
@@ -1506,6 +1645,8 @@ button { line-height: 1; }
 .picker-card-preview {
   position: relative;
   height: 158px;
+  padding: 10px;
+  overflow: hidden;
   margin-bottom: 11px;
   border-radius: var(--radius-md);
   background: var(--bg-desk);
@@ -1515,22 +1656,30 @@ button { line-height: 1; }
 }
 .picker-sheet {
   position: absolute;
+  z-index: 1;
   left: 50%;
   top: 50%;
-  width: 76%;
-  height: 80%;
-  border: 1px solid var(--border-default);
+  width: 72%;
+  height: 76%;
+  border: 1px solid rgba(0, 0, 0, 0.16);
   border-radius: 3px;
   background: var(--bg-panel-hover);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+  transition: opacity var(--t-med), transform var(--t-med);
 }
 .picker-sheet-back-1 {
   transform: translate(-50%, -50%) rotate(-3deg) translate(-5px, 3px);
-  opacity: 0.75;
+  opacity: 0.9;
 }
 .picker-sheet-back-2 {
   transform: translate(-50%, -50%) rotate(2.6deg) translate(6px, 4px);
-  opacity: 0.5;
+  opacity: 0.78;
+}
+.picker-card.is-multi:hover .picker-sheet,
+.picker-card.is-multi:focus-visible .picker-sheet,
+.picker-card.is-multi:focus-within .picker-sheet,
+.picker-card.is-multi.selected .picker-sheet {
+  opacity: 0;
 }
 .picker-page-preview {
   position: relative;
@@ -1539,14 +1688,18 @@ button { line-height: 1; }
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 .picker-card-page {
-  z-index: 2;
+  z-index: 3;
   width: 78%;
   width: min(84cqw, calc(88cqh * var(--ratio, 1.5)));
-  transition: opacity var(--t-med), transform var(--t-med);
+  opacity: 1;
+  transition: transform var(--t-med);
 }
-.picker-card:hover .picker-card-page {
-  opacity: 0.3;
-  transform: scale(0.96);
+.picker-card.is-multi:hover .picker-card-page,
+.picker-card.is-multi:focus-visible .picker-card-page,
+.picker-card.is-multi:focus-within .picker-card-page,
+.picker-card.is-multi.selected .picker-card-page {
+  opacity: 1;
+  transform: translateX(-16px) translateY(2px) scale(0.9);
 }
 .picker-page-empty {
   background: var(--bg-panel-elevated);
@@ -1565,30 +1718,37 @@ button { line-height: 1; }
   pointer-events: none;
 }
 
-/* Hover card-fan of page previews (transform/opacity only, no layout shift) */
+/* Hover/focus/selected fan of pages[1..4] peeking out behind crisp front page */
 .picker-fan {
   position: absolute;
   inset: 0;
-  z-index: 3;
+  z-index: 2;
   pointer-events: none;
 }
 .picker-fan-page {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 48%;
-  width: min(50cqw, calc(80cqh * var(--ratio, 1.5)));
+  z-index: calc(var(--fan-n) - var(--fan-i));
+  width: 56%;
+  width: min(64cqw, calc(76cqh * var(--ratio, 1.5)));
   opacity: 0;
-  transform: translate(-50%, -50%);
-  transform-origin: 50% 92%;
-  transition: transform 300ms var(--ease), opacity 200ms var(--ease);
+  transform: translate(-50%, -50%) scale(0.92);
+  transform-origin: 50% 90%;
+  transition: transform 280ms var(--ease) 0ms, opacity 180ms var(--ease) 0ms;
 }
-.picker-card:hover .picker-fan-page {
+.picker-card.is-multi:hover .picker-fan-page,
+.picker-card.is-multi:focus-visible .picker-fan-page,
+.picker-card.is-multi:focus-within .picker-fan-page,
+.picker-card.is-multi.selected .picker-fan-page {
   opacity: 1;
+  transition-delay: calc(var(--fan-i) * 25ms);
   transform:
-    translate(-50%, -56%)
-    translateX(calc((var(--fan-i) - (var(--fan-n) - 1) / 2) * 36px))
-    rotate(calc((var(--fan-i) - (var(--fan-n) - 1) / 2) * 9deg));
+    translate(-50%, -50%)
+    translateX(calc((var(--fan-i) + 1) * 13px))
+    translateY(calc((var(--fan-i) + 1) * -2px))
+    rotate(calc((var(--fan-i) + 1) * 3.5deg))
+    scale(0.86);
 }
 
 .picker-current-badge {
@@ -1619,10 +1779,22 @@ button { line-height: 1; }
   pointer-events: none;
 }
 .picker-card:hover .picker-card-open,
+.picker-card:focus-visible .picker-card-open,
+.picker-card:focus-within .picker-card-open,
+.picker-card.selected .picker-card-open,
 .picker-card-open:focus-visible {
   opacity: 1;
   transform: translate(-50%, 0);
   pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .picker-card,
+  .picker-sheet,
+  .picker-card-page,
+  .picker-fan-page,
+  .picker-card-open {
+    transition: none !important;
+  }
 }
 .picker-card-title {
   font-size: var(--text-title);

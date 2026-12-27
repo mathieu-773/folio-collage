@@ -40,6 +40,7 @@ glob, then `chromium`/`google-chrome` on PATH.
 | undo-compose-shuffle-page | compose/shuffle/page-add as single undo entries, exact restore |
 | gutter-reflow | gutter change reflows placed frames, photos preserved |
 | apply-all-locked | apply-to-all overrides custom, locked unchanged |
+| apply-all-spacing | project gutter+margin change: inheriting follows, custom gets new spacing+reflow on apply, locked unchanged, one undo |
 | pages-zone | Pages zone arrows switch live, canvas arrows don't |
 | slider-alignment | template slider thumbs centred on track, filter count label |
 | export-dialog | bundle/project-file exclusivity, used count |

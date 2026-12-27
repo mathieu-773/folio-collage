@@ -632,6 +632,104 @@ groups['apply-all-locked'] = async (check) => {
   await pg.close();
 };
 
+// Apply-to-all with changed project spacing: inheriting pages follow
+// the project change immediately, custom pages keep theirs until
+// Apply, then get the new gutter+margin AND frame reflow; locked
+// pages never change. (Mathieu unsure this worked — explicit proof.)
+groups['apply-all-spacing'] = async (check) => {
+  const spacing = (gutterMm, outerMarginMm) =>
+    ({ gutterMm, outerMarginMm, linkMargins: false });
+  const twoFrames = (a, b) => [
+    frame(a, 0.025, 0.044, 0.469, 0.911, img('ph1')),
+    frame(b, 0.506, 0.044, 0.469, 0.911, img('ph2')),
+  ];
+  const p1 = page('pg1', 'Inheriting', twoFrames('a1', 'a2'));
+  p1.document.canvas = canvas(spacing(4, 8));
+  const p2 = page('pg2', 'Custom', twoFrames('b1', 'b2'));
+  p2.document.canvas = canvas(spacing(12, 20));
+  p2.pageSetupOverride = { spacing: spacing(12, 20) };
+  const p3 = page('pg3', 'Locked', twoFrames('c1', 'c2'));
+  p3.document.canvas = canvas(spacing(12, 20));
+  p3.pageSetupOverride = { spacing: spacing(12, 20) };
+  p3.locked = true;
+  const rec = record({ photos: [photo(1), photo(2)], pages: [p1, p2, p3],
+    extraState: { pageSetup: canvas(spacing(4, 8)) } });
+  const { pg, errors } = await openSeeded(rec);
+  await pg.waitForSelector('.collage-frame'); await sleep(700);
+  const spacingOf = (st, name) => {
+    const p = st.pages.find((x) => x.name === name);
+    return { g: p.document.canvas.gutterMm, m: p.document.canvas.outerMarginMm,
+      override: p.pageSetupOverride ?? null,
+      frameW: p.document.frames[0].w, frameX: p.document.frames[0].x };
+  };
+  // Change project spacing: gutter 4->10, outer margin 8->16.
+  await pg.evaluate(() => document.querySelector('#tab-inspector-project')?.click());
+  await sleep(500);
+  const sliders = await pg.evaluate(() => ({
+    gutter: Boolean(document.querySelector('#canvas-gutter-slider')),
+    margin: Boolean(document.querySelector('#canvas-margin-slider')),
+  }));
+  check('project gutter+margin sliders present', sliders.gutter && sliders.margin,
+    JSON.stringify(sliders));
+  await setRange(pg, '#canvas-gutter-slider', 10);
+  await sleep(400);
+  await setRange(pg, '#canvas-margin-slider', 16);
+  let st = await waitState(pg, (s) =>
+    spacingOf(s, 'Inheriting').g === 10 && spacingOf(s, 'Inheriting').m === 16);
+  check('inheriting page follows project spacing change',
+    spacingOf(st, 'Inheriting').g === 10 && spacingOf(st, 'Inheriting').m === 16,
+    JSON.stringify(spacingOf(st, 'Inheriting')));
+  check('custom page keeps own spacing before apply',
+    spacingOf(st, 'Custom').g === 12 && spacingOf(st, 'Custom').m === 20,
+    JSON.stringify(spacingOf(st, 'Custom')));
+  check('locked page keeps own spacing before apply',
+    spacingOf(st, 'Locked').g === 12 && spacingOf(st, 'Locked').m === 20,
+    JSON.stringify(spacingOf(st, 'Locked')));
+  const customBefore = spacingOf(st, 'Custom');
+  const lockedBefore = spacingOf(st, 'Locked');
+  // Apply to all pages.
+  const clicked = await pg.evaluate(() => {
+    const b = [...document.querySelectorAll('button')]
+      .find((x) => /apply to all pages/i.test(x.textContent));
+    if (b) { b.click(); return true; }
+    return false;
+  });
+  check('apply-all button present', clicked);
+  st = await waitState(pg, (s) =>
+    spacingOf(s, 'Custom').g === 10 && spacingOf(s, 'Custom').m === 16);
+  const customAfter = spacingOf(st, 'Custom');
+  check('custom page gets new gutter+margin on apply',
+    customAfter.g === 10 && customAfter.m === 16, JSON.stringify(customAfter));
+  check('custom override cleared by apply',
+    !customAfter.override?.spacing, JSON.stringify(customAfter.override));
+  check('custom frames reflow to new spacing',
+    Math.abs(customAfter.frameW - customBefore.frameW) > 0.005
+    || Math.abs(customAfter.frameX - customBefore.frameX) > 0.005,
+    `w ${customBefore.frameW.toFixed(4)} -> ${customAfter.frameW.toFixed(4)}, `
+    + `x ${customBefore.frameX.toFixed(4)} -> ${customAfter.frameX.toFixed(4)}`);
+  const lockedAfter = spacingOf(st, 'Locked');
+  check('locked page unchanged by apply (spacing+frames)',
+    lockedAfter.g === 12 && lockedAfter.m === 20
+    && lockedAfter.frameW === lockedBefore.frameW
+    && lockedAfter.frameX === lockedBefore.frameX,
+    JSON.stringify(lockedAfter));
+  check('inheriting page still on project spacing',
+    spacingOf(st, 'Inheriting').g === 10 && spacingOf(st, 'Inheriting').m === 16);
+  // Photos survive reflow on custom page.
+  const customPhotos = st.pages.find((p) => p.name === 'Custom')
+    .document.frames.map((f) => f.image?.photoId);
+  check('custom page photos preserved through reflow',
+    customPhotos.join(',') === 'ph1,ph2', customPhotos.join(','));
+  // One undo restores custom spacing.
+  await ctrl(pg, 'z');
+  st = await waitState(pg, (s) => spacingOf(s, 'Custom').g === 12);
+  check('apply-all is one undo entry (custom spacing back)',
+    spacingOf(st, 'Custom').g === 12 && spacingOf(st, 'Custom').m === 20,
+    JSON.stringify(spacingOf(st, 'Custom')));
+  check('no page errors', errors.length === 0, errors.join(';'));
+  await pg.close();
+};
+
 // Pages zone: arrows/hjkl switch page live, Esc back to Canvas.
 groups['pages-zone'] = async (check) => {
   const mk = (i) => page('pg' + i, 'Page ' + i, [frame('f' + i, 0.1, 0.1, 0.5, 0.5)]);

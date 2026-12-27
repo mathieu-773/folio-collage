@@ -328,6 +328,7 @@ const PageSetupSection: React.FC<{
         <span className="mono">{canvas.outerMarginMm.toFixed(1)} mm</span>
       </div>
       <input
+        id="canvas-margin-slider"
         className="range"
         type="range"
         min={0}

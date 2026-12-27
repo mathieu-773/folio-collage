@@ -7,6 +7,7 @@ import {
   EyeOff,
   FolderOpen,
   ImageOff,
+  Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -222,6 +223,8 @@ export const MediaTray: React.FC = () => {
   const [dragOver, setDragOver] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [scanErrorsOpen, setScanErrorsOpen] = useState(false);
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const importWrapRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -233,6 +236,22 @@ export const MediaTray: React.FC = () => {
   useEffect(() => {
     if (scanErrors.length === 0) setScanErrorsOpen(false);
   }, [scanErrors.length]);
+
+  useEffect(() => {
+    if (!importMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!importWrapRef.current?.contains(e.target as Node)) setImportMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setImportMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [importMenuOpen]);
 
   useEffect(() => {
     const el = panelScrollRef.current;
@@ -639,65 +658,93 @@ export const MediaTray: React.FC = () => {
       aria-label="Media Tray"
     >
       <div className="panel-header">
-        <div className="tray-import-row">
-          <button
-            id="btn-import-folder"
-            className="btn btn-sm"
-            style={{ flex: 1 }}
-            onClick={() => setActiveModal('folder')}
-          >
-            <FolderOpen size={13} />
-            Open Folder
-          </button>
-          <button
-            id="btn-import-files"
-            className="btn btn-sm"
-            title="Import image files (JPG, PNG, WebP, TIFF, HEIC, AVIF)"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload size={13} />
-            Files
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept=".jpg,.jpeg,.png,.webp,.tif,.tiff,.heic,.heif,.avif,image/*"
-            hidden
-            onChange={(e) => {
-              if (e.target.files) void handleImportFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </div>
+        <div className="tray-search-row">
+          <div className="input-with-icon tray-search">
+            <Search size={13} />
+            <input
+              id="media-search-input"
+              ref={searchInputRef}
+              className="input"
+              placeholder="Search photos, folders, months… (/)"
+              value={filters.search}
+              onChange={(e) => updateFilters({ search: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  setActiveZone('tray');
+                }
+              }}
+            />
+            {filters.search && (
+              <button
+                className="input-clear-btn"
+                title="Clear search"
+                onClick={() => updateFilters({ search: '' })}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
 
-        <div className="input-with-icon">
-          <Search size={13} />
-          <input
-            id="media-search-input"
-            ref={searchInputRef}
-            className="input"
-            placeholder="Fuzzy search filename, folder or month… (/)"
-            value={filters.search}
-            onChange={(e) => updateFilters({ search: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.currentTarget.blur();
-                setActiveZone('tray');
-              }
-            }}
-          />
-          {filters.search && (
+          <div className="tray-import-wrap" ref={importWrapRef}>
             <button
-              className="input-clear-btn"
-              title="Clear search"
-              onClick={() => updateFilters({ search: '' })}
+              id="btn-import"
+              className="btn btn-sm tray-import-btn"
+              aria-haspopup="menu"
+              aria-expanded={importMenuOpen}
+              onClick={() => setImportMenuOpen((open) => !open)}
             >
-              <X size={12} />
+              <Plus size={13} />
+              Import
+              <ChevronDown size={12} />
             </button>
-          )}
+            {importMenuOpen && (
+              <div className="tray-import-menu" role="menu">
+                <button
+                  id="btn-import-folder"
+                  className="ctx-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    setActiveModal('folder');
+                  }}
+                >
+                  <span className="ctx-left">
+                    <FolderOpen size={13} />
+                    Import folder…
+                  </span>
+                </button>
+                <button
+                  id="btn-import-files"
+                  className="ctx-item"
+                  role="menuitem"
+                  title="Import image files (JPG, PNG, WebP, TIFF, HEIC, AVIF)"
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <span className="ctx-left">
+                    <Upload size={13} />
+                    Import files…
+                  </span>
+                </button>
+              </div>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".jpg,.jpeg,.png,.webp,.tif,.tiff,.heic,.heif,.avif,image/*"
+              hidden
+              onChange={(e) => {
+                if (e.target.files) void handleImportFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </div>
         </div>
 
         <div className="tray-controls-row">

@@ -325,9 +325,49 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 /* Media Tray */
-.tray-import-row {
+.tray-search-row {
   display: flex;
   gap: 6px;
+  align-items: center;
+}
+.tray-search {
+  min-width: 0;
+}
+.tray-search svg {
+  left: 11px;
+}
+.tray-search .input {
+  height: 32px;
+  padding-left: 32px;
+  padding-right: 28px;
+  border-radius: var(--radius-full);
+}
+.tray-search .input-clear-btn {
+  right: 7px;
+}
+.tray-import-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+.tray-import-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+}
+.tray-import-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 190px;
+  background: var(--bg-menu);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-floating);
+  padding: 5px;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: menuIn 110ms var(--ease-out);
 }
 
 .tray-controls-row {
@@ -836,6 +876,55 @@ input[type='number']::-webkit-outer-spin-button {
   flex-shrink: 0;
 }
 
+/* Right panel: one grey control style across tabs and sections.
+   Blue stays accent-only (sliders, toggles, active states). */
+#inspector-panel .segmented {
+  background: var(--bg-control);
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  padding: 3px;
+}
+#inspector-panel .seg-btn {
+  border-radius: var(--radius-sm);
+}
+#inspector-panel .seg-btn:hover {
+  background: var(--bg-control-hover);
+}
+#inspector-panel .seg-btn.active {
+  background: var(--bg-control-hover);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+#inspector-panel .chip,
+#inspector-panel .ratio-btn,
+#inspector-panel .layer-item {
+  background: var(--bg-control);
+  border-color: transparent;
+}
+#inspector-panel .chip:hover,
+#inspector-panel .ratio-btn:hover,
+#inspector-panel .layer-item:hover {
+  background: var(--bg-control-hover);
+  border-color: transparent;
+}
+#inspector-panel .chip.active,
+#inspector-panel .ratio-btn.active,
+#inspector-panel .layer-item.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+#inspector-panel .btn-ghost:hover:not(:disabled),
+#inspector-panel .disclosure-trigger:hover {
+  background: var(--bg-control);
+}
+#inspector-panel .input,
+#inspector-panel .select {
+  border-color: transparent;
+}
+#inspector-panel .input:focus,
+#inspector-panel .select:focus {
+  border-color: var(--accent-border);
+}
+
 .inspector-section {
   padding: 12px;
   border-bottom: 1px solid var(--border-subtle);
@@ -996,11 +1085,12 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .template-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 6px 4px 5px;
+  justify-content: center;
+  padding: 5px 4px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-control);
@@ -1018,10 +1108,17 @@ input[type='number']::-webkit-outer-spin-button {
 }
 
 .template-fit-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  flex: none;
+  box-shadow: 0 0 0 2px var(--bg-control);
+  pointer-events: none;
+}
+.template-card.active .template-fit-dot {
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 /* Collapsible Accordion Section */

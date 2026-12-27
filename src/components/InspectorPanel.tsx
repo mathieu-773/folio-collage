@@ -701,9 +701,10 @@ export const InspectorPanel: React.FC = () => {
                         },
                         ui.autoAdaptTemplates
                       );
+                      const pvW = 56;
                       const pvH = Math.min(
-                        48,
-                        Math.max(18, (40 * doc.canvas.heightMm) / Math.max(1, doc.canvas.widthMm))
+                        64,
+                        Math.max(24, (pvW * doc.canvas.heightMm) / Math.max(1, doc.canvas.widthMm))
                       );
                       return (
                         <button
@@ -715,11 +716,11 @@ export const InspectorPanel: React.FC = () => {
                           title={`${tpl.name}: ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
                           onClick={() => applyTemplate(tpl.id)}
                         >
-                          <svg viewBox={`0 0 40 ${pvH}`} width="40" height={pvH} aria-hidden="true">
+                          <svg viewBox={`0 0 ${pvW} ${pvH}`} width={pvW} height={pvH} aria-hidden="true">
                             <rect
                               x="0.5"
                               y="0.5"
-                              width="39"
+                              width={pvW - 1}
                               height={pvH - 1}
                               rx="2"
                               fill="var(--bg-panel)"
@@ -728,9 +729,9 @@ export const InspectorPanel: React.FC = () => {
                             {previewSlots.map((s, i) => (
                               <rect
                                 key={i}
-                                x={s.x * 40}
+                                x={s.x * pvW}
                                 y={s.y * pvH}
-                                width={Math.max(1, s.w * 40)}
+                                width={Math.max(1, s.w * pvW)}
                                 height={Math.max(1, s.h * pvH)}
                                 rx="1"
                                 fill="var(--accent)"

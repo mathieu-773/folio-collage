@@ -572,7 +572,6 @@ export const InspectorPanel: React.FC = () => {
               title="Templates"
               open={Boolean(ui.disclosures.canvasTemplates)}
               onToggle={() => toggleDisclosure('canvasTemplates')}
-              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>{visibleTemplates.length}/{LAYOUT_TEMPLATES.length}</span>}
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div className="field">
@@ -639,6 +638,9 @@ export const InspectorPanel: React.FC = () => {
                     >
                       <RotateCcw size={13} />
                     </button>
+                  </div>
+                  <div aria-live="polite" style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
+                    {visibleTemplates.length} of {LAYOUT_TEMPLATES.length} layouts match
                   </div>
                 </div>
                 <label className="toggle-row" style={{ fontSize: 'var(--text-label)' }}>

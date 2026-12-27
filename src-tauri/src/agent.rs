@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use tauri::Emitter;
 
-pub const INSTRUCTIONS: &str = "Folio Collage is a desktop photo collage editor. Use folio_* tools to curate photos, pick layouts, and refine crops visually. Live edits/exports need the user to enable Settings > Allow Agent Edits first (default off); read-only tools work without it. Workflow: 1. folio_state — pages, frames, locks, live selection, QA warnings (always present, possibly empty). 2. folio_layouts for template ids. 3. folio_photos/folio_contact with server-side filters (date, month, rating, orientation, unused_only; limit/offset paginate, default limit 100); never inspect full-res photos. 4. Batch changes in one folio_edit (place, swap, crop, layout, clear, page_add) with look:true and base_rev from state; smart-crop runs automatically on place. 5. Respect locked frames/pages. Use folio_look on one frame to see dimmed overflow before tweaking pan_x/pan_y (-1..1) and zoom (>=1); slack shows travel per axis. 6. Fix warnings before folio_export.";
+pub const INSTRUCTIONS: &str = "Folio Collage is a desktop photo collage editor. Use folio_* tools to curate photos, pick layouts, and refine crops visually. Live edits/exports need Settings > Allow Agent Edits (default off); headless file access is the permission boundary for a named project file. Workflow: 1. folio_state — pages, frames, locks, selection, QA warnings. 2. folio_layouts for template ids. 3. folio_photos/folio_contact with server-side filters (date, month, rating, orientation, unused_only; limit/offset paginate, max 500/48); never inspect full-res photos. 4. Batch changes in one folio_edit with look:true and base_rev from state (optional but recommended); smart-crop runs on place. 5. Respect locked frames/pages. folio_look on one frame shows dimmed overflow before tweaking pan_x/pan_y (-1..1) and zoom (>=1); slack shows travel per axis. 6. Fix warnings before folio_export.";
 
 const GUIDE_FULL: &str = "Folio Collage agent interface — loop: state -> contact -> edit -> look -> edit -> export
   folio agent state [project]                 pages/frames/photos pg1 f1 p1, pan/zoom/slack, locks, selection, warnings, revision
@@ -44,9 +44,70 @@ const GUIDE_FULL: &str = "Folio Collage agent interface — loop: state -> conta
   folio mcp                                   MCP stdio server (folio_state/photos/contact/look/edit/export/undo/layouts/guide)
 Live: with the Folio app open, verbs auto-discover its socket under
 $XDG_RUNTIME_DIR/folio/ (per-instance discovery file + token; mutating
-verbs need Settings > Allow Agent Edits). --headless forces file mode,
---live forces the socket. pan_x/pan_y in [-1,1] (-1 flush left/top),
+live verbs need Settings > Allow Agent Edits). --headless forces file
+mode, --live forces the socket. Headless permission boundary is file
+access itself: naming a readable/writable project file authorizes
+headless edit/export/undo on it (snapshot + undo keep it reversible);
+there is no GUI toggle in headless mode. base_rev is optional but
+strongly recommended; omitting it is a deliberate unconditional edit.
+Bounds: render width <=4096px, photos limit <=500, contact <=48,
+edit batch <=100 ops, state pages paginated (page_offset/page_limit,
+max 100). Inline images are capped; export is path-only. pan_x/pan_y in [-1,1] (-1 flush left/top),
 zoom >=1 cover-fit; slack = travel per axis. Judge from images.";
+
+// ---------- bounds + structured errors ----------
+// Every agent-facing size is bounded before allocation: a single
+// argument must never be able to OOM/abort the server process.
+pub const MAX_RENDER_WIDTH: u32 = 4096;
+const MAX_RENDER_HEIGHT: u32 = 8192;
+const MAX_RENDER_PIXELS: u64 = 32 * 1024 * 1024;
+const MAX_PHOTOS_LIMIT: usize = 500;
+const MAX_CONTACT_LIMIT: usize = 48;
+const MAX_OPS: usize = 100;
+const MAX_STATE_PAGES: usize = 100;
+const MAX_WARNINGS: usize = 100;
+const MAX_INLINE_BYTES: u64 = 8 * 1024 * 1024;
+const ERR_PREFIX: &str = "ERR_JSON:";
+/// Encode a structured error into the String error channel shared by
+/// CLI / MCP / live IPC, so codes survive every transport hop.
+fn agent_error(code: &str, message: impl Into<String>) -> String {
+    format!("{ERR_PREFIX}{}", json!({ "code": code, "error": message.into() }))
+}
+fn invalid(message: impl Into<String>) -> String { agent_error("invalid_argument", message) }
+/// Classify plain internal errors so MCP/CLI always emit a code.
+fn classify_error(message: &str) -> &'static str {
+    let m = message.to_lowercase();
+    if m.contains("locked") { "locked" }
+    else if m.contains("not found") || m.starts_with("unknown photo")
+        || m.starts_with("unknown frame") || m.starts_with("unknown page") { "not_found" }
+    else if m.contains("permission") || m.contains("allow agent edits") { "permission_denied" }
+    else if m.starts_with("bad ") || m.starts_with("unknown op") || m.starts_with("unknown verb")
+        || m.starts_with("missing") || m.contains("needs a") || m.contains("needs pan")
+        || m.contains("is empty") || m.contains("not valid json") { "invalid_argument" }
+    else { "error" }
+}
+fn error_payload(e: &str) -> Value {
+    if let Some(payload) = e.strip_prefix("CONFLICT_JSON:") {
+        if let Ok(v) = serde_json::from_str::<Value>(payload) { return v; }
+    }
+    if let Some(payload) = e.strip_prefix(ERR_PREFIX) {
+        if let Ok(v) = serde_json::from_str::<Value>(payload) { return v; }
+    }
+    json!({ "code": classify_error(e), "error": e })
+}
+fn checked_render_width(width: u32, canvas: &Value) -> Result<u32, String> {
+    if width == 0 || width > MAX_RENDER_WIDTH {
+        return Err(invalid(format!(
+            "width {width} out of range (1..={MAX_RENDER_WIDTH}px; renders are bounded before allocation)")));
+    }
+    let height = ((width as f64) * f(canvas, "heightMm") / f(canvas, "widthMm").max(0.001)).round();
+    if !height.is_finite() || height > MAX_RENDER_HEIGHT as f64
+        || (width as u64) * (height.max(1.0) as u64) > MAX_RENDER_PIXELS {
+        return Err(invalid(format!(
+            "render {width}x{height:.0}px exceeds the bounded size (max {MAX_RENDER_WIDTH}px wide, {MAX_RENDER_HEIGHT}px tall); pass a smaller width")));
+    }
+    Ok(width)
+}
 
 // ---------- small Value helpers ----------
 fn s(v: &Value, k: &str) -> String { v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string() }
@@ -445,12 +506,22 @@ fn qa_warnings(j: &Value, dpi_threshold: f64) -> Vec<String> {
     warnings
 }
 pub fn state_of(j: &Value, selection: Value, dpi_threshold: f64) -> Value {
-    let warnings = qa_warnings(j, dpi_threshold);
+    state_of_range(j, selection, dpi_threshold, 0, MAX_STATE_PAGES)
+}
+/// Bounded state: at most MAX_STATE_PAGES pages / MAX_WARNINGS
+/// warnings per response, with totals so callers can paginate
+/// (folio_state page_offset/page_limit).
+fn state_of_range(j: &Value, selection: Value, dpi_threshold: f64,
+                  page_offset: usize, page_limit: usize) -> Value {
+    let all_warnings = qa_warnings(j, dpi_threshold);
+    let warnings_total = all_warnings.len();
+    let warnings: Vec<String> = all_warnings.into_iter().take(MAX_WARNINGS).collect();
+    let pages_total = pages(j).len();
     let mut out = json!({
         "title": j.get("title").cloned().unwrap_or(json!("Untitled")),
         "selection": selection,
         "revision": revision_of(j),
-        "pages": pages(j).iter().map(|pg| {
+        "pages": pages(j).iter().skip(page_offset).take(page_limit).map(|pg| {
             let canvas = &pg["document"]["canvas"];
             let mut page = json!({
                 "id": s(pg, "agentId"), "name": s(pg, "name"),
@@ -484,6 +555,10 @@ pub fn state_of(j: &Value, selection: Value, dpi_threshold: f64) -> Value {
         "photos": arr(j, "photoRefs").len(),
     });
     out["warnings"] = json!(warnings); // always present, possibly []
+    out["pages_total"] = json!(pages_total);
+    out["page_offset"] = json!(page_offset);
+    out["page_limit"] = json!(page_limit);
+    out["warnings_total"] = json!(warnings_total);
     out
 }
 
@@ -704,9 +779,10 @@ fn filter_photos(list: Vec<Value>, args: &Value, project: Option<&Value>, defaul
         r.retain(|p| !b(p, "used"));
     }
     let total = r.len();
-    let offset = args.get("offset").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0) as usize;
-    let limit = args.get("limit").and_then(|x| x.as_f64())
-        .map(|v| v.max(0.0) as usize).unwrap_or(default_limit);
+    let offset = args.get("offset").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+    let max_limit = if default_limit == 24 { MAX_CONTACT_LIMIT } else { MAX_PHOTOS_LIMIT };
+    let limit = args.get("limit").and_then(|x| x.as_u64())
+        .map(|v| (v as usize).clamp(1, max_limit)).unwrap_or(default_limit);
     let page: Vec<Value> = r.into_iter().skip(offset).take(limit).collect();
     let shown = page.len();
     Ok((page, total, offset, shown))
@@ -846,6 +922,7 @@ fn save_jpeg(img: &RgbaImage, out: &str) -> Result<(), String> {
     rgb.save(out).map_err(|e| e.to_string())
 }
 fn render_page(j: &Value, pg: &Value, out: &str, labels: bool, width: u32) -> Result<Value, String> {
+    let width = checked_render_width(width, &pg["document"]["canvas"])?;
     let plan = page_plan(j, pg, width);
     let (w, h) = (plan.width_px, plan.height_px);
     let mut img = render_plan_buffer(&plan)?;
@@ -941,6 +1018,10 @@ fn render_frame_context(j: &Value, pg: &Value, frame: &Value, out: &str) -> Resu
         "est_image_tokens": (w as u64 * h as u64) / 750 }))
 }
 fn contact_sheet(photos: &[Value], out: &str) -> Result<Value, String> {
+    if photos.len() > MAX_CONTACT_LIMIT {
+        return Err(invalid(format!(
+            "contact sheet limited to {MAX_CONTACT_LIMIT} photos (got {}); paginate with offset", photos.len())));
+    }
     if photos.is_empty() {
         return Err("no photos match the filters (widen date/rating/orientation or check unused_only)".into());
     }
@@ -1129,8 +1210,9 @@ fn apply_layout(j: &mut Value, pg_idx: usize, op: &Value) -> Result<(), String> 
     }
 }
 pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
-    if ops.is_empty() {
-        return Err("edit needs a non-empty ops array, e.g. [{\"op\":\"place\",\"frame\":\"f1\",\"photo\":\"p3\"}]".into());
+    if ops.is_empty() || ops.len() > MAX_OPS {
+        return Err(invalid(format!(
+            "edit needs 1..={MAX_OPS} ops (got {}); split larger batches", ops.len())));
     }
     ensure_ids(j);
     let mut applied = 0;
@@ -1315,6 +1397,221 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
     Ok(applied)
 }
 
+// ---------- strict argument validation ----------
+// One validator for CLI + MCP + live IPC: unknown keys, wrong types,
+// out-of-range numbers and missing required fields are rejected with
+// invalid_argument before any work (or allocation) happens. The MCP
+// inputSchemas mirror this table; keep the two in sync.
+fn is_int_in(v: &Value, lo: i64, hi: i64) -> bool {
+    v.as_i64().map(|n| n >= lo && n <= hi).unwrap_or(false)
+}
+fn validate_op(op: &Value, idx: usize) -> Result<(), String> {
+    let bad = |m: String| invalid(format!("ops[{idx}]: {m}"));
+    let obj = op.as_object().ok_or_else(|| bad("op must be an object".into()))?;
+    let kind = obj.get("op").and_then(|v| v.as_str())
+        .ok_or_else(|| bad("missing string field \"op\"".into()))?;
+    // (allowed keys, required keys) per op kind.
+    let (allowed, required): (&[&str], &[&str]) = match kind {
+        "place" => (&["op","page","frame","photo","smart","pan_x","pan_y","zoom"], &["frame","photo"]),
+        "swap" | "merge" => (&["op","page","a","b"], &["a","b"]),
+        "crop" => (&["op","page","frame","pan_x","pan_y","zoom","pan","pan_delta","zoom_mult","set"], &["frame"]),
+        "clear" => (&["op","page","frame"], &["frame"]),
+        "layout" => (&["op","page","template"], &["template"]),
+        "auto" => (&["op","page","mode","count","seed"], &[]),
+        "split" => (&["op","page","frame","dir"], &["frame"]),
+        "page_add" => (&["op","page","template","name"], &[]),
+        other => return Err(bad(format!(
+            "unknown op {other} (place|swap|crop|clear|layout|auto|split|merge|page_add)"))),
+    };
+    for k in obj.keys() {
+        if !allowed.contains(&k.as_str()) {
+            return Err(bad(format!("unknown field \"{k}\" for op {kind} (allowed: {})", allowed.join(", "))));
+        }
+    }
+    for k in required {
+        match obj.get(*k) {
+            Some(Value::String(v)) if !v.is_empty() => {}
+            _ => return Err(bad(format!("op {kind} requires non-empty string \"{k}\""))),
+        }
+    }
+    for k in ["page", "template", "name"] {
+        if let Some(v) = obj.get(k) {
+            if !v.is_string() { return Err(bad(format!("\"{k}\" must be a string"))); }
+        }
+    }
+    for k in ["pan_x", "pan_y"] {
+        if let Some(v) = obj.get(k) {
+            if !v.as_f64().map(|n| (-1.0..=1.0).contains(&n)).unwrap_or(false) {
+                return Err(bad(format!("\"{k}\" must be a number in [-1, 1]")));
+            }
+        }
+    }
+    if let Some(v) = obj.get("zoom") {
+        if !v.as_f64().map(|n| (1.0..=8.0).contains(&n)).unwrap_or(false) {
+            return Err(bad("\"zoom\" must be a number in [1, 8]".into()));
+        }
+    }
+    if let Some(v) = obj.get("zoom_mult") {
+        if !v.as_f64().map(|n| n > 0.0 && n <= 8.0).unwrap_or(false) {
+            return Err(bad("\"zoom_mult\" must be a number in (0, 8]".into()));
+        }
+    }
+    for k in ["pan", "pan_delta"] {
+        if let Some(v) = obj.get(k) {
+            let ok = v.as_array().map(|a| a.len() == 2
+                && a.iter().all(|n| n.as_f64().map(|x| (-2.0..=2.0).contains(&x)).unwrap_or(false)))
+                .unwrap_or(false);
+            if !ok { return Err(bad(format!("\"{k}\" must be [dx, dy] numbers in [-2, 2]"))); }
+        }
+    }
+    if let Some(v) = obj.get("set") {
+        let set = v.as_object().ok_or_else(|| bad("\"set\" must be an object {pan?, zoom?}".into()))?;
+        for k in set.keys() {
+            if !["pan", "zoom"].contains(&k.as_str()) {
+                return Err(bad(format!("unknown field \"set.{k}\" (allowed: pan, zoom)")));
+            }
+        }
+    }
+    if let Some(v) = obj.get("smart") {
+        if !v.is_boolean() { return Err(bad("\"smart\" must be a boolean".into())); }
+    }
+    if kind == "split" {
+        if let Some(v) = obj.get("dir") {
+            if !matches!(v.as_str(), Some("h") | Some("v")) {
+                return Err(bad("\"dir\" must be \"h\" or \"v\"".into()));
+            }
+        }
+    }
+    if kind == "auto" {
+        if let Some(v) = obj.get("mode") {
+            if !matches!(v.as_str(), Some("smart") | Some("bsp") | Some("harmonious")) {
+                return Err(bad("\"mode\" must be smart|bsp|harmonious".into()));
+            }
+        }
+        if let Some(v) = obj.get("count") {
+            if !is_int_in(v, 1, 20) { return Err(bad("\"count\" must be an integer in [1, 20]".into())); }
+        }
+        if let Some(v) = obj.get("seed") {
+            if v.as_i64().is_none() { return Err(bad("\"seed\" must be an integer".into())); }
+        }
+    }
+    Ok(())
+}
+fn validate_args(verb: &str, args: &Value) -> Result<(), String> {
+    let obj = args.as_object()
+        .ok_or_else(|| invalid("arguments must be a JSON object"))?;
+    let filters: &[&str] = &["date_from","date_to","month","min_rating","orientation",
+        "unused_only","limit","offset"];
+    let (allowed, required): (Vec<&str>, &[&str]) = match verb {
+        "state" => (vec!["project","page_offset","page_limit","headless","live"], &[]),
+        "photos" => ([&["dir","project","headless","live"][..], filters].concat(), &[]),
+        "contact" => ([&["dir","project","out","inline","headless","live"][..], filters].concat(), &["out"]),
+        "look" => (vec!["project","page","frame","out","inline","width","headless","live"], &["out"]),
+        "edit" => (vec!["project","ops","look","page","out","base_rev","expect_revision",
+            "inline","headless","live"], &["ops"]),
+        "export" => (vec!["project","page","out","width","headless","live"], &["out"]),
+        "undo" => (vec!["project","headless","live"], &[]),
+        "layouts" | "guide" => (vec![], &[]),
+        other => return Err(invalid(format!(
+            "unknown verb {other} (state|photos|contact|look|edit|export|undo|layouts|guide)"))),
+    };
+    for k in obj.keys() {
+        if !allowed.contains(&k.as_str()) {
+            let hint = if k == "inline" && verb == "export" {
+                " (export is path-only: full-resolution renders are never inlined as base64)"
+            } else { "" };
+            return Err(invalid(format!(
+                "unknown argument \"{k}\" for {verb}{hint} (allowed: {})",
+                if allowed.is_empty() { "none".into() } else { allowed.join(", ") })));
+        }
+    }
+    for k in required {
+        match obj.get(*k) {
+            Some(Value::String(v)) if !v.is_empty() => {}
+            Some(_) if *k == "ops" => {}
+            _ => return Err(invalid(format!("{verb} requires \"{k}\""))),
+        }
+    }
+    for k in ["project","dir","page","frame","out","base_rev","expect_revision",
+              "date_from","date_to","month"] {
+        if let Some(v) = obj.get(k) {
+            if !v.as_str().map(|s| !s.is_empty()).unwrap_or(false) {
+                return Err(invalid(format!("\"{k}\" must be a non-empty string")));
+            }
+        }
+    }
+    for k in ["headless","live","inline","look","unused_only"] {
+        if let Some(v) = obj.get(k) {
+            if !v.is_boolean() { return Err(invalid(format!("\"{k}\" must be a boolean"))); }
+        }
+    }
+    if obj.get("headless").and_then(|v| v.as_bool()) == Some(true)
+        && obj.get("live").and_then(|v| v.as_bool()) == Some(true) {
+        return Err(invalid("headless and live are mutually exclusive"));
+    }
+    if let Some(v) = obj.get("width") {
+        if !is_int_in(v, 16, MAX_RENDER_WIDTH as i64) {
+            return Err(invalid(format!(
+                "\"width\" must be an integer in [16, {MAX_RENDER_WIDTH}] (bounded before allocation)")));
+        }
+    }
+    if let Some(v) = obj.get("limit") {
+        let max = if verb == "contact" { MAX_CONTACT_LIMIT } else { MAX_PHOTOS_LIMIT } as i64;
+        if !is_int_in(v, 1, max) {
+            return Err(invalid(format!("\"limit\" must be an integer in [1, {max}] for {verb}; paginate with offset")));
+        }
+    }
+    if let Some(v) = obj.get("offset") {
+        if !is_int_in(v, 0, 1_000_000) {
+            return Err(invalid("\"offset\" must be an integer >= 0"));
+        }
+    }
+    if let Some(v) = obj.get("min_rating") {
+        if !is_int_in(v, 0, 5) {
+            return Err(invalid("\"min_rating\" must be an integer in [0, 5]"));
+        }
+    }
+    if let Some(v) = obj.get("page_offset") {
+        if !is_int_in(v, 0, 1_000_000) {
+            return Err(invalid("\"page_offset\" must be an integer >= 0"));
+        }
+    }
+    if let Some(v) = obj.get("page_limit") {
+        if !is_int_in(v, 1, MAX_STATE_PAGES as i64) {
+            return Err(invalid(format!("\"page_limit\" must be an integer in [1, {MAX_STATE_PAGES}]")));
+        }
+    }
+    for k in ["date_from", "date_to"] {
+        if let Some(v) = obj.get(k).and_then(|x| x.as_str()) {
+            let ok = v.len() == 10 && v.as_bytes()[4] == b'-' && v.as_bytes()[7] == b'-'
+                && v.chars().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+            if !ok { return Err(invalid(format!("\"{k}\" must be YYYY-MM-DD"))); }
+        }
+    }
+    if let Some(v) = obj.get("month").and_then(|x| x.as_str()) {
+        let ok = (v.len() == 7 && v.as_bytes()[4] == b'-'
+            && v.chars().enumerate().all(|(i, c)| i == 4 || c.is_ascii_digit()))
+            || (v.len() == 2 && v.chars().all(|c| c.is_ascii_digit())
+                && v.parse::<u32>().map(|m| (1..=12).contains(&m)).unwrap_or(false));
+        if !ok { return Err(invalid("\"month\" must be YYYY-MM or MM (01-12)")); }
+    }
+    if let Some(v) = obj.get("orientation") {
+        if !matches!(v.as_str(), Some("landscape") | Some("portrait") | Some("square")) {
+            return Err(invalid("\"orientation\" must be landscape|portrait|square"));
+        }
+    }
+    if verb == "edit" {
+        let ops = obj.get("ops").and_then(|v| v.as_array())
+            .ok_or_else(|| invalid("\"ops\" must be an array of op objects"))?;
+        if ops.is_empty() || ops.len() > MAX_OPS {
+            return Err(invalid(format!(
+                "\"ops\" must contain 1..={MAX_OPS} ops (got {}); split larger batches", ops.len())));
+        }
+        for (i, op) in ops.iter().enumerate() { validate_op(op, i)?; }
+    }
+    Ok(())
+}
+
 // ---------- verb dispatch ----------
 fn arg_str(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(|v| v.to_string())
@@ -1331,7 +1628,7 @@ fn format_page_export_path(out: &str, page_id: &str, multi: bool) -> String {
     }
 }
 fn export_pages(j: &Value, args: &Value) -> Result<Value, String> {
-    let out = arg_str(args, "out").unwrap_or_else(|| "export.jpg".into());
+    let out = arg_str(args, "out").ok_or_else(|| invalid("export requires \"out\""))?;
     let page_ids: Vec<usize> = match arg_str(args, "page") {
         Some(p) => vec![resolve_page_idx(j, Some(&p))?],
         None => (0..pages(j).len()).collect(),
@@ -1341,9 +1638,14 @@ fn export_pages(j: &Value, args: &Value) -> Result<Value, String> {
         let pg = &j["pages"][*idx];
         let canvas = &pg["document"]["canvas"];
         let dpi = canvas.get("dpi").and_then(|v| v.as_f64()).unwrap_or(300.0);
-        let width = args.get("width").and_then(|v| v.as_f64())
-            .map(|v| v as u32)
-            .unwrap_or_else(|| (f(canvas, "widthMm") / 25.4 * dpi).round() as u32);
+        // Agent export width is bounded like look (<=4096px); GUI
+        // export remains the full-resolution print path.
+        let width = match args.get("width").and_then(|v| v.as_u64()) {
+            Some(v) => checked_render_width(v as u32, canvas)?,
+            None => checked_render_width(
+                ((f(canvas, "widthMm") / 25.4 * dpi).round() as u32).clamp(16, MAX_RENDER_WIDTH),
+                canvas)?,
+        };
         let out_path = format_page_export_path(&out, &s(pg, "agentId"), page_ids.len() > 1);
         let ext = Path::new(&out_path).extension().and_then(|e| e.to_str()).unwrap_or("jpg").to_lowercase();
         let format = match ext.as_str() { "jpg" => "jpeg", other => other };
@@ -1367,7 +1669,10 @@ fn export_pages(j: &Value, args: &Value) -> Result<Value, String> {
 fn verb_on_project(verb: &str, j: &Value, args: &Value, selection: Value, dpi_threshold: f64)
     -> Result<Value, String> {
     match verb {
-        "state" => Ok(state_of(j, selection, dpi_threshold)),
+        "state" => Ok(state_of_range(j, selection, dpi_threshold,
+            args.get("page_offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+            args.get("page_limit").and_then(|v| v.as_u64())
+                .map(|v| (v as usize).clamp(1, MAX_STATE_PAGES)).unwrap_or(MAX_STATE_PAGES))),
         "photos" | "contact" => {
             let dir = arg_str(args, "dir");
             let (list, scope) = candidate_photos(dir.as_deref(), Some(j))?;
@@ -1377,7 +1682,7 @@ fn verb_on_project(verb: &str, j: &Value, args: &Value, selection: Value, dpi_th
                 Ok(json!({ "photos": page.iter().map(public_photo).collect::<Vec<_>>(),
                     "total": total, "offset": offset, "limit": shown, "id_scope": scope }))
             } else {
-                let out = arg_str(args, "out").unwrap_or_else(|| "contact.jpg".into());
+                let out = arg_str(args, "out").ok_or_else(|| invalid("contact requires \"out\""))?;
                 let mut sheet = contact_sheet(&page, &out)?;
                 sheet["total"] = json!(total);
                 sheet["offset"] = json!(offset);
@@ -1388,14 +1693,14 @@ fn verb_on_project(verb: &str, j: &Value, args: &Value, selection: Value, dpi_th
         "look" => {
             let pg_idx = resolve_page_idx(j, arg_str(args, "page").as_deref())?;
             let pg = &j["pages"][pg_idx];
-            let out = arg_str(args, "out").unwrap_or_else(|| "look.jpg".into());
+            let out = arg_str(args, "out").ok_or_else(|| invalid("look requires \"out\""))?;
             match arg_str(args, "frame") {
                 Some(frame_id) => {
                     let fr_idx = resolve_frame_idx(pg, &frame_id)?;
                     render_frame_context(j, pg, &pg["document"]["frames"][fr_idx], &out)
                 }
                 None => render_page(j, pg, &out, true,
-                    args.get("width").and_then(|v| v.as_f64()).map(|v| v as u32).unwrap_or(1200)),
+                    args.get("width").and_then(|v| v.as_u64()).map(|v| v as u32).unwrap_or(1200)),
             }
         }
         "export" => export_pages(j, args),
@@ -1425,7 +1730,7 @@ fn headless_verb(verb: &str, args: &Value) -> Result<Value, String> {
                 Ok(json!({ "photos": page.iter().map(public_photo).collect::<Vec<_>>(),
                     "total": total, "offset": offset, "limit": shown, "id_scope": scope }))
             } else {
-                let out = arg_str(args, "out").unwrap_or_else(|| "contact.jpg".into());
+                let out = arg_str(args, "out").ok_or_else(|| invalid("contact requires \"out\""))?;
                 let mut sheet = contact_sheet(&page, &out)?;
                 sheet["total"] = json!(total);
                 sheet["offset"] = json!(offset);
@@ -1617,6 +1922,7 @@ fn live_request(verb: &str, args: &Value) -> Option<Result<Value, (String, Strin
     Some(Ok(resp.get("result").cloned().unwrap_or(Value::Null)))
 }
 fn dispatch(verb: &str, args: &Value) -> Result<Value, String> {
+    validate_args(verb, args)?;
     if verb == "guide" || verb == "layouts" { return headless_verb(verb, args); }
     let headless = args.get("headless").and_then(|v| v.as_bool()).unwrap_or(false);
     let live_forced = args.get("live").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1627,12 +1933,13 @@ fn dispatch(verb: &str, args: &Value) -> Result<Value, String> {
                 if code == "project_mismatch" && arg_str(args, "project").is_some() && !live_forced {
                     // fall through to headless on the named file
                 } else {
-                    return Err(msg);
+                    return Err(if msg.starts_with("CONFLICT_JSON:") { msg }
+                        else { agent_error(&code, msg) });
                 }
             }
             None => {
                 if live_forced {
-                    return Err("no live Folio socket found (open the Folio app, or drop --live for headless)".into());
+                    return Err(agent_error("not_found", "no live Folio socket found (open the Folio app, or drop --live for headless)"));
                 }
             }
         }
@@ -1684,6 +1991,9 @@ fn wait_ack(app: &tauri::AppHandle, state: &AgentState, event: &str, payload: Va
 fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Value)
     -> Result<Value, (String, String)> {
     let err = |code: &str, msg: String| Err((code.to_string(), msg));
+    if let Err(e) = validate_args(verb, args) {
+        return Err((error_payload(&e)["code"].as_str().unwrap_or("invalid_argument").to_string(), e));
+    }
     let (snapshot, selection, allow_edits, dpi_threshold, project_path, live_revision) = {
         let live = lock_live(state);
         (live.snapshot.clone(), live.selection.clone(), live.allow_edits,
@@ -1715,7 +2025,7 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
     match verb {
         "state" | "photos" | "contact" | "look" | "export" => {
             let mut result = verb_on_project(verb, &snapshot, args, selection, dpi_threshold)
-                .map_err(|e| ("error".into(), e))?;
+                .map_err(|e| (error_payload(&e)["code"].as_str().unwrap_or("error").to_string(), e))?;
             if verb == "state" { result["revision"] = json!(current_revision); }
             Ok(result)
         }
@@ -1734,7 +2044,7 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
             let new_project = if needs_frontend {
                 let ack = wait_ack(app, state, "agent-edit-request",
                     json!({ "ops": ops, "baseRevision": base_revision }))
-                    .map_err(|e| ("error".into(), e))?;
+                    .map_err(|e| (error_payload(&e)["code"].as_str().unwrap_or("error").to_string(), e))?;
                 if let Some((_, frontend_current)) = ack_revision_mismatch(&ack) {
                     let current = if frontend_current.is_empty() { current_revision.clone() } else { frontend_current };
                     // base matched the synced snapshot revision, so a
@@ -1746,15 +2056,15 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
                         &snapshot, &base_revision, &current, selection.clone(), dpi_threshold, sync_bug)));
                 }
                 if let Some(e) = ack.get("error").and_then(|v| v.as_str()) {
-                    return err("error", e.to_string());
+                    return err(error_payload(e)["code"].as_str().unwrap_or("error"), e.to_string());
                 }
                 ack.get("project").cloned().ok_or(("error".into(), "frontend returned no project".into()))?
             } else {
                 let mut work = snapshot.clone();
-                edit_project(&mut work, &ops).map_err(|e| ("error".into(), e))?;
+                edit_project(&mut work, &ops).map_err(|e| (error_payload(&e)["code"].as_str().unwrap_or("error").to_string(), e))?;
                 let ack = wait_ack(app, state, "agent-apply",
                     json!({ "project": work, "baseRevision": base_revision }))
-                    .map_err(|e| ("error".into(), e))?;
+                    .map_err(|e| (error_payload(&e)["code"].as_str().unwrap_or("error").to_string(), e))?;
                 if let Some((_, frontend_current)) = ack_revision_mismatch(&ack) {
                     let current = if frontend_current.is_empty() { current_revision.clone() } else { frontend_current };
                     let sync_bug = live_revision.is_none() && base_revision == snapshot_revision;
@@ -1762,7 +2072,7 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
                         &snapshot, &base_revision, &current, selection.clone(), dpi_threshold, sync_bug)));
                 }
                 if let Some(e) = ack.get("error").and_then(|v| v.as_str()) {
-                    return err("error", e.to_string());
+                    return err(error_payload(e)["code"].as_str().unwrap_or("error"), e.to_string());
                 }
                 ack.get("project").cloned().unwrap_or(work)
             };
@@ -1778,18 +2088,18 @@ fn handle_live(app: &tauri::AppHandle, state: &AgentState, verb: &str, args: &Va
             if args.get("look").and_then(|v| v.as_bool()).unwrap_or(false) || arg_str(args, "out").is_some() {
                 let pg_idx = resolve_page_idx(&updated, arg_str(args, "page").as_deref()
                     .or_else(|| ops.iter().find_map(|o| o.get("page").and_then(|v| v.as_str()))))
-                    .map_err(|e| ("error".into(), e))?;
+                    .map_err(|e| (error_payload(&e)["code"].as_str().unwrap_or("error").to_string(), e))?;
                 let out = arg_str(args, "out").unwrap_or_else(|| "look.jpg".into());
                 result["render"] = render_page(&updated, &updated["pages"][pg_idx].clone(), &out, true, 1200)
-                    .map_err(|e| ("error".into(), e))?;
+                    .map_err(|e| (error_payload(&e)["code"].as_str().unwrap_or("error").to_string(), e))?;
             }
             Ok(result)
         }
         "undo" => {
             let ack = wait_ack(app, state, "agent-undo-request", json!({}))
-                .map_err(|e| ("error".into(), e))?;
+                .map_err(|e| (error_payload(&e)["code"].as_str().unwrap_or("error").to_string(), e))?;
             if let Some(e) = ack.get("error").and_then(|v| v.as_str()) {
-                return err("error", e.to_string());
+                return err(error_payload(e)["code"].as_str().unwrap_or("error"), e.to_string());
             }
             let mut updated = ack.get("project").cloned().unwrap_or(snapshot);
             ensure_ids(&mut updated);
@@ -1909,12 +2219,11 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
                     let resp = match handle_live(&app, &state, &verb, &args) {
                         Ok(result) => json!({ "result": result }),
                         Err((code, msg)) => {
-                            if let Some(payload) = msg.strip_prefix("CONFLICT_JSON:") {
-                                serde_json::from_str::<Value>(payload)
-                                    .unwrap_or_else(|_| json!({ "error": msg, "code": code }))
-                            } else {
-                                json!({ "error": msg, "code": code })
+                            let mut payload = error_payload(&msg);
+                            if payload.get("code").and_then(|v| v.as_str()) == Some("error") {
+                                payload["code"] = json!(code);
                             }
+                            payload
                         }
                     };
                     let _ = writeln!(writer, "{resp}");
@@ -2007,53 +2316,161 @@ pub fn run_agent_cli(argv: &[String]) -> i32 {
         println!("{GUIDE_FULL}");
         return 0;
     }
+    let mut args = args;
+    if let Some(obj) = args.as_object_mut() { obj.remove("json"); }
     match dispatch(&verb, &args) {
         Ok(result) => { println!("{result}"); 0 }
         Err(e) => {
-            if let Some(payload) = e.strip_prefix("CONFLICT_JSON:") {
-                println!("{payload}");
-            } else {
-                println!("{}", json!({ "error": e, "hint": "folio agent guide" }));
-            }
+            let mut payload = error_payload(&e);
+            payload["hint"] = json!("folio agent guide");
+            println!("{payload}");
             1
         }
     }
 }
 
 // ---------- MCP stdio ----------
+// Transport rules: stdout carries JSON-RPC only (logs go to stderr),
+// EOF on stdin exits promptly, one process per connection, no session
+// state — every call carries project/dir explicitly (omitting project
+// targets the live window when one is open).
+const MCP_SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+const MAX_MCP_LINE_BYTES: u64 = 4 * 1024 * 1024;
+
+fn prop_string(desc: &str) -> Value { json!({ "type": "string", "minLength": 1, "description": desc }) }
+fn prop_bool(desc: &str) -> Value { json!({ "type": "boolean", "description": desc }) }
+fn prop_int(desc: &str, lo: i64, hi: i64) -> Value {
+    json!({ "type": "integer", "minimum": lo, "maximum": hi, "description": desc })
+}
+fn tool_schema(properties: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": properties,
+        "required": required, "additionalProperties": false })
+}
+fn annotations(read_only: bool, destructive: bool, idempotent: bool) -> Value {
+    json!({ "readOnlyHint": read_only, "destructiveHint": destructive,
+        "idempotentHint": idempotent, "openWorldHint": false })
+}
+fn op_schemas() -> Value {
+    let page = prop_string("Page id pgN (default: active page)");
+    let frame = prop_string("Frame id fN (page-scoped)");
+    let pan = |d: &str| json!({ "type": "number", "minimum": -1, "maximum": 1, "description": d });
+    let zoom = json!({ "type": "number", "minimum": 1, "maximum": 8,
+        "description": "Cover-fit zoom >= 1" });
+    let pair = json!({ "type": "array", "items": { "type": "number", "minimum": -2, "maximum": 2 },
+        "minItems": 2, "maxItems": 2 });
+    let one = |kind: &str, mut props: Value, required: &[&str]| {
+        props["op"] = json!({ "type": "string", "const": kind });
+        tool_schema(props, required)
+    };
+    json!({ "type": "array", "minItems": 1, "maxItems": MAX_OPS,
+        "description": "Atomic op batch (all-or-nothing, max 100 ops)",
+        "items": { "anyOf": [
+            one("place", json!({ "page": page, "frame": frame,
+                "photo": prop_string("Photo id pN"),
+                "smart": prop_bool("Smart-crop on place (default true unless pan/zoom given)"),
+                "pan_x": pan("Pan x in [-1,1]"), "pan_y": pan("Pan y in [-1,1]"),
+                "zoom": zoom }), &["op", "frame", "photo"]),
+            one("swap", json!({ "page": page, "a": frame, "b": frame }), &["op", "a", "b"]),
+            one("crop", json!({ "page": page, "frame": frame,
+                "pan_x": pan("Absolute pan x in [-1,1]"), "pan_y": pan("Absolute pan y in [-1,1]"),
+                "zoom": zoom, "pan": pair, "pan_delta": pair,
+                "zoom_mult": { "type": "number", "exclusiveMinimum": 0, "maximum": 8 },
+                "set": tool_schema(json!({ "pan": pair, "zoom": zoom }), &[]) }),
+                &["op", "frame"]),
+            one("clear", json!({ "page": page, "frame": frame }), &["op", "frame"]),
+            one("layout", json!({ "page": page,
+                "template": prop_string("Template id from folio_layouts") }), &["op", "template"]),
+            one("auto", json!({ "page": page,
+                "mode": { "type": "string", "enum": ["smart", "bsp", "harmonious"] },
+                "count": prop_int("Frame count", 1, 20),
+                "seed": { "type": "integer", "description": "Layout seed" } }), &["op"]),
+            one("split", json!({ "page": page, "frame": frame,
+                "dir": { "type": "string", "enum": ["h", "v"] } }), &["op", "frame"]),
+            one("merge", json!({ "page": page, "a": frame, "b": frame }), &["op", "a", "b"]),
+            one("page_add", json!({ "page": page,
+                "template": prop_string("Template id from folio_layouts"),
+                "name": prop_string("New page name") }), &["op"]),
+        ] } })
+}
 fn mcp_tools() -> Value {
-    let filter_props = json!({
-        "date_from": { "type": "string" }, "date_to": { "type": "string" },
-        "month": { "type": "string" }, "min_rating": { "type": "number" },
+    let project = prop_string("Project .folio.json path; omit when Folio is open live");
+    let headless = prop_bool("Force headless file mode (file access is the permission boundary)");
+    let live = prop_bool("Force the live Folio window (mutating verbs need Allow Agent Edits)");
+    let out = prop_string("Output image path (required; never defaults into cwd)");
+    let inline = prop_bool("Return image inline as base64 (capped at 8 MiB) instead of only a path");
+    let width = prop_int("Render width px (bounded before allocation)", 16, MAX_RENDER_WIDTH as i64);
+    let filter_props = |max_limit: i64| json!({
+        "date_from": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Capture date >= YYYY-MM-DD" },
+        "date_to": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Capture date <= YYYY-MM-DD" },
+        "month": { "type": "string", "pattern": "^(\\d{4}-\\d{2}|\\d{2})$", "description": "YYYY-MM or MM" },
+        "min_rating": prop_int("Minimum star rating", 0, 5),
         "orientation": { "type": "string", "enum": ["landscape", "portrait", "square"] },
-        "unused_only": { "type": "boolean" }, "limit": { "type": "number" },
-        "offset": { "type": "number" },
+        "unused_only": prop_bool("Only photos not placed anywhere (needs project)"),
+        "limit": prop_int("Page size; paginate with offset", 1, max_limit),
+        "offset": prop_int("Pagination offset", 0, 1_000_000),
     });
-    let mut photos_props = filter_props.clone();
-    photos_props["dir"] = json!({ "type": "string" });
-    photos_props["project"] = json!({ "type": "string" });
-    let mut contact_props = photos_props.clone();
-    contact_props["out"] = json!({ "type": "string" });
-    contact_props["inline"] = json!({ "type": "boolean", "description": "Return image inline (base64) instead of only a path; for sandboxed agents that cannot read local files" });
+    let merge = |mut base: Value, extra: Value| {
+        for (k, v) in extra.as_object().unwrap() { base[k] = v.clone(); }
+        base
+    };
+    let output = json!({ "type": "object", "additionalProperties": true,
+        "description": "Structured result; also returned as JSON text content. Errors carry {code, error}." });
+    let tool = |name: &str, desc: &str, schema: Value, ann: Value| json!({
+        "name": name, "description": desc, "inputSchema": schema,
+        "outputSchema": output, "annotations": ann });
     json!([
-        { "name": "folio_state", "description": "Compact project state: pages pgN, frames fN (page-scoped), photos pN, locks, live selection, normalized pan [-1,1]/zoom>=1, slack, smart reason, QA warnings, revision. Omit project when Folio is open live.",
-          "inputSchema": { "type": "object", "properties": { "project": { "type": "string" } } } },
-        { "name": "folio_photos", "description": "Filtered candidate photos (server-side filters). Pass dir and/or project; project-only lists the library with stable pN ids. Fields map to project PhotoItem as file=filename, date=captureDate (YYYY-MM-DD), ar=aspectRatio, w/h=width/height. Paginate with limit (default 100) + offset; response carries total.",
-          "inputSchema": { "type": "object", "properties": photos_props } },
-        { "name": "folio_contact", "description": "Labelled contact sheet image (<=1024px wide) of filtered candidates — view it to choose photos. Returns a file path (inline:true for base64 image content).",
-          "inputSchema": { "type": "object", "properties": contact_props, "required": ["out"] } },
-        { "name": "folio_look", "description": "Render a page with fN/pN/lock overlay, or one frame (frame:\"f3\") with dimmed uncropped overflow. View it to judge positioning/crops. Returns a file path (inline:true for base64).",
-          "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "page": { "type": "string" }, "frame": { "type": "string" }, "out": { "type": "string" }, "inline": { "type": "boolean" } }, "required": ["out"] } },
-        { "name": "folio_edit", "description": "Atomic batch of ops: place{frame,photo,smart?,pan_x?,pan_y?,zoom?} (smart-crops by default), swap{a,b}, crop{frame,pan_x,pan_y,zoom} absolute or {pan_delta,zoom_mult}, clear{frame}, layout{template}, auto{mode:smart|bsp|harmonious,count,seed}, split{frame,dir}, merge{a,b}, page_add{template?,name?}. Optional page per op, base_rev from state. Locked frames/pages refuse. look:true renders after.",
-          "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "ops": { "type": "array" }, "look": { "type": "boolean" }, "page": { "type": "string" }, "out": { "type": "string" }, "base_rev": { "type": "string", "description": "Optimistic concurrency revision from state; returns CONFLICT + fresh state on mismatch" }, "expect_revision": { "type": "string", "description": "Alias for base_rev" }, "inline": { "type": "boolean" } }, "required": ["ops"] } },
-        { "name": "folio_export", "description": "Clean full-resolution render (all pages unless page given). Returns output path(s).",
-          "inputSchema": { "type": "object", "properties": { "project": { "type": "string" }, "page": { "type": "string" }, "out": { "type": "string" } }, "required": ["out"] } },
-        { "name": "folio_undo", "description": "Undo the last headless edit batch (snapshot restore) or live agent batch.",
-          "inputSchema": { "type": "object", "properties": { "project": { "type": "string" } } } },
-        { "name": "folio_layouts", "description": "Layout template ids + frame counts and auto modes, for layout{template} / page_add{template} ops.",
-          "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "folio_guide", "description": "The condensed agent manual (~120 words).",
-          "inputSchema": { "type": "object", "properties": {} } },
+        tool("folio_state",
+            "Compact project state: pages pgN, frames fN (page-scoped), photos pN, locks, live selection, normalized pan [-1,1]/zoom>=1, slack, smart reason, QA warnings, revision. Pages paginated (max 100/response, pages_total given). Omit project when Folio is open live.",
+            tool_schema(json!({ "project": project, "headless": headless, "live": live,
+                "page_offset": prop_int("First page index", 0, 1_000_000),
+                "page_limit": prop_int("Pages per response", 1, MAX_STATE_PAGES as i64) }), &[]),
+            annotations(true, false, true)),
+        tool("folio_photos",
+            "Filtered candidate photos (server-side filters). Pass dir and/or project; project-only lists the library with stable pN ids. Fields map to project PhotoItem as file=filename, date=captureDate (YYYY-MM-DD), ar=aspectRatio, w/h=width/height. Paginate with limit (default 100, max 500) + offset; response carries total.",
+            tool_schema(merge(filter_props(MAX_PHOTOS_LIMIT as i64), json!({
+                "dir": prop_string("Folder to scan for candidates"), "project": project,
+                "headless": headless, "live": live })), &[]),
+            annotations(true, false, true)),
+        tool("folio_contact",
+            "Labelled contact sheet image (<=1024px wide, max 48 photos) of filtered candidates — view it to choose photos. Returns a file path (inline:true for capped base64 image content).",
+            tool_schema(merge(filter_props(MAX_CONTACT_LIMIT as i64), json!({
+                "dir": prop_string("Folder to scan for candidates"), "project": project,
+                "out": out, "inline": inline, "headless": headless, "live": live })), &["out"]),
+            annotations(false, false, true)),
+        tool("folio_look",
+            "Render a page with fN/pN/lock overlay, or one frame (frame:\"f3\") with dimmed uncropped overflow. View it to judge positioning/crops. Returns a file path (inline:true for capped base64). Width bounded to 4096px.",
+            tool_schema(json!({ "project": project, "headless": headless, "live": live,
+                "page": prop_string("Page id pgN"), "frame": prop_string("Frame id fN for overflow view"),
+                "out": out, "inline": inline, "width": width }), &["out"]),
+            annotations(false, false, true)),
+        tool("folio_edit",
+            "Atomic batch of ops (max 100): place, swap, crop, clear, layout, auto, split, merge, page_add. Optional page per op. base_rev from state is optional but strongly recommended (CONFLICT + fresh state on mismatch; omitting it edits unconditionally). Locked frames/pages refuse. look:true renders after (out defaults to look.jpg only in that case). Live edits need Allow Agent Edits; headless file access is the permission boundary.",
+            tool_schema(json!({ "project": project, "headless": headless, "live": live,
+                "ops": op_schemas(),
+                "look": prop_bool("Render the page after editing"),
+                "page": prop_string("Page id pgN to render"),
+                "out": prop_string("Render output path when look is true"),
+                "base_rev": prop_string("Optimistic concurrency revision from state"),
+                "expect_revision": prop_string("Alias for base_rev"),
+                "inline": inline }), &["ops"]),
+            annotations(false, true, false)),
+        tool("folio_export",
+            "Clean render (all pages unless page given), path-only — never inlined. Width bounded to 4096px; GUI export is the full-resolution print path.",
+            tool_schema(json!({ "project": project, "headless": headless, "live": live,
+                "page": prop_string("Page id pgN"), "out": out, "width": width }), &["out"]),
+            annotations(false, false, true)),
+        tool("folio_undo",
+            "Undo the last headless edit batch (snapshot restore) or live agent batch.",
+            tool_schema(json!({ "project": project, "headless": headless, "live": live }), &[]),
+            annotations(false, true, false)),
+        tool("folio_layouts",
+            "Layout template ids + frame counts and auto modes, for layout{template} / page_add{template} ops.",
+            tool_schema(json!({}), &[]),
+            annotations(true, false, true)),
+        tool("folio_guide",
+            "The condensed agent manual (~120 words).",
+            tool_schema(json!({}), &[]),
+            annotations(true, false, true)),
     ])
 }
 fn base64_encode(data: &[u8]) -> String {
@@ -2070,71 +2487,153 @@ fn base64_encode(data: &[u8]) -> String {
 }
 pub fn run_mcp_with(inline_default: bool) -> i32 {
     let stdin = std::io::stdin();
+    let mut reader = BufReader::new(stdin.lock());
     let mut stdout = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() { continue; }
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
-        let id = msg.get("id").cloned();
-        let method = s(&msg, "method");
-        let reply = |stdout: &mut std::io::Stdout, value: Value| {
-            let _ = writeln!(stdout, "{value}");
-            let _ = stdout.flush();
+    let reply = |stdout: &mut std::io::Stdout, value: Value| {
+        let _ = writeln!(stdout, "{value}");
+        let _ = stdout.flush();
+    };
+    loop {
+        // Bounded line read: one message can never exhaust memory.
+        let mut line = String::new();
+        let n = match reader.by_ref().take(MAX_MCP_LINE_BYTES + 1).read_line(&mut line) {
+            Ok(0) => break, // EOF: exit promptly, per stdio transport rules
+            Ok(n) => n,
+            Err(_) => break,
         };
+        if n as u64 > MAX_MCP_LINE_BYTES && !line.ends_with('\n') {
+            // Drain the rest of the oversized line, then report.
+            let mut sink = String::new();
+            loop {
+                sink.clear();
+                match reader.by_ref().take(64 * 1024).read_line(&mut sink) {
+                    Ok(0) => break,
+                    Ok(_) if sink.ends_with('\n') => break,
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
+            reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": Value::Null,
+                "error": { "code": -32600,
+                    "message": format!("message exceeds {MAX_MCP_LINE_BYTES} bytes") } }));
+            continue;
+        }
+        if line.trim().is_empty() { continue; }
+        let msg: Value = match serde_json::from_str(line.trim()) {
+            Ok(v) => v,
+            Err(e) => {
+                reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": Value::Null,
+                    "error": { "code": -32700, "message": format!("parse error: {e}") } }));
+                continue;
+            }
+        };
+        if msg.is_array() {
+            // JSON-RPC batching was removed from MCP (2025-06-18).
+            reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": Value::Null,
+                "error": { "code": -32600,
+                    "message": "batch requests are not supported; send one message per line" } }));
+            continue;
+        }
+        let id = msg.get("id").cloned();
+        let is_notification = id.is_none();
+        let method = s(&msg, "method");
+        if method.is_empty() || msg.get("jsonrpc").and_then(|v| v.as_str()) != Some("2.0") {
+            if !is_notification {
+                reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
+                    "error": { "code": -32600, "message": "invalid request: expected JSON-RPC 2.0 with a method" } }));
+            }
+            continue;
+        }
         match method.as_str() {
             "initialize" => {
-                let version = msg["params"].get("protocolVersion")
-                    .and_then(|v| v.as_str()).unwrap_or("2024-11-05");
+                // Negotiate: echo the client's version only if supported,
+                // otherwise answer with our latest supported version.
+                let requested = msg["params"].get("protocolVersion")
+                    .and_then(|v| v.as_str()).unwrap_or("");
+                let version = if MCP_SUPPORTED_VERSIONS.contains(&requested) {
+                    requested
+                } else { MCP_SUPPORTED_VERSIONS[0] };
                 reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id, "result": {
                     "protocolVersion": version, "capabilities": { "tools": {} },
                     "serverInfo": { "name": "folio", "version": "0.2" },
                     "instructions": INSTRUCTIONS } }));
             }
-            "notifications/initialized" => {}
+            "ping" => reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
             "tools/list" => reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
                 "result": { "tools": mcp_tools() } })),
             "tools/call" => {
                 let name = s(&msg["params"], "name");
-                let mut args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
-                let verb = name.strip_prefix("folio_").unwrap_or(&name).to_string();
+                let verb = name.strip_prefix("folio_").unwrap_or("").to_string();
+                if !matches!(verb.as_str(),
+                    "state"|"photos"|"contact"|"look"|"edit"|"export"|"undo"|"layouts"|"guide") {
+                    reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
+                        "error": { "code": -32602, "message": format!("unknown tool {name}") } }));
+                    continue;
+                }
+                let mut args = match msg["params"].get("arguments") {
+                    None => json!({}),
+                    Some(v) if v.is_object() => v.clone(),
+                    Some(_) => {
+                        reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": -32602,
+                                "message": "tools/call arguments must be an object" } }));
+                        continue;
+                    }
+                };
                 let inline = args.get("inline").and_then(|v| v.as_bool()).unwrap_or(inline_default);
                 if verb == "edit" && args.get("look").and_then(|v| v.as_bool()).unwrap_or(false)
                     && arg_str(&args, "out").is_none() {
                     args["out"] = json!("look.jpg");
                 }
                 let result = if verb == "guide" {
-                    Ok(json!({ "guide": INSTRUCTIONS }))
+                    validate_args("guide", &args).map(|_| json!({ "guide": INSTRUCTIONS }))
                 } else {
                     dispatch(&verb, &args)
                 };
                 match result {
-                    Ok(value) => {
+                    Ok(mut value) => {
                         let mut content = vec![json!({ "type": "text", "text": value.to_string() })];
-                        if inline {
+                        if inline && verb != "export" {
                             let path = value.get("out").and_then(|v| v.as_str())
-                                .or_else(|| value["render"].get("out").and_then(|v| v.as_str()));
+                                .or_else(|| value["render"].get("out").and_then(|v| v.as_str()))
+                                .map(|p| p.to_string());
                             if let Some(path) = path {
-                                if let Ok(bytes) = std::fs::read(path) {
-                                    content.push(json!({ "type": "image",
-                                        "data": base64_encode(&bytes), "mimeType": "image/jpeg" }));
+                                match std::fs::metadata(&path) {
+                                    Ok(md) if md.len() <= MAX_INLINE_BYTES => {
+                                        if let Ok(bytes) = std::fs::read(&path) {
+                                            let mime = if path.to_lowercase().ends_with(".png") {
+                                                "image/png" } else { "image/jpeg" };
+                                            content.push(json!({ "type": "image",
+                                                "data": base64_encode(&bytes), "mimeType": mime }));
+                                        }
+                                    }
+                                    Ok(md) => {
+                                        value["inline_skipped"] = json!(format!(
+                                            "image is {} bytes, over the {MAX_INLINE_BYTES}-byte inline cap; read the file at out instead", md.len()));
+                                        content[0]["text"] = json!(value.to_string());
+                                    }
+                                    Err(_) => {}
                                 }
                             }
+                        } else if inline && verb == "export" {
+                            value["inline_skipped"] = json!(
+                                "export is path-only; read the file at out instead");
+                            content[0]["text"] = json!(value.to_string());
                         }
                         reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
-                            "result": { "content": content } }));
+                            "result": { "content": content, "structuredContent": value } }));
                     }
                     Err(e) => {
-                        let text = e.strip_prefix("CONFLICT_JSON:")
-                            .map(|p| p.to_string())
-                            .unwrap_or_else(|| json!({ "error": e }).to_string());
+                        let payload = error_payload(&e);
                         reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
-                            "result": { "content": [{ "type": "text", "text": text }],
-                                "isError": true } }));
+                            "result": { "content": [{ "type": "text", "text": payload.to_string() }],
+                                "structuredContent": payload, "isError": true } }));
                     }
                 }
             }
+            _ if method.starts_with("notifications/") => {}
             _ => {
-                if id.is_some() && !id.as_ref().unwrap().is_null() {
+                if !is_notification {
                     reply(&mut stdout, json!({ "jsonrpc": "2.0", "id": id,
                         "error": { "code": -32601, "message": format!("unknown method {method}") } }));
                 }
@@ -2365,5 +2864,104 @@ mod tests {
         // Rotated 90 deg inside a square frame: width axis spans 1000px vs 2000px photo width -> ww=0.5, wh=1.0
         assert!((ww - 0.5).abs() < 0.02, "ww={ww}");
         assert!((wh - 1.0).abs() < 0.02, "wh={wh}");
+    }
+
+    #[test]
+    fn validation_rejects_bogus_and_unbounded_args() {
+        // Unknown keys, wrong types, missing required, unbounded sizes.
+        for (verb, args) in [
+            ("state", json!({ "bogus": 1 })),
+            ("look", json!({ "out": "x.jpg", "width": 100000 })),
+            ("look", json!({ "width": 800 })),
+            ("export", json!({ "out": "x.jpg", "inline": true })),
+            ("export", json!({ "out": "x.jpg", "width": 4097 })),
+            ("photos", json!({ "limit": 100000 })),
+            ("photos", json!({ "limit": -5 })),
+            ("photos", json!({ "limit": 2.5 })),
+            ("photos", json!({ "limit": "2" })),
+            ("contact", json!({ "out": "x.jpg", "limit": 49 })),
+            ("photos", json!({ "min_rating": 6 })),
+            ("photos", json!({ "orientation": "diagonal" })),
+            ("state", json!({ "page_limit": 101 })),
+            ("edit", json!({ "ops": [] })),
+            ("edit", json!({ "ops": [{ "op": "explode" }] })),
+            ("edit", json!({ "ops": [{ "op": "place", "frame": "f1" }] })),
+            ("edit", json!({ "ops": [{ "op": "crop", "frame": "f1", "pan_x": 2 }] })),
+            ("edit", json!({ "ops": [{ "op": "clear", "frame": "f1", "bogus": 1 }] })),
+            ("guide", json!({ "project": "x" })),
+            ("state", json!({ "headless": true, "live": true })),
+        ] {
+            let e = validate_args(verb, &args).unwrap_err();
+            assert_eq!(error_payload(&e)["code"], "invalid_argument", "{verb} {args}");
+        }
+        let many: Vec<Value> = (0..101).map(|_| json!({ "op": "page_add" })).collect();
+        assert!(validate_args("edit", &json!({ "ops": many })).is_err());
+        // Valid calls pass, incl. documented headless/live/width.
+        for (verb, args) in [
+            ("state", json!({ "project": "p.json", "page_offset": 100, "page_limit": 50 })),
+            ("look", json!({ "out": "x.jpg", "width": 4096, "headless": true })),
+            ("export", json!({ "out": "x.jpg", "width": 4096 })),
+            ("contact", json!({ "out": "x.jpg", "limit": 48 })),
+            ("edit", json!({ "ops": [{ "op": "place", "frame": "f1", "photo": "p1" }] })),
+            ("guide", json!({})),
+        ] {
+            assert!(validate_args(verb, &args).is_ok(), "{verb} {args}");
+        }
+    }
+    #[test]
+    fn render_width_bounded_before_allocation() {
+        let canvas = json!({ "widthMm": 297, "heightMm": 210 });
+        assert!(checked_render_width(4096, &canvas).is_ok());
+        assert!(checked_render_width(100000, &canvas).is_err());
+        assert!(checked_render_width(0, &canvas).is_err());
+        // Extreme aspect: height/pixel bound catches it too.
+        let tall = json!({ "widthMm": 10, "heightMm": 1000 });
+        assert!(checked_render_width(4096, &tall).is_err());
+        let mut j = demo_project(); ensure_ids(&mut j);
+        let pg = j["pages"][0].clone();
+        assert!(render_page(&j, &pg, "/tmp/never.jpg", true, 100000).is_err());
+    }
+    #[test]
+    fn mcp_schemas_strict_with_annotations() {
+        let tools = mcp_tools();
+        for tool in tools.as_array().unwrap() {
+            let schema = &tool["inputSchema"];
+            assert_eq!(schema["additionalProperties"], false, "{}", tool["name"]);
+            assert!(tool["annotations"]["readOnlyHint"].is_boolean(), "{}", tool["name"]);
+            assert!(tool["outputSchema"].is_object(), "{}", tool["name"]);
+        }
+        let edit = tools.as_array().unwrap().iter()
+            .find(|t| t["name"] == "folio_edit").unwrap();
+        assert_eq!(edit["annotations"]["destructiveHint"], true);
+        assert_eq!(edit["inputSchema"]["properties"]["ops"]["maxItems"], MAX_OPS);
+        assert!(edit["inputSchema"]["properties"]["ops"]["items"]["anyOf"].is_array());
+        let look = tools.as_array().unwrap().iter()
+            .find(|t| t["name"] == "folio_look").unwrap();
+        assert_eq!(look["inputSchema"]["properties"]["width"]["maximum"], MAX_RENDER_WIDTH);
+        assert_eq!(look["inputSchema"]["properties"]["width"]["type"], "integer");
+        let export = tools.as_array().unwrap().iter()
+            .find(|t| t["name"] == "folio_export").unwrap();
+        assert!(export["inputSchema"]["properties"].get("inline").is_none());
+    }
+    #[test]
+    fn state_pagination_bounds_many_pages() {
+        let mut j = demo_project();
+        let page = j["pages"][0].clone();
+        j["pages"] = json!((0..501).map(|_| page.clone()).collect::<Vec<_>>());
+        ensure_ids(&mut j);
+        let state = state_of(&j, Value::Null, 150.0);
+        assert_eq!(state["pages"].as_array().unwrap().len(), MAX_STATE_PAGES);
+        assert_eq!(state["pages_total"], 501);
+        let tail = state_of_range(&j, Value::Null, 150.0, 500, 100);
+        assert_eq!(tail["pages"].as_array().unwrap().len(), 1);
+        assert_eq!(tail["page_offset"], 500);
+    }
+    #[test]
+    fn error_payload_always_has_code() {
+        assert_eq!(error_payload(&invalid("nope"))["code"], "invalid_argument");
+        assert_eq!(error_payload("unknown photo p99")["code"], "not_found");
+        assert_eq!(error_payload("frame f1 is locked")["code"], "locked");
+        assert_eq!(error_payload(&agent_error("permission_denied", "off"))["code"],
+            "permission_denied");
     }
 }

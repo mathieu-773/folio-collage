@@ -51,7 +51,9 @@ import {
   isTauri,
   listProjectRecordsApi,
   loadSamplePhotosApi,
+  readProjectRecordApi,
   scanFolderStreamApi,
+  statProjectRecordApi,
   writeProjectRecordApi,
   type ScanErrorItem,
   type ScanProgressEvent,
@@ -153,7 +155,7 @@ function editorSignature(snap: Omit<EditorSnapshot, 'historyPast'>): string {
     p: snap.pages,
     a: snap.activePageId,
     ph: snap.photos,
-    ai: snap.agentIds,
+    ai: snap.agentIds ?? {},
     sf: snap.sourceFolders,
   });
 }
@@ -532,6 +534,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const legacyAutosavePendingRef = useRef(false);
   const projectSessionRef = useRef(0);
   const lastPersistedRef = useRef<{ projectId: string; signature: string } | null>(null);
+  const lastWatchedStatRef = useRef<{ projectId: string; stamp: string } | null>(null);
   const flushInFlightRef = useRef<Promise<void> | null>(null);
   const latestEditorRef = useRef<EditorSnapshot | null>(null);
 
@@ -1636,6 +1639,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : nextPages[0].id;
       const nextFolders = record.state.sourceFolders ?? [];
       abortActiveScan();
+      lastWatchedStatRef.current = null;
       projectSessionRef.current++;
       replaceProject(nextPages, nextActiveId);
       setPhotos(storedPhotos);
@@ -1676,20 +1680,27 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Watch the active stored record for external edits (headless agent
   // CLI/MCP on the app-data file). Safe rule: reload only when the GUI
   // editor is clean (local signature == last persisted); if dirty,
-  // warn once per external version and keep GUI edits.
+  // warn once per external version and keep GUI edits. Uses a cheap
+  // file stat first and only reads the active record when mtime/size changes.
   const externalWarnedRef = useRef<string>('');
   useEffect(() => {
     if (!isTauri) return;
     let busy = false;
     const timer = window.setInterval(() => {
       const id = currentProjectIdRef.current;
-      if (!id || busy || !bootDoneRef.current) return;
+      if (!id || busy || !bootDoneRef.current || document.hidden || flushInFlightRef.current !== null) return;
       busy = true;
       void (async () => {
         try {
-          const entries = await listProjectRecordsApi();
-          const disk = entries.find((e) => e.record.id === id)?.record;
-          if (!disk || currentProjectIdRef.current !== id) return;
+          const st = await statProjectRecordApi(id);
+          if (!st || currentProjectIdRef.current !== id) return;
+          const stamp = `${st.mtimeSecs}:${st.mtimeNanos}:${st.bytes}`;
+          if (lastWatchedStatRef.current?.projectId === id && lastWatchedStatRef.current.stamp === stamp) return;
+          const entry = await readProjectRecordApi(id);
+          if (currentProjectIdRef.current !== id) return;
+          lastWatchedStatRef.current = { projectId: id, stamp };
+          const disk = entry?.record;
+          if (!disk) return;
           if (recordSignature(disk) === lastPersistedRef.current?.signature) return;
           const snap = latestEditorRef.current;
           const localSig = snap
@@ -1738,6 +1749,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return null;
     }
     abortActiveScan();
+    lastWatchedStatRef.current = null;
     projectSessionRef.current++;
     replaceProject([page], page.id);
     setPhotos([]);
@@ -1752,6 +1764,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         activePageId: page.id,
         photos: nextPhotos,
         sourceFolders: nextFolders,
+        agentIds: {},
         title,
       }),
     };
@@ -1809,6 +1822,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
       await writeProjectRecordApi(record);
       abortActiveScan();
+      lastWatchedStatRef.current = null;
       projectSessionRef.current++;
       replaceProject([page], page.id);
       setPhotos(res.photos);
@@ -1823,6 +1837,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           activePageId: page.id,
           photos: res.photos,
           sourceFolders: nextFolders,
+          agentIds: {},
           title,
         }),
       };
@@ -2230,7 +2245,11 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (sourceFolders.length === 0) { pushToast('No source folders to rescan', 'info'); return false; }
     let ok = true;
     for (const f of sourceFolders) {
-      ok = (await startFolderScanRef.current(f.path, f.recursive, true, true)) && ok;
+      const stepOk = await startFolderScanRef.current(f.path, f.recursive, true, true);
+      if (!stepOk) {
+        ok = false;
+        break;
+      }
     }
     if (ok) pushToast('Library rescanned (EXIF/stars refreshed)', 'success');
     return ok;
@@ -2294,14 +2313,16 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : 'Scan cancelled',
             'info'
           );
-        } else {
-          setLibrary(res.photos, [{ path: res.folder, recursive: res.recursive }], append);
+          return false;
+        }
+        setLibrary(res.photos, [{ path: res.folder, recursive: res.recursive }], append);
+        if (!metadataOnly) {
           pushToast(`Loaded ${res.photos.length} photo${res.photos.length === 1 ? '' : 's'}`, 'success');
-          if (res.errors.length > 0) {
-            pushToast(`Skipped ${res.errors.length} unreadable file${res.errors.length === 1 ? '' : 's'}`, 'warn');
-          } else if (res.skipped > 0) {
-            pushToast(`Skipped ${res.skipped} unreadable file${res.skipped === 1 ? '' : 's'}`, 'warn');
-          }
+        }
+        if (res.errors.length > 0) {
+          pushToast(`Skipped ${res.errors.length} unreadable file${res.errors.length === 1 ? '' : 's'}`, 'warn');
+        } else if (res.skipped > 0) {
+          pushToast(`Skipped ${res.skipped} unreadable file${res.skipped === 1 ? '' : 's'}`, 'warn');
         }
         return true;
       } catch (err) {

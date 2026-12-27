@@ -192,6 +192,8 @@ fn main() {
             media::get_cache_dir,
             media::clear_cache,
             projects::projects_list,
+            projects::project_stat,
+            projects::project_read,
             projects::project_write,
             projects::project_delete,
             projects::export_project_bundle,

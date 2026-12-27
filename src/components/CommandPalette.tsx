@@ -16,15 +16,21 @@ export const CommandPalette: React.FC = () => {
       if (mod && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault(); setOpen((v) => !v); setQuery(''); setSel(0); return;
       }
+      if (open && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        return;
+      }
       const t = e.target as HTMLElement | null;
       const editable = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-      if (e.key === ':' && !editable && !mod && !ctx.pickerOpen) {
+      if (e.key === ':' && !editable && !mod && !ctx.pickerOpen && !ctx.activeModal && !ctx.pendingDeletePhotoIds) {
         e.preventDefault(); setOpen(true); setQuery(''); setSel(0);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [ctx.pickerOpen]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, ctx.pickerOpen, ctx.activeModal, ctx.pendingDeletePhotoIds]);
 
   useEffect(() => { if (open) inputRef.current?.focus(); }, [open]);
 
@@ -47,21 +53,37 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <div className="modal-backdrop" onClick={() => setOpen(false)}>
-      <div className="modal" style={{ width: 460, alignSelf: 'flex-start', marginTop: '12vh' }} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command Palette"
+        style={{ width: 460, alignSelf: 'flex-start', marginTop: '12vh' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <input
           ref={inputRef} value={query} placeholder="Type a command…"
           onChange={(e) => { setQuery(e.target.value); setSel(0); }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') setOpen(false);
-            else if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, filtered.length - 1)); }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
-            else if (e.key === 'Enter') runSel(sel);
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSel((s) => (filtered.length === 0 ? 0 : Math.min(s + 1, filtered.length - 1)));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSel((s) => Math.max(s - 1, 0));
+            } else if (e.key === 'Enter') {
+              runSel(sel);
+            }
           }}
-          style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--border)', color: 'var(--text)', outline: 'none', fontSize: 'var(--text-body)' }}
+          style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--border-default)', color: 'var(--text-primary)', outline: 'none', fontSize: 'var(--text-body)' }}
         />
         <div style={{ maxHeight: 320, overflowY: 'auto', padding: 6 }}>
           {filtered.map((a, i) => (
-            <button key={a.id} className="ctx-item" style={{ width: '100%', background: i === sel ? 'var(--surface-hover, rgba(127,127,127,.15))' : undefined }}
+            <button key={a.id} className="ctx-item" style={{ width: '100%', background: i === sel ? 'var(--bg-panel-hover)' : undefined }}
               onMouseEnter={() => setSel(i)} onClick={() => runSel(i)}>
               <span className="ctx-left">{a.label}</span>
               {a.hint && <span className="ctx-shortcut">{a.hint}</span>}

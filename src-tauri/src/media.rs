@@ -976,7 +976,7 @@ fn cache_image_present(path: &Path) -> bool {
 /// (touch/copy/restore-mtime), so later opens stay on the zero-decode path.
 fn touch_cache_file(path: &Path, when: Option<SystemTime>) {
     let when = when.unwrap_or_else(SystemTime::now);
-    if let Ok(file) = std::fs::File::open(path) {
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(when);
     }
 }

@@ -629,6 +629,22 @@ export async function listProjectRecordsApi(): Promise<
   );
 }
 
+export async function statProjectRecordApi(
+  id: string
+): Promise<{ mtimeSecs: number; mtimeNanos: number; bytes: number } | null> {
+  if (!isTauri) return null;
+  return invoke<{ mtimeSecs: number; mtimeNanos: number; bytes: number } | null>('project_stat', { id });
+}
+
+export async function readProjectRecordApi(
+  id: string
+): Promise<{ record: StoredProjectRecord; bytes: number } | null> {
+  if (!isTauri) return null;
+  const entry = await invoke<{ record: unknown; bytes: number } | null>('project_read', { id });
+  if (!entry || !isStoredProjectRecord(entry.record)) return null;
+  return { record: entry.record as StoredProjectRecord, bytes: entry.bytes };
+}
+
 export async function writeProjectRecordApi(record: StoredProjectRecord): Promise<void> {
   if (isTauri) {
     await invoke('project_write', { record });

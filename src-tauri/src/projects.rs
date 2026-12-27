@@ -145,6 +145,77 @@ fn projects_list_blocking(app: &tauri::AppHandle) -> Result<Vec<ProjectListEntry
     Ok(entries)
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileStat {
+    pub mtime_secs: i64,
+    pub mtime_nanos: u32,
+    pub bytes: u64,
+}
+
+fn project_stat_in(dir: &std::path::Path, id: &str) -> Result<Option<ProjectFileStat>, String> {
+    let dest = dir.join(format!("{}.json", sanitize_project_id(id)?));
+    let meta = match std::fs::metadata(&dest) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let dur = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let (mtime_secs, mtime_nanos) = dur
+        .map(|d| (d.as_secs() as i64, d.subsec_nanos()))
+        .unwrap_or((0, 0));
+    Ok(Some(ProjectFileStat {
+        mtime_secs,
+        mtime_nanos,
+        bytes: meta.len(),
+    }))
+}
+
+fn project_read_in(dir: &std::path::Path, id: &str) -> Result<Option<ProjectListEntry>, String> {
+    let dest = dir.join(format!("{}.json", sanitize_project_id(id)?));
+    let meta = match std::fs::metadata(&dest) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let text = match std::fs::read_to_string(&dest) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let record = serde_json::from_str::<serde_json::Value>(&text)
+        .map_err(|e| format!("corrupt project JSON {}: {e}", dest.display()))?;
+    Ok(Some(ProjectListEntry {
+        record,
+        bytes: meta.len(),
+    }))
+}
+
+#[tauri::command]
+pub async fn project_stat(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Option<ProjectFileStat>, String> {
+    let dir = projects_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || project_stat_in(&dir, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_read(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Option<ProjectListEntry>, String> {
+    let dir = projects_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || project_read_in(&dir, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn project_write(app: tauri::AppHandle, record: serde_json::Value) -> Result<(), String> {
     let dir = projects_dir(&app);
@@ -518,6 +589,25 @@ mod project_bundle_tests {
             .map(|r| r.flatten().collect())
             .unwrap_or_default();
         assert!(remaining.is_empty(), "expected cleanup of extraction dir, found {remaining:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_stat_and_read_handle_present_and_missing() {
+        let dir = temp_dir("stat-read");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(project_stat_in(&dir, "missing-id").unwrap().is_none());
+        assert!(project_read_in(&dir, "missing-id").unwrap().is_none());
+        let path = dir.join("proj-1.json");
+        let payload = r#"{"id":"proj-1","title":"Test","state":{"pages":[]}}"#;
+        std::fs::write(&path, payload).unwrap();
+        let st = project_stat_in(&dir, "proj-1").unwrap().expect("expected stat");
+        assert_eq!(st.bytes, payload.len() as u64);
+        assert!(st.mtime_secs > 0);
+        let entry = project_read_in(&dir, "proj-1").unwrap().expect("expected entry");
+        assert_eq!(entry.bytes, payload.len() as u64);
+        assert_eq!(entry.record["id"], "proj-1");
+        assert_eq!(entry.record["title"], "Test");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

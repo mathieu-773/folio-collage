@@ -107,7 +107,14 @@ try {
     const headingCount = await exec(`return document.querySelectorAll('.panel-heading').length`);
     assert(headingCount === 0, `Expected 0 .panel-heading elements, got ${headingCount}`);
     const trayCount = await exec(`return document.querySelector('#tray-photo-count')?.textContent?.trim() || ''`);
-    assert(trayCount === '9 photos', `Expected #tray-photo-count to be '9 photos', got ${JSON.stringify(trayCount)}`);
+    assert(trayCount === '9', `Expected #tray-photo-count to be '9', got ${JSON.stringify(trayCount)}`);
+    const selectFit = await exec(`
+      const tray = document.querySelector('#media-tray-panel')?.getBoundingClientRect();
+      const btn = document.querySelector('#btn-tray-select-mode')?.getBoundingClientRect();
+      if (!tray || !btn) return { ok: false, reason: 'missing tray or select button' };
+      return { ok: btn.right <= tray.right + 0.5, btnRight: btn.right, trayRight: tray.right };
+    `);
+    assert(selectFit.ok, `Select button overflows tray: ${JSON.stringify(selectFit)}`);
     const badFontSizes = await exec(`
       const allowed = new Set([10, 11, 12, 14, 16]);
       const bad = [];
@@ -146,12 +153,14 @@ try {
       return {
         ok: true,
         isMulti: card.classList.contains('is-multi'),
+        userSelected: card.classList.contains('user-selected'),
         sheets: card.querySelectorAll('.picker-sheet').length,
         opacity: page ? getComputedStyle(page).opacity : null,
       };
     `);
     assert(pickerCardCheck.ok, `Example picker card check failed: ${JSON.stringify(pickerCardCheck)}`);
     assert(!pickerCardCheck.isMulti, 'Single-page example card must not have .is-multi');
+    assert(!pickerCardCheck.userSelected, 'Initial auto-selected example card must not have .user-selected');
     assert(pickerCardCheck.sheets === 0, `Single-page example card must render 0 .picker-sheet elements, got ${pickerCardCheck.sheets}`);
     assert(pickerCardCheck.opacity === '1', `Single-page .picker-card-page opacity should be '1', got ${JSON.stringify(pickerCardCheck.opacity)}`);
     await saveShot('webkit_picker.png');
@@ -473,6 +482,27 @@ try {
     await waitFor(async () =>
       (await exec(`return !document.querySelector('[role="dialog"][aria-label="Settings"]')`)),
       'settings modal closed');
+
+    // Command Palette opens with Ctrl+Shift+P, uses real theme text color, and closes on Esc.
+    await wd('POST', `/session/${session}/actions`, {
+      actions: [{ type: 'key', id: 'kbd', actions: [
+        { type: 'keyDown', value: '\uE009' }, { type: 'keyDown', value: '\uE008' },
+        { type: 'keyDown', value: 'P' }, { type: 'keyUp', value: 'P' },
+        { type: 'keyUp', value: '\uE008' }, { type: 'keyUp', value: '\uE009' },
+      ] }],
+    });
+    await waitFor(async () =>
+      (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Command Palette"]')`)),
+      'command palette open');
+    const palColor = await exec(`
+      const inp = document.querySelector('[role="dialog"][aria-label="Command Palette"] input');
+      return inp ? getComputedStyle(inp).color : '';
+    `);
+    assert(palColor && palColor !== 'rgb(0, 0, 0)', `Command Palette input color did not resolve from theme tokens: ${JSON.stringify(palColor)}`);
+    await keys('\uE00C'); // Escape closes palette
+    await waitFor(async () =>
+      (await exec(`return !document.querySelector('[role="dialog"][aria-label="Command Palette"]')`)),
+      'command palette closed');
   });
 } finally {
   if (session) await wd('DELETE', `/session/${session}`).catch(() => {});

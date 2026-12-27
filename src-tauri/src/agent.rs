@@ -2308,8 +2308,14 @@ fn parse_cli(argv: &[String]) -> (String, Value) {
                 None => (flag.to_string(), None),
             };
             let norm = key.replace('-', "_");
-            if matches!(norm.as_str(), "headless" | "live" | "look" | "unused_only" | "recursive" | "inline") {
-                args[norm] = json!(true);
+            if norm == "no_recursive" {
+                args["recursive"] = json!(false);
+            } else if matches!(norm.as_str(), "headless" | "live" | "look" | "unused_only" | "recursive" | "inline") {
+                args[norm] = match inline.as_deref() {
+                    None | Some("true") | Some("1") => json!(true),
+                    Some("false") | Some("0") => json!(false),
+                    Some(other) => json!(other),
+                };
             } else {
                 let value = inline.or_else(|| { i += 1; argv.get(i).cloned() }).unwrap_or_default();
                 if matches!(norm.as_str(),
@@ -3077,5 +3083,30 @@ mod tests {
         assert_eq!(error_payload("frame f1 is locked")["code"], "locked");
         assert_eq!(error_payload(&agent_error("permission_denied", "off"))["code"],
             "permission_denied");
+    }
+    #[test]
+    fn parse_cli_boolean_flags() {
+        let off_eq: Vec<String> = ["photos", "dir", "--recursive=false"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&off_eq);
+        assert_eq!(args["recursive"], json!(false));
+        assert!(validate_args(&verb, &args).is_ok(), "{args}");
+
+        let off_no: Vec<String> = ["photos", "dir", "--no-recursive"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&off_no);
+        assert_eq!(args["recursive"], json!(false));
+        assert!(validate_args(&verb, &args).is_ok(), "{args}");
+
+        let on_eq: Vec<String> = ["photos", "dir", "--recursive=1"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&on_eq);
+        assert_eq!(args["recursive"], json!(true));
+        assert!(validate_args(&verb, &args).is_ok(), "{args}");
+
+        let bad: Vec<String> = ["photos", "dir", "--recursive=maybe"]
+            .iter().map(|s| s.to_string()).collect();
+        let (verb, args) = parse_cli(&bad);
+        assert!(validate_args(&verb, &args).is_err(), "{args}");
     }
 }

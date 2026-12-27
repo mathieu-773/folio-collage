@@ -69,15 +69,17 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   glide to the smart crop when done — the motion reads as "found the
   best crop", not a loading glitch. Cache per photo so re-placing is
   instant.
-- **Command palette (Ctrl+Shift+P) for rare actions.** Reindex
-  (rescan EXIF/stars into app data) and similar infrequent actions live
+- **Command palette (Ctrl+Shift+P) for rare actions.** "Rescan
+  Library (EXIF / Stars)" and similar infrequent actions live
   in the palette and context menus, not as permanent UI buttons —
   no clutter for things used rarely.
 - **Picker fan: big consistent fan (C1).** The cleaned-up small
   right-peek fan is too timid and inconsistent (empty/single-page
   cards don't move). Mathieu prefers the wide C1 fan for all page
-  counts; lift-above-the-plane refinements (4/4b, zoom-limited
-  overflow) are being compared — final pick pending, not settled.
+  counts. Final pick (2026-12-27): **4b, lift above the plane,
+  zoom-limited** — fan rises with deep shadow, scale .88 / 20px
+  spread so it barely escapes the frame (top overflow only,
+  neighbour-safe); empty/single-page lift + tilt.
 - **Tray scroll never moves on drop.** Dropping a photo into the
   canvas must not scroll the media tray; he's working in that month.
 - **Agent interface (2026-12-26).** External agents via CLI/MCP, no

@@ -608,25 +608,49 @@ function writeBrowserProjectRecords(records: StoredProjectRecord[]): void {
   }
 }
 
-export async function listProjectRecordsApi(): Promise<
-  Array<{ record: StoredProjectRecord; bytes: number }>
-> {
+export interface CorruptProjectFile {
+  filename: string;
+  path: string;
+  error: string;
+}
+
+export async function listProjectRecordsWithWarningsApi(): Promise<{
+  entries: Array<{ record: StoredProjectRecord; bytes: number }>;
+  warnings: CorruptProjectFile[];
+}> {
   if (isTauri) {
     try {
       setCacheDir(await invoke<string>('get_cache_dir'));
     } catch {
       // older backend fallback
     }
-    const entries = await invoke<Array<{ record: unknown; bytes: number }>>('projects_list');
-    return sortByModifiedDesc(
-      entries
-        .filter((e) => isStoredProjectRecord(e.record))
-        .map((e) => ({ record: e.record as StoredProjectRecord, bytes: e.bytes }))
-    );
+    const raw = await invoke<
+      | { entries: Array<{ record: unknown; bytes: number }>; warnings?: CorruptProjectFile[] }
+      | Array<{ record: unknown; bytes: number }>
+    >('projects_list');
+    const rawEntries = Array.isArray(raw) ? raw : raw.entries;
+    const warnings = Array.isArray(raw) ? [] : (raw.warnings ?? []);
+    return {
+      entries: sortByModifiedDesc(
+        rawEntries
+          .filter((e) => isStoredProjectRecord(e.record))
+          .map((e) => ({ record: e.record as StoredProjectRecord, bytes: e.bytes }))
+      ),
+      warnings,
+    };
   }
-  return sortByModifiedDesc(
-    readBrowserProjectRecords().map((record) => ({ record, bytes: recordBytes(record) }))
-  );
+  return {
+    entries: sortByModifiedDesc(
+      readBrowserProjectRecords().map((record) => ({ record, bytes: recordBytes(record) }))
+    ),
+    warnings: [],
+  };
+}
+
+export async function listProjectRecordsApi(): Promise<
+  Array<{ record: StoredProjectRecord; bytes: number }>
+> {
+  return (await listProjectRecordsWithWarningsApi()).entries;
 }
 
 export async function statProjectRecordApi(

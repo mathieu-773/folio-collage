@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Copy,
   FileDown,
   FolderOpen,
@@ -129,6 +132,7 @@ export const ProjectPicker: React.FC = () => {
     pickerOpen,
     projects,
     projectsLoading,
+    corruptProjects,
     currentProjectId,
     closePicker,
     createProject,
@@ -151,6 +155,7 @@ export const ProjectPicker: React.FC = () => {
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [corruptOpen, setCorruptOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [iconOk, setIconOk] = useState(true);
 
@@ -460,6 +465,31 @@ export const ProjectPicker: React.FC = () => {
 
         <div className="picker-content">
           <div className="picker-grid-scroll">
+            {corruptProjects.length > 0 && (
+              <div id="picker-corrupt-banner" className="picker-corrupt-banner" role="alert">
+                <button
+                  type="button"
+                  className="picker-corrupt-toggle"
+                  aria-expanded={corruptOpen}
+                  onClick={() => setCorruptOpen((v) => !v)}
+                >
+                  <AlertTriangle size={13} color="var(--warn)" style={{ flexShrink: 0 }} />
+                  {corruptOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  <span>
+                    {corruptProjects.length} project file{corruptProjects.length === 1 ? '' : 's'} could not be opened (preserved on disk) · Details
+                  </span>
+                </button>
+                {corruptOpen && (
+                  <div className="picker-corrupt-list mono">
+                    {corruptProjects.map((w) => (
+                      <div key={w.path} title={w.path}>
+                        {w.filename}: {w.error} ({w.path})
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {projectsLoading ? (
               <div className="picker-empty">Loading projects…</div>
             ) : projects.length === 0 ? (

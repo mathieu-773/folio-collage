@@ -49,12 +49,13 @@ import {
   exportProjectBundleApi,
   importProjectApi,
   isTauri,
-  listProjectRecordsApi,
+  listProjectRecordsWithWarningsApi,
   loadSamplePhotosApi,
   readProjectRecordApi,
   scanFolderStreamApi,
   statProjectRecordApi,
   writeProjectRecordApi,
+  type CorruptProjectFile,
   type ScanErrorItem,
   type ScanProgressEvent,
   type StoredProjectRecord,
@@ -351,6 +352,7 @@ interface CollageContextValue {
   // Stored projects & project picker
   projects: ProjectListEntry[];
   projectsLoading: boolean;
+  corruptProjects: CorruptProjectFile[];
   currentProjectId: string | null;
   pickerOpen: boolean;
   openPicker: () => void;
@@ -523,6 +525,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // placeholder until a project is opened/created (suppressAutosaveRef).
   const [projects, setProjects] = useState<ProjectListEntry[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
+  const [corruptProjects, setCorruptProjects] = useState<CorruptProjectFile[]>([]);
   const [currentProjectId, setCurrentProjectIdState] = useState<string | null>(null);
   const [pickerOpen, setPickerOpenRaw] = useState(false);
   const projectsRef = useRef<ProjectListEntry[]>([]);
@@ -1535,7 +1538,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const refreshProjects = useCallback(async () => {
     try {
-      setProjectEntries(await listProjectRecordsApi());
+      const res = await listProjectRecordsWithWarningsApi();
+      setProjectEntries(res.entries);
+      setCorruptProjects(res.warnings);
     } catch {
       // keep the locally known list
     }
@@ -2097,7 +2102,9 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const legacy = await readLegacyAutosave();
       let entries: ProjectListEntry[] | null = null;
       try {
-        entries = await listProjectRecordsApi();
+        const res = await listProjectRecordsWithWarningsApi();
+        entries = res.entries;
+        setCorruptProjects(res.warnings);
       } catch {
         entries = null; // project storage unavailable
       }
@@ -3548,6 +3555,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveNow,
     projects,
     projectsLoading,
+    corruptProjects,
     currentProjectId,
     pickerOpen,
     openPicker,

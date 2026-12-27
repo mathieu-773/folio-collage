@@ -11,7 +11,7 @@ const FORMAT_META: Array<{ id: ExportFormat; label: string; desc: string }> = [
   { id: 'pdf', label: 'PDF', desc: 'Print-ready exact physical page dimensions' },
   { id: 'png', label: 'PNG', desc: 'Lossless sRGB raster image' },
   { id: 'tiff', label: 'TIFF', desc: 'Archival lossless print master (LZW)' },
-  { id: 'webp', label: 'WebP', desc: 'Compact modern web & screen format' },
+  { id: 'webp', label: 'WebP', desc: 'Compact web & screen format (sRGB pixels, no print DPI)' },
 ];
 
 export const ExportModal: React.FC = () => {

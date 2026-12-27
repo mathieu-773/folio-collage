@@ -9,9 +9,12 @@ const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
 
 // ---------- Generic file & autosave commands ----------
 
-/// Restrict generic text IPC to JSON files (`.json` / `.folio.json`).
-fn validate_json_path(path: &str) -> Result<PathBuf, String> {
+/// Restrict generic text IPC to `.json` files inside `base_dir` (app data dir).
+fn validate_app_json_path(base_dir: &Path, path: &str) -> Result<PathBuf, String> {
     let dest = PathBuf::from(path);
+    if dest.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(format!("Parent directory traversal is not allowed: {path}"));
+    }
     let is_json = dest
         .extension()
         .and_then(|e| e.to_str())
@@ -20,13 +23,33 @@ fn validate_json_path(path: &str) -> Result<PathBuf, String> {
     if !is_json {
         return Err(format!("Only .json project files are allowed: {path}"));
     }
-    Ok(dest)
+    let _ = std::fs::create_dir_all(base_dir);
+    let canon_base = std::fs::canonicalize(base_dir)
+        .map_err(|e| format!("Cannot resolve app data directory: {e}"))?;
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| format!("JSON path must be inside app data directory: {path}"))?;
+    let canon_parent = std::fs::canonicalize(parent)
+        .map_err(|_| format!("JSON path directory is missing or outside app data directory: {path}"))?;
+    if !canon_parent.starts_with(&canon_base) {
+        return Err(format!("JSON path is outside app data directory: {path}"));
+    }
+    let fname = dest
+        .file_name()
+        .ok_or_else(|| format!("Invalid JSON file path: {path}"))?;
+    Ok(canon_parent.join(fname))
 }
 
 #[tauri::command]
-pub async fn write_text_file(path: String, contents: String) -> Result<(), String> {
+pub async fn write_text_file(
+    app: tauri::AppHandle,
+    path: String,
+    contents: String,
+) -> Result<(), String> {
+    let base = data_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        let dest = validate_json_path(&path)?;
+        let dest = validate_app_json_path(&base, &path)?;
         write_atomic(&dest, contents.as_bytes())
     })
     .await
@@ -34,9 +57,10 @@ pub async fn write_text_file(path: String, contents: String) -> Result<(), Strin
 }
 
 #[tauri::command]
-pub async fn read_text_file(path: String) -> Result<String, String> {
+pub async fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    let base = data_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        let src = validate_json_path(&path)?;
+        let src = validate_app_json_path(&base, &path)?;
         std::fs::read_to_string(&src).map_err(|e| e.to_string())
     })
     .await
@@ -101,48 +125,77 @@ pub struct ProjectListEntry {
     pub bytes: u64,
 }
 
-#[tauri::command]
-pub async fn projects_list(app: tauri::AppHandle) -> Result<Vec<ProjectListEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || projects_list_blocking(&app))
-        .await
-        .map_err(|e| e.to_string())?
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorruptProjectFile {
+    pub filename: String,
+    pub path: String,
+    pub error: String,
 }
 
-fn projects_list_blocking(app: &tauri::AppHandle) -> Result<Vec<ProjectListEntry>, String> {
-    let dir = projects_dir(app);
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectsListResult {
+    pub entries: Vec<ProjectListEntry>,
+    pub warnings: Vec<CorruptProjectFile>,
+}
+
+#[tauri::command]
+pub async fn projects_list(app: tauri::AppHandle) -> Result<ProjectsListResult, String> {
+    let dir = projects_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || projects_list_in(&dir))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn projects_list_in(dir: &Path) -> ProjectsListResult {
     let mut entries = Vec::new();
-    let Ok(read) = std::fs::read_dir(&dir) else {
-        return Ok(entries);
+    let mut warnings = Vec::new();
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return ProjectsListResult { entries, warnings };
     };
     for entry in read.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
+        let filename = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let path_str = path.to_string_lossy().to_string();
         let bytes = match entry.metadata() {
             Ok(m) => m.len(),
             Err(e) => {
-                eprintln!("warn: cannot stat project file {}: {e}", path.display());
+                let msg = e.to_string();
+                eprintln!("warn: cannot stat project file {}: {msg}", path.display());
+                warnings.push(CorruptProjectFile { filename, path: path_str, error: msg });
                 continue;
             }
         };
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("warn: unreadable project file {} (preserved on disk): {e}", path.display());
+                let msg = e.to_string();
+                eprintln!("warn: unreadable project file {} (preserved on disk): {msg}", path.display());
+                warnings.push(CorruptProjectFile { filename, path: path_str, error: msg });
                 continue;
             }
         };
         let record = match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("warn: corrupt project JSON {} (preserved on disk): {e}", path.display());
+                let msg = e.to_string();
+                eprintln!("warn: corrupt project JSON {} (preserved on disk): {msg}", path.display());
+                warnings.push(CorruptProjectFile { filename, path: path_str, error: msg });
                 continue;
             }
         };
         entries.push(ProjectListEntry { record, bytes });
     }
-    Ok(entries)
+    warnings.sort_by(|a, b| a.filename.cmp(&b.filename));
+    ProjectsListResult { entries, warnings }
 }
 
 #[derive(Debug, Serialize)]
@@ -501,10 +554,15 @@ mod project_bundle_tests {
 
     #[test]
     fn validate_json_path_rejects_non_json() {
-        assert!(validate_json_path("/tmp/foo.folio.json").is_ok());
-        assert!(validate_json_path("/tmp/foo.JSON").is_ok());
-        assert!(validate_json_path("/etc/passwd").is_err());
-        assert!(validate_json_path("/home/user/.bashrc").is_err());
+        let base = temp_dir("json-ext");
+        std::fs::create_dir_all(&base).unwrap();
+        let lower = base.join("foo.folio.json");
+        let upper = base.join("foo.JSON");
+        assert!(validate_app_json_path(&base, lower.to_str().unwrap()).is_ok());
+        assert!(validate_app_json_path(&base, upper.to_str().unwrap()).is_ok());
+        assert!(validate_app_json_path(&base, "/etc/passwd").is_err());
+        assert!(validate_app_json_path(&base, "/home/user/.bashrc").is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -608,6 +666,41 @@ mod project_bundle_tests {
         assert_eq!(entry.bytes, payload.len() as u64);
         assert_eq!(entry.record["id"], "proj-1");
         assert_eq!(entry.record["title"], "Test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_app_json_path_restricts_to_base_dir() {
+        let base = temp_dir("json-scope");
+        let sub = base.join("projects");
+        std::fs::create_dir_all(&sub).unwrap();
+        let ok = sub.join("ok.json");
+        assert!(validate_app_json_path(&base, ok.to_str().unwrap()).is_ok());
+        assert!(validate_app_json_path(&base, "/etc/hosts.json").is_err());
+        assert!(validate_app_json_path(&base, "/tmp/outside.json").is_err());
+        let traversal = format!("{}/../escape.json", base.display());
+        assert!(validate_app_json_path(&base, &traversal).is_err());
+        let non_json = sub.join("ok.txt");
+        assert!(validate_app_json_path(&base, non_json.to_str().unwrap()).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn projects_list_reports_corrupt_json_without_dropping_valid() {
+        let dir = temp_dir("corrupt-list");
+        std::fs::create_dir_all(&dir).unwrap();
+        let valid = dir.join("good.json");
+        let corrupt = dir.join("bad.json");
+        std::fs::write(&valid, r#"{"id":"good","title":"Good","state":{"pages":[]}}"#).unwrap();
+        std::fs::write(&corrupt, "{not valid json").unwrap();
+        let res = projects_list_in(&dir);
+        assert_eq!(res.entries.len(), 1);
+        assert_eq!(res.entries[0].record["id"], "good");
+        assert_eq!(res.warnings.len(), 1);
+        assert_eq!(res.warnings[0].filename, "bad.json");
+        assert!(res.warnings[0].path.ends_with("bad.json"));
+        assert!(!res.warnings[0].error.is_empty());
+        assert!(corrupt.exists(), "corrupt file must be preserved on disk");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

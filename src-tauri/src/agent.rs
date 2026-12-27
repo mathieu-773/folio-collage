@@ -2225,7 +2225,7 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
         const MAX_IPC_CONNS: usize = 16;
         const MAX_IPC_LINE_BYTES: u64 = 4 * 1024 * 1024;
         let active_conns = Arc::new(AtomicUsize::new(0));
-        let serve = |listener: UnixListener, app: tauri::AppHandle, token: String, require_token: bool, active_conns: Arc<AtomicUsize>| {
+        let serve = |listener: UnixListener, app: tauri::AppHandle, token: String, active_conns: Arc<AtomicUsize>| {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
                 let timeout = Some(std::time::Duration::from_secs(10));
@@ -2253,13 +2253,8 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
                     let req: Value = serde_json::from_str(line.trim()).unwrap_or(json!({}));
                     let mut writer = stream;
                     let given = req.get("token").and_then(|v| v.as_str()).unwrap_or("");
-                    // Per-instance socket strictly requires the discovery token (empty or wrong rejected).
-                    // Legacy well-known ipc.sock only rejects non-empty wrong tokens (still 0600 in 0700 dir).
-                    let bad_token = if require_token {
-                        !token.is_empty() && given != token
-                    } else {
-                        !token.is_empty() && !given.is_empty() && given != token
-                    };
+                    // Require the discovery token on both per-instance and legacy ipc.sock sockets.
+                    let bad_token = !token.is_empty() && given != token;
                     if bad_token {
                         let _ = writeln!(writer, "{}", json!({
                             "error": "bad agent token (rediscover via $XDG_RUNTIME_DIR/folio/instances)",
@@ -2267,6 +2262,15 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
                         return;
                     }
                     let verb = s(&req, "verb");
+                    if verb == "focus" {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                        let _ = writeln!(writer, "{}", json!({ "result": { "focused": true } }));
+                        return;
+                    }
                     let args = req.get("args").cloned().unwrap_or(json!({}));
                     let state = app.state::<AgentState>();
                     let resp = match handle_live(&app, &state, &verb, &args) {
@@ -2287,10 +2291,32 @@ pub fn start_ipc_server(app: tauri::AppHandle) {
             let app2 = app.clone();
             let token2 = token.clone();
             let conns2 = active_conns.clone();
-            std::thread::spawn(move || serve(extra, app2, token2, false, conns2));
+            std::thread::spawn(move || serve(extra, app2, token2, conns2));
         }
-        serve(listener, app, token, true, active_conns);
+        serve(listener, app, token, active_conns);
     });
+}
+
+/// Ask an already-running Folio GUI instance (matching `pid`, or the first
+/// live instance if `None`) to bring its main window to the foreground.
+pub fn focus_running_instance(pid: Option<u32>) -> bool {
+    let discoveries = read_discoveries();
+    let chosen = pid
+        .and_then(|want| discoveries.iter().find(|d| d.pid == want))
+        .or_else(|| discoveries.iter().find(|d| !d.token.is_empty()));
+    let Some(d) = chosen else { return false };
+    let Ok(stream) = UnixStream::connect(&d.socket) else { return false };
+    let timeout = Some(std::time::Duration::from_secs(2));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    let Ok(mut writer) = stream.try_clone() else { return false };
+    let req = json!({ "verb": "focus", "args": {}, "token": d.token });
+    if writeln!(writer, "{req}").is_err() {
+        return false;
+    }
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).map(|n| n > 0).unwrap_or(false)
 }
 use tauri::Manager as _;
 

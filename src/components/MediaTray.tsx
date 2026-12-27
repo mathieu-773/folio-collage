@@ -15,18 +15,24 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { fuzzyMatch } from '@shared/fuzzy';
 import type { GroupByMode, OrientationType, PhotoItem, SortByMode } from '@shared/types';
 import { getImageUrl, loadSamplePhotosApi, uploadPhotosApi } from '../api/client';
 import { useCollage } from '../state/store';
 import { consumeDragClickSuppression, startPointerDrag } from '../state/pointerDrag';
 import { EASE_OUT, prefersReducedMotion } from '../state/motion';
 import {
+  buildPhotoIndex,
+  filterAndSortPhotos,
+  getAvailableYearsFromIndex,
+} from '../state/trayFilter';
+import {
   TRAY_GROUP_H,
   activeStickyGroupRow,
   buildVirtualTrayLayout,
   sliceVisibleRows,
 } from '../state/trayVirtual';
+
+const EMPTY_USAGE: Record<string, number> = {};
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -143,14 +149,12 @@ export const MediaTray: React.FC = () => {
     });
   };
 
-  const availableYears = useMemo(() => {
-    const yrs = new Set<string>();
-    for (const p of photos) {
-      const y = new Date(p.captureDate).getFullYear();
-      if (Number.isFinite(y)) yrs.add(String(y));
-    }
-    return Array.from(yrs).sort((a, b) => Number(b) - Number(a));
-  }, [photos]);
+  const photoIndex = useMemo(() => buildPhotoIndex(photos), [photos]);
+
+  const availableYears = useMemo(
+    () => getAvailableYearsFromIndex(photoIndex),
+    [photoIndex]
+  );
 
   const activeAdvancedFilterCount = useMemo(() => {
     let c = 0;
@@ -165,91 +169,13 @@ export const MediaTray: React.FC = () => {
     return c;
   }, [filters]);
 
-  const filteredPhotos = useMemo(() => {
-    const q = deferredSearch.trim();
-    const list: Array<{ photo: PhotoItem; score: number }> = [];
-    for (const p of photos) {
-      const used = usageCounts[p.id] || 0;
-      if (filters.hideUsed && used > 0) continue;
-      if (filters.usageFilter === 'unused' && used > 0) continue;
-      if (filters.usageFilter === 'used' && used === 0) continue;
-      if (filters.orientation !== 'all' && p.orientationType !== filters.orientation) continue;
-      if (p.rating < filters.minRating) continue;
+  const usageFilterActive = filters.hideUsed || filters.usageFilter !== 'all';
+  const effectiveUsage = usageFilterActive ? usageCounts : EMPTY_USAGE;
 
-      const d = new Date(p.captureDate);
-      const validDate = !Number.isNaN(d.getTime());
-      const yStr = validDate ? String(d.getFullYear()) : '';
-      if (filters.year !== 'all' && yStr !== filters.year) continue;
-      if (filters.month !== 'all' && (!validDate || String(d.getMonth() + 1) !== filters.month)) continue;
-      if (filters.aspect !== 'all') {
-        // Measured from actual pixel dimensions; ~6% tolerance so
-        // lightly trimmed photos still count as their ratio.
-        const r = p.width / Math.max(1, p.height);
-        const targets: Record<string, number> = {
-          '4:3': 4 / 3,
-          '3:4': 3 / 4,
-          '3:2': 3 / 2,
-          '2:3': 2 / 3,
-          '16:9': 16 / 9,
-          '9:16': 9 / 16,
-          '1:1': 1,
-        };
-        const near = Object.values(targets).some((t) => Math.abs(Math.log(r / t)) < 0.06);
-        if (filters.aspect === 'other') {
-          if (near) continue;
-        } else if (
-          !(filters.aspect in targets) ||
-          Math.abs(Math.log(r / targets[filters.aspect])) >= 0.06
-        ) {
-          continue;
-        }
-      }
-      if (filters.dateFrom) {
-        const dayStr = formatShortDate(p.captureDate);
-        if (dayStr < filters.dateFrom) continue;
-      }
-      if (filters.dateTo) {
-        const dayStr = formatShortDate(p.captureDate);
-        if (dayStr > filters.dateTo) continue;
-      }
-
-      if (q) {
-        const hay = `${p.subfolder ? `${p.subfolder}/` : ''}${p.filename}`;
-        const m = fuzzyMatch(q, hay);
-        if (!m.matches) continue;
-        list.push({ photo: p, score: m.score });
-      } else {
-        list.push({ photo: p, score: 0 });
-      }
-    }
-
-    list.sort((a, b) => {
-      if (q && Math.abs(b.score - a.score) > 5) {
-        return b.score - a.score;
-      }
-      const pa = a.photo;
-      const pb = b.photo;
-      switch (filters.sortBy) {
-        case 'rating-desc': {
-          // Rated photos high->low, unrated (0) cleanly last, then newest capture date
-          const ra = pa.rating > 0 ? pa.rating : -1;
-          const rb = pb.rating > 0 ? pb.rating : -1;
-          if (rb !== ra) return rb - ra;
-          return pb.captureDate.localeCompare(pa.captureDate);
-        }
-        case 'date-desc':
-          return pb.captureDate.localeCompare(pa.captureDate);
-        case 'date-asc':
-          return pa.captureDate.localeCompare(pb.captureDate);
-        case 'filename':
-          return pa.filename.localeCompare(pb.filename);
-        case 'aspect':
-          return pb.aspectRatio - pa.aspectRatio;
-      }
-    });
-
-    return list.map((x) => x.photo);
-  }, [deferredSearch, filters, photos, usageCounts]);
+  const filteredPhotos = useMemo(
+    () => filterAndSortPhotos(photoIndex, filters, deferredSearch, effectiveUsage),
+    [photoIndex, filters, deferredSearch, effectiveUsage]
+  );
 
   const groups = useMemo<PhotoGroup[]>(() => {
     if (filters.groupBy === 'none') {

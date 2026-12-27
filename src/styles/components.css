@@ -1659,6 +1659,40 @@ button { line-height: 1; }
   margin-top: 14px;
 }
 
+.picker-corrupt-banner {
+  margin: 14px 22px 0;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--text-primary);
+  font-size: var(--text-label);
+}
+
+.picker-corrupt-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker-corrupt-list {
+  padding: 0 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+  font-size: var(--text-micro);
+  color: var(--text-secondary);
+}
+
 /* Cards: lift-above-plane fan (Mathieu's pick, geometry revised
    2026-12-27) — constant total fan at any page count (2: ±26px/±4°,
    3: ±40px/±6°, 4+: ±44px/±7°), sheets capped at 7, per-sheet step

@@ -170,9 +170,17 @@ npm run desktop:build   # .deb / AppImage bundle
 
 The browser/Express mode (`npm start`) still works for development.
 
-Exports embed print DPI metadata (JPEG JFIF density, PNG pHYs, TIFF
-resolution tags) and WebP export is lossy via vendored libwebp at the
-chosen quality (100 = lossless).
+Exports embed print DPI metadata and sRGB ICC profiles for JPEG
+(JFIF density), PNG (pHYs + ICC), TIFF (resolution tags + ICC), and
+PDF (physical page size in mm). WebP export is screen-only via vendored
+libwebp at the chosen quality (100 = lossless) and does not embed print
+DPI or ICC metadata.
+
+Desktop notes:
+- Hidden files and directories starting with `.` are skipped during folder scans.
+- `folio --scan <folder> [--recursive] [--cache-dir <dir>] [--progress]` writes progress lines to `stderr` when `--progress` is passed, keeping `stdout` strictly valid JSON.
+- The desktop GUI enforces a single-instance lock (`gui.lock` in app data); launching a second instance focuses the existing window.
+- All live agent IPC sockets (per-instance and legacy `ipc.sock`) require the discovery token from `$XDG_RUNTIME_DIR/folio/instances/`.
 
 ### Packaging a `.deb` (and `.tar.xz`)
 

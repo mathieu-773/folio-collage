@@ -769,7 +769,7 @@ fn heic_header_info(path: &Path) -> Option<(u32, u32, bool)> {
 }
 
 /// HEIC fallback: system heif-convert with unique temp file + RAII cleanup.
-fn decode_heic_convert(path: &Path) -> Result<RgbaImage, String> {
+fn decode_heic_convert(path: &Path) -> Result<(RgbaImage, bool), String> {
     let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!(
         "folio-heic-{}-{}-{seq}.png",
@@ -786,13 +786,14 @@ fn decode_heic_convert(path: &Path) -> Result<RgbaImage, String> {
     if !status.success() {
         return Err(format!("heif-convert failed for {}", path.display()));
     }
-    let img = ImageReader::open(&tmp)
-        .map_err(|e| e.to_string())?
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .decode()
-        .map_err(|e| e.to_string())?;
-    Ok(img.to_rgba8())
+    let (img, has_icc) = decode_to_srgb_info(&tmp)?;
+    if !has_icc {
+        eprintln!(
+            "warn: heif-convert fallback for {} had no embedded ICC profile; wide-gamut colors may be unconverted",
+            path.display()
+        );
+    }
+    Ok((img, has_icc))
 }
 
 fn decode_heic(path: &Path) -> Result<(RgbaImage, bool), String> {
@@ -803,7 +804,7 @@ fn decode_heic(path: &Path) -> Result<(RgbaImage, bool), String> {
             Err(e) => eprintln!("libheif-rs failed ({e}), falling back to heif-convert"),
         }
     }
-    Ok((decode_heic_convert(path)?, false))
+    decode_heic_convert(path)
 }
 
 /// Single decode entry point. Returns (pixels, had_embedded_icc).
@@ -870,7 +871,7 @@ pub(crate) fn fallback_cache_dir() -> PathBuf {
         .join("folio-cache")
 }
 
-fn fallback_data_dir() -> PathBuf {
+pub(crate) fn fallback_data_dir() -> PathBuf {
     if let Ok(x) = std::env::var("XDG_DATA_HOME") {
         if !x.is_empty() {
             return PathBuf::from(x).join(APP_IDENTIFIER);
@@ -1286,22 +1287,22 @@ fn inspect_photo_mode(
             }
             Err(e) => {
                 eprintln!("libheif-rs failed ({e}), falling back to heif-convert");
-                let img = decode_heic_convert(&abs)?;
+                let (img, conv_icc) = decode_heic_convert(&abs)?;
                 let (w, h) = img.dimensions();
                 if let Err(we) = write_cache_images(&id, &abs, &img, cache) {
                     eprintln!("warn: cache write failed for {}: {we}", abs.display());
                 }
-                (w, h, false, read_exif_container(&abs), scan_xmp_rating(&abs), true)
+                (w, h, conv_icc, read_exif_container(&abs), scan_xmp_rating(&abs), true)
             }
         }
         #[cfg(not(feature = "libheif"))]
         {
-            let img = decode_heic_convert(&abs)?;
+            let (img, conv_icc) = decode_heic_convert(&abs)?;
             let (w, h) = img.dimensions();
             if let Err(we) = write_cache_images(&id, &abs, &img, cache) {
                 eprintln!("warn: cache write failed for {}: {we}", abs.display());
             }
-            (w, h, false, read_exif_container(&abs), scan_xmp_rating(&abs), true)
+            (w, h, conv_icc, read_exif_container(&abs), scan_xmp_rating(&abs), true)
         }
     } else {
         let (img, has_icc) = decode_to_srgb_info(&abs)?;

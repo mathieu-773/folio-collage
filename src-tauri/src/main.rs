@@ -7,8 +7,10 @@ mod projects;
 mod smart;
 
 use export::{render_plan, RenderPlan};
-use media::{fallback_cache_dir, scan_folder_impl};
+use media::{fallback_cache_dir, fallback_data_dir, scan_folder_with_callbacks};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use tauri::Manager;
 
 fn print_help() {
     println!(
@@ -19,7 +21,7 @@ Usage:
   folio --version | -V                      Print version and exit
   folio --help | -h                         Print this help and exit
   folio --scan <folder> [--recursive]       Scan a folder and print JSON summary
-        [--cache-dir <dir>]
+        [--cache-dir <dir>] [--progress]
   folio --export <plan.json> <out.png>      Render a single export plan
   folio agent <verb> [args...]              Run agent CLI (see `folio agent guide`)
   folio mcp [--inline-images]               Run MCP stdio server
@@ -29,15 +31,19 @@ Usage:
     );
 }
 
-fn parse_scan_args(args: &[String]) -> Result<(String, bool, PathBuf), String> {
+fn parse_scan_args(args: &[String]) -> Result<(String, bool, PathBuf, bool), String> {
     let mut folder: Option<String> = None;
     let mut recursive = false;
     let mut cache: Option<PathBuf> = None;
+    let mut progress = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--recursive" | "-r" => {
                 recursive = true;
+            }
+            "--progress" | "-v" | "--verbose" => {
+                progress = true;
             }
             "--cache-dir" => {
                 i += 1;
@@ -60,7 +66,54 @@ fn parse_scan_args(args: &[String]) -> Result<(String, bool, PathBuf), String> {
         i += 1;
     }
     let folder = folder.ok_or_else(|| "--scan requires a <folder> argument".to_string())?;
-    Ok((folder, recursive, cache.unwrap_or_else(fallback_cache_dir)))
+    Ok((folder, recursive, cache.unwrap_or_else(fallback_cache_dir), progress))
+}
+
+#[cfg(unix)]
+fn acquire_single_instance_lock(lock_path: &Path) -> Result<Option<std::fs::File>, String> {
+    use std::os::unix::io::AsRawFd;
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(lock_path)
+        .map_err(|e| e.to_string())?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EWOULDBLOCK)
+            || err.raw_os_error() == Some(libc::EAGAIN)
+        {
+            return Ok(None);
+        }
+        return Err(err.to_string());
+    }
+    file.set_len(0).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    writeln!(file, "{}", std::process::id()).map_err(|e| e.to_string())?;
+    let _ = file.flush();
+    Ok(Some(file))
+}
+
+#[cfg(unix)]
+fn read_lock_pid(lock_path: &Path) -> Option<u32> {
+    let mut file = std::fs::File::open(lock_path).ok()?;
+    let mut s = String::new();
+    file.read_to_string(&mut s).ok()?;
+    s.trim().parse::<u32>().ok()
+}
+
+#[cfg(not(unix))]
+fn acquire_single_instance_lock(_lock_path: &Path) -> Result<Option<std::fs::File>, String> {
+    Ok(None)
+}
+
+#[cfg(not(unix))]
+fn read_lock_pid(_lock_path: &Path) -> Option<u32> {
+    None
 }
 
 fn main() {
@@ -121,15 +174,38 @@ fn main() {
                 return;
             }
             "--scan" => {
-                let (folder, recursive, cache) = match parse_scan_args(&args[2..]) {
+                let (folder, recursive, cache, progress) = match parse_scan_args(&args[2..]) {
                     Ok(v) => v,
                     Err(e) => {
                         eprintln!("{e}");
-                        eprintln!("Usage: folio --scan <folder> [--recursive] [--cache-dir <dir>]");
+                        eprintln!("Usage: folio --scan <folder> [--recursive] [--cache-dir <dir>] [--progress]");
                         std::process::exit(2);
                     }
                 };
-                match scan_folder_impl(&folder, recursive, &cache) {
+                let on_progress = |discovered: usize,
+                                   processed: usize,
+                                   total: usize,
+                                   current_file: &str,
+                                   phase: &'static str,
+                                   cancelled: bool| {
+                    match phase {
+                        "discovering" => eprintln!("[scan] discovering... {discovered} found"),
+                        "done" => eprintln!(
+                            "[scan] done: {processed}/{total}{}",
+                            if cancelled { " (cancelled)" } else { "" }
+                        ),
+                        _ => eprintln!("[scan] {processed}/{total} {current_file}"),
+                    }
+                };
+                match scan_folder_with_callbacks(
+                    &folder,
+                    recursive,
+                    &cache,
+                    false,
+                    None,
+                    progress.then_some(&on_progress as _),
+                    None,
+                ) {
                     Ok(res) => {
                         println!(
                             "{}",
@@ -165,10 +241,33 @@ fn main() {
         }
     }
 
+    let lock_path = fallback_data_dir().join("gui.lock");
+    #[cfg(unix)]
+    let _single_instance_lock = match acquire_single_instance_lock(&lock_path) {
+        Ok(Some(file)) => file,
+        Ok(None) => {
+            let pid = read_lock_pid(&lock_path);
+            let _ = agent::focus_running_instance(pid);
+            eprintln!("Folio is already running.");
+            return;
+        }
+        Err(e) => {
+            eprintln!("warn: single-instance lock unavailable ({e}); continuing");
+            std::fs::OpenOptions::new().read(true).open("/dev/null").expect("open /dev/null")
+        }
+    };
+
     tauri::Builder::default()
         .manage(agent::AgentState::new())
         .manage(media::ScanCancelState::new())
         .setup(|app| {
+            if let Ok(override_dir) = std::env::var("FOLIO_CACHE_DIR") {
+                if !override_dir.trim().is_empty() {
+                    let _ = app
+                        .asset_protocol_scope()
+                        .allow_directory(PathBuf::from(override_dir.trim()), true);
+                }
+            }
             agent::start_ipc_server(app.handle().clone());
             Ok(())
         })
@@ -206,4 +305,27 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Folio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn single_instance_lock_blocks_second_and_releases_on_drop() {
+        let dir = std::env::temp_dir().join(format!("folio-lock-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lock = dir.join("gui.lock");
+        let first = acquire_single_instance_lock(&lock).unwrap();
+        assert!(first.is_some(), "expected first acquire to succeed");
+        let second = acquire_single_instance_lock(&lock).unwrap();
+        assert!(second.is_none(), "expected second concurrent acquire to fail");
+        assert_eq!(read_lock_pid(&lock), Some(std::process::id()));
+        drop(first);
+        let third = acquire_single_instance_lock(&lock).unwrap();
+        assert!(third.is_some(), "expected acquire to succeed after release");
+        drop(third);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

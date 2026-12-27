@@ -47,7 +47,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 32px;
+  height: var(--control-md);
   padding: 0 10px 0 2px;
   margin-right: 4px;
   border: none;
@@ -59,7 +59,7 @@
 
 .brand-icon {
   width: 30px;
-  height: 30px;
+  height: var(--control-md);
   display: block;
   flex: none;
 }
@@ -76,8 +76,8 @@
 .doc-title-input {
   background: var(--bg-control);
   border: 1px solid var(--border-subtle);
-  border-radius: 11px;
-  height: 34px;
+  border-radius: var(--radius-lg);
+  height: var(--control-md);
   padding: 0 14px;
   line-height: 1.2;
   font-size: var(--text-title);
@@ -110,18 +110,18 @@
 .undo-group {
   display: inline-flex;
   align-items: center;
-  height: 34px;
+  height: var(--control-md);
   padding: 2px;
   gap: 2px;
   background: var(--bg-control);
   border: 1px solid var(--border-subtle);
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   flex-shrink: 0;
 }
 .undo-group .btn-ghost {
-  width: 34px;
-  height: 28px;
-  border-radius: 8px;
+  width: 30px;
+  height: 26px;
+  border-radius: var(--radius-md);
   color: var(--text-primary);
 }
 .undo-group .btn-ghost:hover:not(:disabled) {
@@ -132,9 +132,9 @@
   background: var(--bg-control);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  height: 34px;
+  height: var(--control-md);
   width: 34px;
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
 }
 .topbar .btn-ghost.btn-icon:hover:not(:disabled) {
   background: var(--bg-control-hover);
@@ -145,13 +145,13 @@
   color: var(--accent);
 }
 .topbar-center .btn {
-  height: 34px;
+  height: var(--control-md);
   padding: 0 13px;
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
 }
 .topbar .btn-primary {
-  height: 34px;
-  border-radius: 11px;
+  height: var(--control-md);
+  border-radius: var(--radius-lg);
 }
 
 /* Missing Photo Alert Banner */
@@ -319,7 +319,7 @@
   height: 19px;
   padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-label);
@@ -373,7 +373,7 @@
   font-size: var(--text-micro);
   line-height: 1;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--bg-panel-elevated);
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
@@ -427,7 +427,7 @@
 
 /* Compact single-row page bar (default for single-page or collapsed view) */
 .page-strip-compact {
-  height: 34px;
+  height: var(--control-md);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -518,7 +518,7 @@
 .page-thumb-canvas {
   position: relative;
   width: 100%;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
@@ -555,7 +555,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-input);
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
@@ -586,7 +586,7 @@
   line-height: 1.2;
   height: 20px;
   border: 1px solid var(--accent);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--bg-input);
   color: var(--text-primary);
   outline: none;

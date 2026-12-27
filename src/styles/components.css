@@ -5,9 +5,9 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
+  height: var(--control-md);
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-control);
   color: var(--text-primary);
@@ -93,19 +93,19 @@
 }
 
 .btn-icon {
-  width: 30px;
+  width: var(--control-md);
   padding: 0;
 }
 
 .btn-sm {
-  height: 30px;
+  height: var(--control-sm);
   padding: 0 11px;
   font-size: var(--text-label);
   gap: 4px;
 }
 
 .btn-sm.btn-icon {
-  width: 30px;
+  width: var(--control-md);
   padding: 0;
 }
 
@@ -118,7 +118,7 @@
   display: inline-flex;
   background: var(--bg-search);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 2px;
   gap: 2px;
 }
@@ -135,10 +135,10 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 25px;
+  height: var(--control-sm);
   padding: 0 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-label);
@@ -159,10 +159,10 @@
 /* Inputs & Selects */
 .input,
 .select {
-  height: 30px;
+  height: var(--control-md);
   padding: 0 10px;
   line-height: 1.2;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background: var(--bg-control);
   color: var(--text-primary);
@@ -220,7 +220,7 @@ input[type='number']::-webkit-outer-spin-button {
 
 .input-with-icon .input {
   width: 100%;
-  height: 30px;
+  height: var(--control-md);
   padding-left: 30px;
   padding-right: 26px;
   border-radius: var(--radius-md);
@@ -337,7 +337,7 @@ input[type='number']::-webkit-outer-spin-button {
   left: 11px;
 }
 .tray-search .input {
-  height: 36px;
+  height: var(--control-lg);
   background: var(--bg-search);
   padding-left: 32px;
   padding-right: 28px;
@@ -351,9 +351,9 @@ input[type='number']::-webkit-outer-spin-button {
   flex-shrink: 0;
 }
 .tray-import-btn {
-  height: 36px;
+  height: var(--control-lg);
   padding: 0 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   font-size: var(--text-body);
 }
 .tray-import-menu {
@@ -381,7 +381,7 @@ input[type='number']::-webkit-outer-spin-button {
 .tray-controls-row .select {
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: var(--control-sm);
   font-size: var(--text-label);
 }
 
@@ -799,7 +799,7 @@ input[type='number']::-webkit-outer-spin-button {
   left: 5px;
   padding: 2px 4px;
   line-height: 1;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: rgba(15, 18, 22, 0.72);
   color: #f3f4f6;
   font-size: var(--text-micro);
@@ -1189,7 +1189,7 @@ input[type='number']::-webkit-outer-spin-button {
 .layer-thumb {
   width: 24px;
   height: 24px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   object-fit: cover;
   background: var(--bg-desk);
   flex-shrink: 0;
@@ -1198,7 +1198,7 @@ input[type='number']::-webkit-outer-spin-button {
 .layer-thumb-empty {
   width: 24px;
   height: 24px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   border: 1px dashed var(--border-strong);
   background: var(--bg-desk);
   flex-shrink: 0;
@@ -1425,7 +1425,7 @@ input[type='number']::-webkit-outer-spin-button {
 .export-body { gap: 12px; padding: 20px 22px; }
 .export-card {
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 16px 18px;
   transition: border-color 120ms var(--ease-out), background 120ms var(--ease-out);
 }
@@ -1436,12 +1436,12 @@ input[type='number']::-webkit-outer-spin-button {
 .export-option { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
 .export-option input[type="radio"] { margin: 2px 0 0; accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
 .export-option-text { display: flex; flex-direction: column; gap: 3px; }
-.export-option-text strong { font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
-.export-subtitle { color: var(--text-muted); font-size: 13px; }
+.export-option-text strong { font-size: var(--text-title); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.export-subtitle { color: var(--text-muted); font-size: var(--text-body); }
 .export-info { display: inline-flex; color: var(--text-muted); }
 .export-checkbox {
   display: flex; gap: 10px; align-items: center;
-  margin: 14px 0 0 28px; cursor: pointer; font-size: 13px;
+  margin: 14px 0 0 28px; cursor: pointer; font-size: var(--text-body);
 }
 .export-checkbox input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
 .export-checkbox.disabled { opacity: 0.45; cursor: default; }
@@ -1481,7 +1481,7 @@ input[type='number']::-webkit-outer-spin-button {
   font-size: var(--text-micro);
   line-height: 1;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-input);
   border: 1px solid var(--border-default);
   color: var(--text-primary);
@@ -1610,7 +1610,7 @@ input[type='number']::-webkit-outer-spin-button {
   justify-content: center;
   gap: 4px;
   line-height: 1;
-  height: 25px;
+  height: var(--control-sm);
   padding: 0 4px;
   font-size: var(--text-label);
   font-weight: 500;
@@ -1737,7 +1737,7 @@ button { line-height: 1; }
 }
 .picker-brand-icon {
   width: 36px;
-  height: 36px;
+  height: var(--control-lg);
   border-radius: var(--radius-md);
   object-fit: contain;
   flex: none;
@@ -1754,7 +1754,7 @@ button { line-height: 1; }
   letter-spacing: -0.01em;
 }
 .picker-side-btn {
-  height: 34px;
+  height: var(--control-md);
   justify-content: flex-start;
   padding: 0 12px;
   font-size: var(--text-body);
@@ -1780,7 +1780,7 @@ button { line-height: 1; }
   padding: 0 4px;
   border: 1px solid var(--border-default);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-panel-elevated);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -1807,7 +1807,7 @@ button { line-height: 1; }
   max-width: 460px;
 }
 .picker-search .input {
-  height: 32px;
+  height: var(--control-md);
   font-size: var(--text-body);
   border-radius: var(--radius-md);
 }
@@ -1925,7 +1925,7 @@ button { line-height: 1; }
   width: 72%;
   height: 76%;
   border: 1px solid rgba(0, 0, 0, 0.16);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--bg-panel-hover);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
   transition: opacity var(--t-med), transform var(--t-med);
@@ -1947,7 +1947,7 @@ button { line-height: 1; }
 .picker-page-preview {
   position: relative;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 .picker-card-page {
@@ -2052,7 +2052,7 @@ button { line-height: 1; }
   left: 50%;
   bottom: 10px;
   min-width: 104px;
-  height: 28px;
+  height: var(--control-sm);
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-floating);
   opacity: 0;
@@ -2127,7 +2127,7 @@ button { line-height: 1; }
   overflow-wrap: anywhere;
 }
 .picker-rename-input {
-  height: 32px;
+  height: var(--control-md);
   font-size: var(--text-title);
   font-weight: 600;
 }
@@ -2163,7 +2163,7 @@ button { line-height: 1; }
   margin-top: 4px;
 }
 .picker-inspector-actions .btn {
-  height: 32px;
+  height: var(--control-md);
   justify-content: flex-start;
   padding: 0 12px;
 }
@@ -2258,7 +2258,7 @@ button { line-height: 1; }
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 2px solid #fff;
   box-shadow: 0 16px 32px rgba(0, 0, 0, 0.4);
 }
@@ -2284,7 +2284,7 @@ button { line-height: 1; }
   width: auto;
   height: auto;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-panel-elevated);
   color: var(--text-primary);
   border: 1px solid var(--accent-border);
@@ -2308,7 +2308,7 @@ button { line-height: 1; }
   max-width: calc(100vw - 96px);
   max-height: calc(100vh - 96px);
   object-fit: contain;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   box-shadow: var(--shadow-modal);
   user-select: none;
 }
@@ -2347,7 +2347,7 @@ button { line-height: 1; }
   align-items: center;
   justify-content: center;
   width: 36px;
-  height: 36px;
+  height: var(--control-lg);
   border: none;
   border-radius: 999px;
   background: rgba(20, 22, 28, 0.72);

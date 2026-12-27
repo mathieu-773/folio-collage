@@ -377,6 +377,7 @@ interface CollageContextValue {
   clearScanErrors: () => void;
   startFolderScan: (folder: string, recursive: boolean, append: boolean) => Promise<boolean>;
   cancelFolderScan: () => void;
+  reindexLibrary: () => Promise<boolean>;
   selectedPhotoIds: string[];
   photoSelectionMode: PhotoSelectionMode;
   /** Replace selection set (range/Ctrl+A); auto mode collapses at <=1. */
@@ -638,6 +639,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try { localStorage.setItem('folio.smartPins.v1', JSON.stringify(smartPins)); } catch { /* ignore */ }
   }, [smartPins]);
   const smartIndexedRef = useRef<Set<string>>(new Set());
+  const startFolderScanRef = useRef<(folder: string, recursive: boolean, append: boolean) => Promise<boolean>>(async () => false);
   const [filters, setFilters] = useState<MediaFilterState>(() =>
     readStorage(FILTERS_KEY, DEFAULT_FILTERS)
   );
@@ -909,8 +911,14 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // the placement removes both).
   useEffect(() => {
     if (!settings.smartCropEnabled || !isTauri) return;
+    // Adhoc scope: only placed + visible-tray photos get ML. Indexing the
+    // whole tray (499 photos, ~50 ever placed) wastes ~8x compute and
+    // retains detections for photos that are never used.
+    const placedIds = new Set<string>();
+    for (const pg of pagesWithActive) for (const f of pg.document.frames) if (f.image) placedIds.add(f.image.photoId);
+    const wanted = new Set([...placedIds, ...visibleTrayPhotoIds]);
     const todo = photos.filter(
-      (ph) => !ph.missing && !smartIndexedRef.current.has(ph.id)
+      (ph) => !ph.missing && wanted.has(ph.id) && !smartIndexedRef.current.has(ph.id)
     );
     if (todo.length === 0) return;
     let cancelled = false;
@@ -944,7 +952,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })();
     }, 350);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [photos, settings.smartCropEnabled]);
+  }, [photos, settings.smartCropEnabled, visibleTrayPhotoIds, pagesWithActive]);
 
   const applySmartCrop = useCallback(
     (frameId: string) => {
@@ -2188,6 +2196,19 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void cancelScanApi(id);
   }, []);
 
+  // Rescan source folders in append mode: photo ids are path-stable, so
+  // EXIF/stars/dates refresh in place and placements/used state survive.
+  const reindexLibrary = useCallback(async (): Promise<boolean> => {
+    if (sourceFolders.length === 0) { pushToast('No source folders to reindex', 'info'); return false; }
+    smartIndexedRef.current.clear();
+    let ok = true;
+    for (const f of sourceFolders) {
+      ok = (await startFolderScanRef.current(f.path, f.recursive, true)) && ok;
+    }
+    if (ok) pushToast('Library reindexed (EXIF/stars refreshed)', 'success');
+    return ok;
+  }, [sourceFolders, pushToast]);
+
   const startFolderScan = useCallback(
     async (folder: string, recursive: boolean, append: boolean): Promise<boolean> => {
       const prevId = activeScanIdRef.current;
@@ -2270,6 +2291,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [pushToast, setLibrary]
   );
+  startFolderScanRef.current = startFolderScan;
 
   const updatePhotoItem = useCallback((updated: PhotoItem) => {
     setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
@@ -3505,6 +3527,7 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     clearScanErrors,
     startFolderScan,
     cancelFolderScan,
+    reindexLibrary,
     selectedPhotoIds,
     photoSelectionMode,
     setSelectedPhotoIds,

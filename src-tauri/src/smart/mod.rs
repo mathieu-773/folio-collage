@@ -414,6 +414,7 @@ fn index_impl(photos: Vec<PhotoRef>, cache_dir: &str) -> SmartIndexResponse {
             let _ = key;
         }
     }
+    crate::media::trim_memory();
     SmartIndexResponse { results, available: worker_ok }
 }
 

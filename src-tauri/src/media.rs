@@ -1292,6 +1292,14 @@ fn collect_files(
     }
 }
 
+/// Return freed heap pages to the OS. Full-res HEIC/JPEG decodes in the
+/// scan pool allocate tens of MB per worker; glibc arenas otherwise keep
+/// that RSS for the process lifetime (observed ~1.5 GB with 499 photos).
+pub fn trim_memory() {
+    #[cfg(target_os = "linux")]
+    unsafe { libc::malloc_trim(0); }
+}
+
 fn worker_pool_size() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
@@ -1413,6 +1421,7 @@ pub(crate) fn scan_folder_with_callbacks(
         cb(total, processed.load(Ordering::Relaxed), total, "", "done", was_cancelled);
     }
 
+    trim_memory();
     Ok(ScanResponse {
         folder: resolved.to_string_lossy().to_string(),
         recursive,

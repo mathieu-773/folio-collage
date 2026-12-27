@@ -64,6 +64,10 @@ fn parse_scan_args(args: &[String]) -> Result<(String, bool, PathBuf), String> {
 }
 
 fn main() {
+    // Cap glibc arenas: scan/smart worker threads otherwise each retain
+    // their decode peak as RSS for the process lifetime.
+    #[cfg(target_os = "linux")]
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2); }
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 2 {
         match args[1].as_str() {

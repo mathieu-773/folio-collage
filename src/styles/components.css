@@ -2213,6 +2213,10 @@ button { line-height: 1; }
 .dual-range-input {
   position: absolute;
   inset: 0;
+  /* UA stylesheet gives range inputs margin: 2px, which shifted the
+     absolutely-positioned inputs (and their thumbs) 2px below the
+     centred ::before track. */
+  margin: 0;
   width: 100%;
   height: 18px;
   background: transparent;
@@ -2224,6 +2228,11 @@ button { line-height: 1; }
   pointer-events: auto;
   position: relative;
   z-index: 2;
+  /* Even size in the 18px container: the shared 13px thumb needs a
+     fractional top offset, which WebKit rounds down, leaving the dot
+     0.5px below the track centre. */
+  width: 14px;
+  height: 14px;
 }
 .dual-range-input::-moz-range-thumb {
   pointer-events: auto;

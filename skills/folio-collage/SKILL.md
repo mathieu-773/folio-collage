@@ -15,7 +15,7 @@ Workflow:
 2. Filter candidates server-side with `photos` / `contact` (date, month,
    rating, orientation, unused_only). Never inspect full-res photos.
 3. Batch changes in one `edit` call (`place`, `swap`, `crop`, `layout`,
-   `clear`, `page_add`) with `look: true` and `base_rev` from state.
+   `clear`, `page_add, page_setup`) with `look: true` and `base_rev` from state.
    Smart-crop runs automatically on `place`. Batches are all-or-nothing;
    errors name the failing op index. A `CONFLICT` reply includes fresh
    state — re-plan from it.

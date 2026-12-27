@@ -1,4 +1,4 @@
-import type { AgentIdState, CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
+import type { AgentIdState, CanvasConfig, CollageDocument, CollagePage, ExportOptions, PhotoItem, ProjectFile } from '@shared/types';
 import { computeImageTransform } from '@shared/geometry';
 import { canvasToPixels } from '@shared/presets';
 import { convertFileSrc, invoke as tauriInvoke } from '@tauri-apps/api/core';
@@ -89,7 +89,7 @@ function stripPageAgentIds<T extends object>(value: T): T {
 }
 
 function buildProjectFile(payload: {
-  document: CollageDocument; pages?: CollagePage[]; activePageId?: string;
+  document: CollageDocument; pages?: CollagePage[]; activePageId?: string; pageSetup?: CanvasConfig;
   photos: PhotoItem[]; sourceFolders: Array<{ path: string; recursive: boolean }>; filePath?: string;
   agentIds?: AgentIdState;
 }): ProjectFile {
@@ -106,6 +106,7 @@ function buildProjectFile(payload: {
     projectDir,
     sourceFolders: payload.sourceFolders,
     document: stripPageAgentIds(payload.document),
+    pageSetup: payload.pageSetup,
     pages: payload.pages?.map((pg) => ({ ...stripPageAgentIds(pg), document: stripPageAgentIds(pg.document) })),
     activePageId: payload.activePageId,
     photoRefs: payload.photos.map((p) => ({
@@ -535,6 +536,7 @@ export async function inspectFileApi(path: string): Promise<PhotoItem> {
 export interface StoredProjectState {
   pages: CollagePage[];
   activePageId: string;
+  pageSetup?: CanvasConfig;
   photos: PhotoItem[];
   sourceFolders: Array<{ path: string; recursive: boolean }>;
   agentIds?: AgentIdState;
@@ -860,6 +862,7 @@ function normalizeImportedProject(parsed: unknown): StoredProjectRecord {
       state: {
         pages,
         activePageId,
+        pageSetup: (state.pageSetup as CanvasConfig | undefined) ?? undefined,
         photos: Array.isArray(state.photos)
           ? state.photos.flatMap((p) => {
               const photo = normalizeImportedPhoto(p);
@@ -895,6 +898,7 @@ function normalizeImportedProject(parsed: unknown): StoredProjectRecord {
     state: {
       pages,
       activePageId,
+      pageSetup: (root.pageSetup as CanvasConfig | undefined) ?? undefined,
       photos: Array.isArray(root.photoRefs)
         ? root.photoRefs.flatMap((ref) => {
             const photo = normalizeImportedPhoto(ref);

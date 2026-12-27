@@ -8,8 +8,8 @@ import fs from 'node:fs'; import path from 'node:path'; import net from 'node:ne
 import sharp from 'sharp';
 import { execFileSync } from 'node:child_process';
 // Shared TS layouts/templates are the real product logic; tsx loader needed.
-let TPL = null, LAY = null;
-try { TPL = await import('../../shared/templates.ts'); LAY = await import('../../shared/layouts.ts'); }
+let TPL = null, LAY = null, PS = null;
+try { TPL = await import('../../shared/templates.ts'); LAY = await import('../../shared/layouts.ts'); PS = await import('../../shared/pageSetup.ts'); }
 catch (e) {
   if (!process.env.FOLIO_TSX) {
     const r = await import('node:child_process');
@@ -46,7 +46,13 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // pgN / pN are project-global; fN is page-scoped (selection is page+frame).
 // Counters + internal-id maps persist in project.agentIds, so deleting
 // f2 / p7 never renumbers f3 / p12 and a re-added entity keeps its ID.
+function normalizeSetup(j) {
+  if (!j.pages?.length) j.pages = [{ id: 'page-1', name: 'Page 1', document: j.document }];
+  const n = PS.normalizeProjectSetup(j.pages, j.pageSetup);
+  j.pages = n.pages; j.pageSetup = n.projectSetup;
+}
 function ensureIds(j) {
+  normalizeSetup(j);
   // Decision 2026-12-26: pgN/fN deterministic by order, recomputed and
   // never persisted in .folio.json; pN monotonic via sidecar/session map.
   let changed = false;
@@ -134,7 +140,7 @@ function loadProject(p) {
   catch (e) { die(`project is not valid JSON: ${p} (${e.message})`); }
   if (j.state?.pages && !j.pages) {
     j = { version: 1, title: j.title, pages: j.state.pages, activePageId: j.state.activePageId,
-      photoRefs: j.state.photos || [], sourceFolders: j.state.sourceFolders || [], agentIds: j.state.agentIds };
+      photoRefs: j.state.photos || [], sourceFolders: j.state.sourceFolders || [], agentIds: j.state.agentIds, pageSetup: j.state.pageSetup };
   }
   if (!j.pages?.length && !j.document) die(`not a Folio project (no pages/document): ${p}`);
   loadSidecar(p, j);
@@ -272,10 +278,10 @@ function qaWarnings(j) {
 }
 function state(j, selection = null) {
   const warnings = qaWarnings(j);
-  const s = { title: j.title, selection, revision: revisionOf(j),
+  const s = { title: j.title, selection, revision: revisionOf(j), pageSetup: j.pageSetup ?? null,
     pages: j.pages.map(pg => ({ id: pg.agentId, name: pg.name,
       ...(pg.locked ? { locked: true } : {}),
-      canvas: `${pg.document.canvas.widthMm}x${pg.document.canvas.heightMm}mm`,
+      canvas: `${pg.document.canvas.widthMm}x${pg.document.canvas.heightMm}mm`, pageSetupOverride: pg.pageSetupOverride ?? null,
       frames: pg.document.frames.map(f => {
         const photo = f.image ? j.photoRefs.find(p => p.id === f.image.photoId) : null;
         const base = { id: f.agentId, at: [r3(f.x), r3(f.y), r3(f.w), r3(f.h)],
@@ -573,7 +579,7 @@ function edit(j, ops) {
    try {
     if (op.op === 'page_add') {
       const src = resolvePage(j, op.page);
-      const canvas = JSON.parse(JSON.stringify(src.document.canvas));
+      const canvas = { ...j.pageSetup };
       let frames;
       if (op.template) {
         const tpl = TPL.LAYOUT_TEMPLATES.find(t => t.id === op.template) ||
@@ -585,8 +591,38 @@ function edit(j, ops) {
       }
       const pg = { id: `page-agent-${Date.now().toString(36)}-${frameSeq++}`,
         name: op.name || `Page ${j.pages.length + 1}`,
-        document: { version: 1, title: src.document.title, canvas, frames, layoutSeed: src.document.layoutSeed || 1 } };
+        document: { version: 1, title: src.document.title, canvas, frames, layoutSeed: src.document.layoutSeed || 1 }, pageSetupOverride: null };
       j.pages.push(pg); ensureIds(j); applied++; continue;
+    }
+    if (op.op === 'page_setup') {
+      const scope = op.scope;
+      const validate = (set) => {
+        if (!set || typeof set !== 'object' || Array.isArray(set)) die('page_setup set must be an object');
+        const fields = ['id','name','widthMm','heightMm','dpi','backgroundColor','gutterMm','outerMarginMm','linkMargins'];
+        for (const k of Object.keys(set)) if (!fields.includes(k)) die(`unknown page_setup field ${k}`);
+        if (!Object.keys(set).length) die('page_setup set needs at least one field');
+        for (const [k,lo,hi] of [['widthMm',10,2000],['heightMm',10,2000],['dpi',50,1200],['gutterMm',0,100],['outerMarginMm',0,100]])
+          if (set[k] !== undefined && (typeof set[k] !== 'number' || set[k] < lo || set[k] > hi)) die(`page_setup ${k} must be a number in [${lo}, ${hi}]`);
+        if (set.backgroundColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(set.backgroundColor)) die('page_setup backgroundColor must be #rrggbb');
+        return set;
+      };
+      if (scope === 'project' || scope === 'apply_all') {
+        const next = scope === 'project' ? PS.applyCanvasPatch(j.pageSetup, validate(op.set)) : j.pageSetup;
+        for (const pg of j.pages) {
+          if (pg.locked) { pg.pageSetupOverride = PS.diffPageSetup(next, pg.document.canvas); continue; }
+          if (scope === 'apply_all') pg.pageSetupOverride = null;
+          pg.document.canvas = PS.resolvePageSetup(next, pg.pageSetupOverride);
+        }
+        j.pageSetup = next;
+      } else if (scope === 'page' || scope === 'reset') {
+        const pg = resolvePage(j, op.page); guardUnlocked(pg);
+        if (scope === 'reset') { pg.pageSetupOverride = null; pg.document.canvas = { ...j.pageSetup }; }
+        else {
+          pg.document.canvas = PS.applyCanvasPatch(pg.document.canvas, validate(op.set));
+          pg.pageSetupOverride = PS.diffPageSetup(j.pageSetup, pg.document.canvas);
+        }
+      } else die('page_setup scope must be project|page|apply_all|reset');
+      applied++; continue;
     }
     const pg = resolvePage(j, op.page);
     const fr = pg.document.frames;
@@ -649,7 +685,7 @@ function edit(j, ops) {
       a.w = Math.max(a.x + a.w, b.x + b.w) - x; a.h = Math.max(a.y + a.h, b.y + b.h) - y;
       a.x = x; a.y = y;
       fr.splice(fr.indexOf(b), 1);
-    } else die(`unknown op ${op.op} (place|swap|crop|clear|layout|auto|split|merge|page_add)`);
+    } else die(`unknown op ${op.op} (place|swap|crop|clear|layout|auto|split|merge|page_add|page_setup)`);
     applied++;
    } catch (e) { throw new AgentError(`op ${opIndex} (${op.op}): ${e.message}`, e.code); }
   }
@@ -786,7 +822,7 @@ Verbs:
     place {page?,frame,photo,smart?,pan_x?,pan_y?,zoom?}  swap {a,b}  clear {frame}
     crop {frame,pan_x,pan_y,zoom} absolute | crop {frame,pan_delta:[dx,dy],zoom_mult}
     layout {template}  auto {mode:smart|bsp|harmonious,count,seed}  split {frame,dir}  merge {a,b}
-    page_add {template?,name?}   (layout/auto/split/merge keep placed photos; locked frames refuse)
+    page_add {template?,name?}  page_setup {scope:project|page|apply_all|reset,set?}   (layout/auto/split/merge keep placed photos; locked frames refuse)
   folio export [project] [--page pg1] --out f.jpg  clean full-res render (all pages if no --page)
   folio undo [project]                  restore pre-edit snapshot (headless) / one live batch
 Live: if the Folio app is open serving the project, verbs go over

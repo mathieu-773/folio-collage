@@ -75,7 +75,7 @@ Catalog size stays fixed at **6 verbs** (plus `guide`) to minimize per-turn MCP 
 | `photos` | Filtered query over photoRefs/scan metadata (`date_range`, `month`, `min_rating`, `orientation`, `unused_only`, `limit`/`offset`) | \~25 tokens/photo | 
 | `contact` | Labelled contact sheet image of filtered candidates (`p1..pN`, capped at \~1024px wide, paginated) | 1 image path | 
 | `look` | Page render with frame-ID/photo-ID/lock overlays, **or** single-frame crop-context render (`--frame f3`) | 1 image path | 
-| `edit` | Atomic batch of ops (`place`, `swap`, `crop`, `clear`, `layout`, `page_add`), optional `look: true` for post-edit render | updated `state` (+ optional 1 image path) | 
+| `edit` | Atomic batch of ops (`place`, `swap`, `crop`, `clear`, `layout`, `page_add, page_setup`), optional `look: true` for post-edit render | updated `state` (+ optional 1 image path) | 
 | `export` | Clean full-resolution render via Folio's export pipeline | output file path(s) | 
 
 ### 4.1 `look` Modes & Future Canvas Chrome

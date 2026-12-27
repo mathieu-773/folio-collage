@@ -50,3 +50,27 @@ describe('executeAgentOps', () => {
     expect(out.pages[0].document.frames[0].image!.panX).toBeLessThan(0);
   });
 });
+
+describe('page_setup op', () => {
+  it('project propagates, page override stays, apply_all clears, locked keeps', async () => {
+    const cover = page(); cover.id = 'pg-b'; cover.name = 'Cover';
+    cover.document = { ...cover.document, canvas: { ...canvas, outerMarginMm: 0, gutterMm: 0 } };
+    const locked = page(); locked.id = 'pg-c'; locked.locked = true;
+    const input = { pages: [page(), cover, locked], photos, agentIds: {}, activePageId: 'pg-a' };
+    const out = await executeAgentOps(input, [
+      { op: 'page_setup', scope: 'project', set: { dpi: 600, gutterMm: 5 } },
+    ]);
+    expect(out.pageSetup?.dpi).toBe(600);
+    expect(out.pages[0].document.canvas.gutterMm).toBe(5);
+    expect(out.pages[1].document.canvas.outerMarginMm).toBe(0); // cover spacing override
+    expect(out.pages[1].document.canvas.dpi).toBe(600); // inherits dpi
+    expect(out.pages[2].document.canvas.dpi).toBe(300); // locked kept
+    const out2 = await executeAgentOps(out, [{ op: 'page_setup', scope: 'apply_all' }]);
+    expect(out2.pages[1].pageSetupOverride).toBeNull();
+    expect(out2.pages[1].document.canvas.outerMarginMm).toBe(5);
+    expect(out2.pages[2].document.canvas.dpi).toBe(300);
+    await expect(executeAgentOps(out2, [
+      { op: 'page_setup', scope: 'page', page: 'pg3', set: { dpi: 150 } },
+    ])).rejects.toThrow(/locked/);
+  });
+});

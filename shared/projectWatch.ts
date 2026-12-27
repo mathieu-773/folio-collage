@@ -1,5 +1,6 @@
 import { canonicalJson } from './canonical';
-import type { CollagePage } from './types';
+import { diffPageSetup, normalizeProjectSetup } from './pageSetup';
+import type { CanvasConfig, CollagePage } from './types';
 
 /** Who last wrote a stored project record. `gui`/`agent-live` writes are
  * made by this app process (live agent edits apply in the GUI, then the
@@ -14,6 +15,9 @@ export interface ProjectSignatureInput {
   photos: unknown[];
   sourceFolders: unknown[];
   agentIds?: unknown;
+  /** Project page-setup default (per-page overrides live on pages).
+   * Absent on records written before page setup existed. */
+  pageSetup?: CanvasConfig | null;
 }
 
 export function normalizeProjectTitle(title: string | undefined): string {
@@ -27,9 +31,25 @@ export function normalizeProjectTitle(title: string | undefined): string {
  * look like an external change. */
 export function editorSignature(snap: ProjectSignatureInput): string {
   const title = normalizeProjectTitle(snap.title);
-  const pages = snap.pages.map((pg) =>
+  const titled = snap.pages.map((pg) =>
     pg.document.title === title ? pg : { ...pg, document: { ...pg.document, title } }
   );
+  // Normalize page setup on both sides: the editor recomputes the active
+  // page's override (diff vs project default) and re-resolves canvases,
+  // while a stored record may carry a redundant/absent override. Without
+  // this, our own autosave could signature-mismatch and look external.
+  const hasCanvas = titled.every((pg) => pg.document?.canvas);
+  const { projectSetup, pages: resolved } = hasCanvas
+    ? normalizeProjectSetup(titled, snap.pageSetup)
+    : { projectSetup: snap.pageSetup ?? null, pages: titled };
+  // Canonicalize overrides to the minimal diff: a stored record may carry
+  // redundant groups the editor's diff would drop (and vice versa).
+  const pages = hasCanvas && projectSetup
+    ? resolved.map((pg) => ({
+        ...pg,
+        pageSetupOverride: diffPageSetup(projectSetup, pg.document.canvas),
+      }))
+    : resolved;
   const activePageId = pages.some((pg) => pg.id === snap.activePageId)
     ? snap.activePageId
     : (pages[0]?.id ?? '');
@@ -40,6 +60,7 @@ export function editorSignature(snap: ProjectSignatureInput): string {
     ph: snap.photos,
     ai: snap.agentIds ?? {},
     sf: snap.sourceFolders,
+    ps: projectSetup,
   });
 }
 
@@ -52,6 +73,7 @@ export interface StoredRecordLike {
     photos?: unknown[];
     sourceFolders?: unknown[];
     agentIds?: unknown;
+    pageSetup?: CanvasConfig | null;
   };
 }
 
@@ -63,6 +85,7 @@ export function recordSignature(record: StoredRecordLike): string {
     photos: record.state.photos ?? [],
     sourceFolders: record.state.sourceFolders ?? [],
     agentIds: record.state.agentIds ?? {},
+    pageSetup: record.state.pageSetup,
   });
 }
 

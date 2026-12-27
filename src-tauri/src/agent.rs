@@ -38,7 +38,7 @@ const GUIDE_FULL: &str = "Folio Collage agent interface — loop: state -> conta
     place {page?,frame,photo,smart?,pan_x?,pan_y?,zoom?}  swap {a,b}  clear {frame}
     crop {frame,pan_x,pan_y,zoom} absolute | crop {frame,pan_delta:[dx,dy],zoom_mult}
     layout {template}  auto {mode:smart|bsp|harmonious,count,seed}  split {frame,dir}  merge {a,b}
-    page_add {template?,name?}   (locked frames/pages refuse; batch is all-or-nothing)
+    page_add {template?,name?}  page_setup {scope:project|page|apply_all|reset,set?} (locked pages keep setup; batch all-or-nothing)
   folio agent export [project] [--page pg1] --out f.jpg  clean full-res render (all pages if no --page)
   folio agent undo [project]                  snapshot restore (headless) / one live batch
   folio mcp                                   MCP stdio server (folio_state/photos/contact/look/edit/export/undo/layouts/guide)
@@ -190,9 +190,100 @@ fn ack_revision_mismatch(ack: &Value) -> Option<(String, String)> {
 // projects have no file to sidecar against and copies/merges would lose
 // or fork the mapping. Merging two projects: duplicate agentIds are
 // reassigned by ensure_ids (first wins), counters stay monotonic.
+// ---------- project page-setup inheritance (mirrors shared/pageSetup.ts) ----------
+fn setup_group(canvas: &Value, keys: &[&str]) -> Value {
+    let mut out = json!({});
+    for k in keys { out[*k] = canvas.get(*k).cloned().unwrap_or(Value::Null); }
+    out
+}
+fn diff_setup(project: &Value, effective: &Value) -> Value {
+    let mut o = json!({});
+    let fmt = ["id","name","widthMm","heightMm"];
+    let spacing = ["gutterMm","outerMarginMm","linkMargins"];
+    if setup_group(project,&fmt) != setup_group(effective,&fmt) { o["format"] = setup_group(effective,&fmt); }
+    if project.get("dpi") != effective.get("dpi") { o["dpi"] = effective.get("dpi").cloned().unwrap_or(Value::Null); }
+    if project.get("backgroundColor") != effective.get("backgroundColor") { o["backgroundColor"] = effective.get("backgroundColor").cloned().unwrap_or(Value::Null); }
+    if setup_group(project,&spacing) != setup_group(effective,&spacing) { o["spacing"] = setup_group(effective,&spacing); }
+    if o.as_object().map(|m| m.is_empty()).unwrap_or(true) { Value::Null } else { o }
+}
+fn resolve_setup(project: &Value, override_: &Value) -> Value {
+    let mut out = project.clone();
+    if override_.is_null() { return out; }
+    for group in ["format","spacing"] {
+        if let Some(obj) = override_.get(group).and_then(|v| v.as_object()) {
+            for (k,v) in obj { out[k] = v.clone(); }
+        }
+    }
+    for k in ["dpi","backgroundColor"] {
+        if let Some(v) = override_.get(k) { out[k] = v.clone(); }
+    }
+    out
+}
+fn normalize_setup(j: &mut Value) {
+    if j.get("pages").and_then(|p| p.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
+        let doc = j.get("document").cloned().unwrap_or_else(|| json!({}));
+        j["pages"] = json!([{ "id": "page-1", "name": "Page 1", "document": doc }]);
+    }
+    if j.get("pageSetup").map(|v| v.is_null()).unwrap_or(true) {
+        j["pageSetup"] = j["pages"][0]["document"]["canvas"].clone();
+    }
+    let project = j["pageSetup"].clone();
+    if let Some(pages) = j["pages"].as_array_mut() {
+        for pg in pages.iter_mut() {
+            if pg.get("pageSetupOverride").is_none() {
+                let ov = diff_setup(&project, &pg["document"]["canvas"].clone());
+                pg["pageSetupOverride"] = ov;
+            }
+            let ov = pg["pageSetupOverride"].clone();
+            pg["document"]["canvas"] = resolve_setup(&project, &ov);
+        }
+    }
+}
+fn validate_setup_patch(raw: Option<&Value>) -> Result<Value, String> {
+    let set = raw.and_then(|v| v.as_object())
+        .ok_or_else(|| invalid("page_setup set must be an object"))?;
+    const FIELDS: &[&str] = &["id","name","widthMm","heightMm","dpi","backgroundColor","gutterMm","outerMarginMm","linkMargins"];
+    for k in set.keys() {
+        if !FIELDS.contains(&k.as_str()) { return Err(invalid(format!("unknown page_setup field {k}"))); }
+    }
+    if set.is_empty() { return Err(invalid("page_setup set needs at least one field")); }
+    for (k, lo, hi) in [("widthMm",10.0,2000.0),("heightMm",10.0,2000.0),("dpi",50.0,1200.0),("gutterMm",0.0,100.0),("outerMarginMm",0.0,100.0)] {
+        if let Some(v) = set.get(k) {
+            if !v.as_f64().map(|n| n.is_finite() && n >= lo && n <= hi).unwrap_or(false) {
+                return Err(invalid(format!("page_setup {k} must be a number in [{lo}, {hi}]")));
+            }
+        }
+    }
+    for k in ["id","name"] {
+        if let Some(v) = set.get(k) {
+            if !v.as_str().map(|x| !x.is_empty()).unwrap_or(false) {
+                return Err(invalid(format!("page_setup {k} must be a non-empty string")));
+            }
+        }
+    }
+    if let Some(v) = set.get("backgroundColor") {
+        let ok = v.as_str().map(|x| x.len()==7 && x.starts_with('#') && x[1..].bytes().all(|c| c.is_ascii_hexdigit())).unwrap_or(false);
+        if !ok { return Err(invalid("page_setup backgroundColor must be #rrggbb")); }
+    }
+    if let Some(v) = set.get("linkMargins") {
+        if !v.is_boolean() { return Err(invalid("page_setup linkMargins must be boolean")); }
+    }
+    Ok(Value::Object(set.clone()))
+}
+fn apply_setup_patch(canvas: &Value, patch: &Value) -> Value {
+    let mut out = canvas.clone();
+    if let Some(obj) = patch.as_object() {
+        for (k,v) in obj { out[k] = v.clone(); }
+    }
+    if b(&out, "linkMargins") {
+        if let Some(g) = patch.get("gutterMm") { out["outerMarginMm"] = g.clone(); }
+    }
+    out
+}
 fn ensure_ids(j: &mut Value) -> bool {
     // Decision 2026-12-26: pgN/fN deterministic by order, recomputed,
     // never persisted in .folio.json; pN monotonic via sidecar/session.
+    normalize_setup(j);
     let mut changed = false;
     if j.get("pages").and_then(|p| p.as_array()).map(|a| a.is_empty()).unwrap_or(true) {
         let doc = j.get("document").cloned().unwrap_or_else(|| json!({}));
@@ -550,8 +641,10 @@ fn state_of_range(j: &Value, selection: Value, dpi_threshold: f64,
                 }).collect::<Vec<_>>(),
             });
             page["locked"] = json!(b(pg, "locked"));
+            page["pageSetupOverride"] = pg.get("pageSetupOverride").cloned().unwrap_or(Value::Null);
             page
         }).collect::<Vec<_>>(),
+        "pageSetup": j.get("pageSetup").cloned().unwrap_or(Value::Null),
         "photos": arr(j, "photoRefs").len(),
     });
     out["warnings"] = json!(warnings); // always present, possibly []
@@ -573,6 +666,7 @@ fn normalize_project(raw: &Value) -> (Value, StoredWrapper) {
                 let mut j = json!({ "version": 1,
                     "title": raw.get("title").cloned().unwrap_or(json!("Untitled")),
                     "pages": state["pages"], "activePageId": state["activePageId"],
+                    "pageSetup": state.get("pageSetup").cloned().unwrap_or(Value::Null),
                     "photoRefs": state.get("photos").cloned().unwrap_or(json!([])),
                     "sourceFolders": state.get("sourceFolders").cloned().unwrap_or(json!([])),
                     "agentIds": state.get("agentIds").cloned().unwrap_or(Value::Null) });
@@ -614,6 +708,7 @@ fn serialize_for_write(j: &Value, wrapper: &StoredWrapper) -> Value {
             record["lastWriter"] = json!("agent");
             let mut state = raw.get("state").cloned().unwrap_or(json!({}));
             state["pages"] = flat["pages"].clone();
+            state["pageSetup"] = flat.get("pageSetup").cloned().unwrap_or(Value::Null);
             state["activePageId"] = flat["activePageId"].clone();
             state["photos"] = flat.get("photoRefs").cloned().unwrap_or(json!([]));
             state["sourceFolders"] = flat.get("sourceFolders").cloned().unwrap_or(json!([]));
@@ -1332,7 +1427,7 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
         if kind == "page_add" {
             let src_idx = resolve_page_idx(j, op.get("page").and_then(|v| v.as_str()))?;
             let src = j["pages"][src_idx].clone();
-            let canvas = src["document"]["canvas"].clone();
+            let canvas = j["pageSetup"].clone();
             let frames: Vec<Value> = if let Some(template) = op.get("template").and_then(|v| v.as_str()) {
                 let (_, cols, rows) = GRID_TEMPLATES.iter().find(|(id, _, _)| *id == template)
                     .ok_or_else(|| format!("bad template {template} for page_add in Rust binary (grid templates only; live/Node for the rest)"))?;
@@ -1356,9 +1451,48 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
                 "name": name,
                 "document": { "version": 1, "title": src["document"]["title"], "canvas": canvas,
                     "frames": frames, "layoutSeed": src["document"].get("layoutSeed").cloned().unwrap_or(json!(1)) },
+                "pageSetupOverride": Value::Null,
             });
             j["pages"].as_array_mut().unwrap().push(new_page);
             ensure_ids(j);
+            return Ok(());
+        }
+        if kind == "page_setup" {
+            let scope = s(op, "scope");
+            if scope == "project" || scope == "apply_all" {
+                let next_setup = if scope == "project" {
+                    apply_setup_patch(&j["pageSetup"].clone(), &validate_setup_patch(op.get("set"))?)
+                } else { j["pageSetup"].clone() };
+                if let Some(pages) = j["pages"].as_array_mut() {
+                    for pg in pages.iter_mut() {
+                        if b(pg, "locked") {
+                            let ov = diff_setup(&next_setup, &pg["document"]["canvas"].clone());
+                            pg["pageSetupOverride"] = ov;
+                            continue;
+                        }
+                        if scope == "apply_all" { pg["pageSetupOverride"] = Value::Null; }
+                        let ov = pg["pageSetupOverride"].clone();
+                        pg["document"]["canvas"] = resolve_setup(&next_setup, &ov);
+                    }
+                }
+                j["pageSetup"] = next_setup;
+                return Ok(());
+            }
+            if scope != "page" && scope != "reset" {
+                return Err(invalid("page_setup scope must be project|page|apply_all|reset"));
+            }
+            let pg_idx = resolve_page_idx(j, op.get("page").and_then(|v| v.as_str()))?;
+            let pg = j["pages"][pg_idx].clone();
+            guard_unlocked(&pg, None)?;
+            if scope == "reset" {
+                j["pages"][pg_idx]["pageSetupOverride"] = Value::Null;
+                j["pages"][pg_idx]["document"]["canvas"] = j["pageSetup"].clone();
+            } else {
+                let canvas = apply_setup_patch(&pg["document"]["canvas"], &validate_setup_patch(op.get("set"))?);
+                let ov = diff_setup(&j["pageSetup"].clone(), &canvas);
+                j["pages"][pg_idx]["document"]["canvas"] = canvas;
+                j["pages"][pg_idx]["pageSetupOverride"] = ov;
+            }
             return Ok(());
         }
         let pg_idx = resolve_page_idx(j, op.get("page").and_then(|v| v.as_str()))?;
@@ -1496,7 +1630,7 @@ pub fn edit_project(j: &mut Value, ops: &[Value]) -> Result<usize, String> {
                 frames[a]["y"] = json!(y);
                 frames.remove(bidx);
             }
-            other => return Err(format!("unknown op {other} (place|swap|crop|clear|layout|auto|split|merge|page_add)")),
+            other => return Err(format!("unknown op {other} (place|swap|crop|clear|layout|auto|split|merge|page_add|page_setup)")),
         }
         Ok(())
         })();
@@ -1574,8 +1708,9 @@ fn validate_op(op: &Value, idx: usize) -> Result<(), String> {
         "auto" => (&["op","page","mode","count","seed"], &[]),
         "split" => (&["op","page","frame","dir"], &["frame"]),
         "page_add" => (&["op","page","template","name"], &[]),
+        "page_setup" => (&["op","page","scope","set"], &["scope"]),
         other => return Err(bad(format!(
-            "unknown op {other} (place|swap|crop|clear|layout|auto|split|merge|page_add)"))),
+            "unknown op {other} (place|swap|crop|clear|layout|auto|split|merge|page_add|page_setup)"))),
     };
     for k in obj.keys() {
         if !allowed.contains(&k.as_str()) {
@@ -1591,6 +1726,17 @@ fn validate_op(op: &Value, idx: usize) -> Result<(), String> {
     for k in ["page", "template", "name"] {
         if let Some(v) = obj.get(k) {
             if !v.is_string() { return Err(bad(format!("\"{k}\" must be a string"))); }
+        }
+    }
+    if kind == "page_setup" {
+        let scope = obj.get("scope").and_then(|v| v.as_str()).unwrap_or("");
+        if !["project","page","apply_all","reset"].contains(&scope) {
+            return Err(bad("page_setup scope must be project|page|apply_all|reset".into()));
+        }
+        if scope == "project" || scope == "page" {
+            validate_setup_patch(obj.get("set")).map_err(|e| bad(error_payload(&e)["error"].as_str().unwrap_or("bad set").to_string()))?;
+        } else if obj.get("set").is_some() {
+            return Err(bad(format!("page_setup scope {scope} takes no set")));
         }
     }
     for k in ["pan_x", "pan_y"] {
@@ -2587,6 +2733,19 @@ fn op_schemas() -> Value {
             one("page_add", json!({ "page": page,
                 "template": prop_string("Template id from folio_layouts"),
                 "name": prop_string("New page name") }), &["op"]),
+            one("page_setup", json!({ "page": page,
+                "scope": { "type": "string", "enum": ["project","page","apply_all","reset"],
+                    "description": "project=default for inheriting pages; page=override; apply_all=clear overrides (locked keep); reset=page inherits" },
+                "set": tool_schema(json!({
+                    "id": prop_string("Format id"), "name": prop_string("Format name"),
+                    "widthMm": { "type": "number", "minimum": 10, "maximum": 2000 },
+                    "heightMm": { "type": "number", "minimum": 10, "maximum": 2000 },
+                    "dpi": { "type": "number", "minimum": 50, "maximum": 1200 },
+                    "backgroundColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+                    "gutterMm": { "type": "number", "minimum": 0, "maximum": 100 },
+                    "outerMarginMm": { "type": "number", "minimum": 0, "maximum": 100 },
+                    "linkMargins": prop_bool("Link gutter and outer margin"),
+                }), &[]) }), &["op", "scope"]),
         ] } })
 }
 fn mcp_tools() -> Value {
@@ -2645,7 +2804,7 @@ fn mcp_tools() -> Value {
                 "out": out, "inline": inline, "width": width }), &["out"]),
             annotations(false, false, true)),
         tool("folio_edit",
-            "Atomic batch of ops (max 100): place, swap, crop, clear, layout, auto, split, merge, page_add. Optional page per op. base_rev from state is optional but strongly recommended (CONFLICT + fresh state on mismatch; omitting it edits unconditionally). Locked frames/pages refuse. look:true renders after (out defaults to look.jpg only in that case). Live edits need Allow Agent Edits; headless file access is the permission boundary.",
+            "Atomic batch of ops (max 100): place, swap, crop, clear, layout, auto, split, merge, page_add, page_setup. Optional page per op. base_rev from state is optional but strongly recommended (CONFLICT + fresh state on mismatch; omitting it edits unconditionally). Locked frames/pages refuse. look:true renders after (out defaults to look.jpg only in that case). Live edits need Allow Agent Edits; headless file access is the permission boundary.",
             tool_schema(json!({ "project": project, "headless": headless, "live": live,
                 "ops": op_schemas(),
                 "look": prop_bool("Render the page after editing"),
@@ -3287,5 +3446,28 @@ mod tests {
             .iter().map(|s| s.to_string()).collect();
         let (verb, args) = parse_cli(&bad);
         assert!(validate_args(&verb, &args).is_err(), "{args}");
+    }
+    #[test]
+    fn page_setup_inheritance_and_locked() {
+        let mut j = demo_project();
+        let mut cover = j["pages"][0].clone();
+        cover["id"] = json!("page-cover");
+        cover["document"]["canvas"]["outerMarginMm"] = json!(0);
+        cover["document"]["canvas"]["gutterMm"] = json!(0);
+        let mut locked = j["pages"][0].clone();
+        locked["id"] = json!("page-locked");
+        locked["locked"] = json!(true);
+        j["pages"].as_array_mut().unwrap().push(cover);
+        j["pages"].as_array_mut().unwrap().push(locked);
+        edit_project(&mut j, &[json!({"op":"page_setup","scope":"project","set":{"dpi":600,"gutterMm":5}})]).unwrap();
+        assert_eq!(j["pageSetup"]["dpi"], 600);
+        assert_eq!(j["pages"][0]["document"]["canvas"]["gutterMm"], 5);
+        assert_eq!(j["pages"][1]["document"]["canvas"]["outerMarginMm"], 0);
+        assert_eq!(j["pages"][1]["document"]["canvas"]["dpi"], 600);
+        assert_eq!(j["pages"][2]["document"]["canvas"]["dpi"], 300);
+        edit_project(&mut j, &[json!({"op":"page_setup","scope":"apply_all"})]).unwrap();
+        assert!(j["pages"][1]["pageSetupOverride"].is_null());
+        assert_eq!(j["pages"][1]["document"]["canvas"]["outerMarginMm"], 5);
+        assert!(validate_op(&json!({"op":"page_setup","scope":"project","set":{"widthMm":1}}), 0).is_err());
     }
 }

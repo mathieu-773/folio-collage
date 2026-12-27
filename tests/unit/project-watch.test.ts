@@ -107,4 +107,74 @@ describe('project disk watcher', () => {
       expect(diskChangeLabel(change.writer)).toContain('Agent');
     }
   });
+
+  it('own save with project page setup + per-page override matches', () => {
+    const canvas = {
+      id: 'a4-land', name: 'A4', widthMm: 297, heightMm: 210, dpi: 300,
+      backgroundColor: '#fff', gutterMm: 2.5, outerMarginMm: 2.5, linkMargins: true,
+    };
+    const pageCanvas = { ...canvas, backgroundColor: '#000' };
+    const mkPage = (override: unknown) => ({
+      id: 'p1', name: 'p1', pageSetupOverride: override,
+      document: { title: 'Calendar', canvas: pageCanvas, frames: [] },
+    });
+    const editor = {
+      title: 'Calendar', activePageId: 'p1', photos: [], sourceFolders: [], agentIds: {},
+      pageSetup: canvas,
+      // editor recomputes active override as a minimal diff
+      pages: [mkPage({ backgroundColor: '#000' })],
+    };
+    const stored = {
+      title: 'Calendar', lastWriter: 'gui',
+      state: {
+        activePageId: 'p1', photos: [], sourceFolders: [], agentIds: {},
+        pageSetup: canvas,
+        // stored record may carry a redundant override group
+        pages: [mkPage({ backgroundColor: '#000', dpi: 300 })],
+      },
+    };
+    expect(recordSignature(stored as never)).toBe(editorSignature(editor as never));
+    // a genuine external page-setup change still differs
+    const external = {
+      ...stored,
+      state: { ...stored.state, pageSetup: { ...canvas, gutterMm: 5 } },
+    };
+    expect(recordSignature(external as never)).not.toBe(editorSignature(editor as never));
+  });
+
+  it('smart compose autosave sequence is own, never external', () => {
+    // Smart Compose creates fresh frames without agentIds; the autosave
+    // lands, then the agent-id effect assigns ids and autosaves again.
+    // The watcher may read either save while the editor holds the other.
+    const frame = (agentId?: string) => ({
+      id: 'frame_new', x: 0, y: 0, w: 0.5, h: 0.5, zIndex: 1,
+      ...(agentId ? { agentId } : {}),
+      image: { photoId: 'ph1', panX: 0, panY: 0, zoom: 1 },
+    });
+    const mkSnap = (agentId?: string, agentIds: unknown = {}) => ({
+      title: 'Calendar', activePageId: 'p1', photos: [], sourceFolders: [], agentIds,
+      pages: [{
+        id: 'p1', name: 'p1',
+        document: { title: 'Calendar', frames: [frame(agentId)], layoutSeed: 53 },
+      }],
+    });
+    const preIds = editorSignature(mkSnap() as never);
+    const postIds = editorSignature(mkSnap('f1', { nextPhoto: 2 }) as never);
+    expect(preIds).not.toBe(postIds);
+    // watcher reads pre-id save, editor already post-id (dirty vs disk)
+    expect(classifyDiskChange({
+      diskSignature: preIds, lastPersistedSignature: preIds,
+      localSignature: postIds, ownSignatures: [preIds], lastWriter: 'gui',
+    })).toEqual({ kind: 'own' });
+    // watcher reads post-id save, editor settled post-id
+    expect(classifyDiskChange({
+      diskSignature: postIds, lastPersistedSignature: postIds,
+      localSignature: postIds, ownSignatures: [preIds, postIds], lastWriter: 'gui',
+    })).toEqual({ kind: 'own' });
+    // watcher reads pre-id save after post-id claimed (ring covers it)
+    expect(classifyDiskChange({
+      diskSignature: preIds, lastPersistedSignature: postIds,
+      localSignature: postIds, ownSignatures: [preIds, postIds], lastWriter: 'gui',
+    })).toEqual({ kind: 'own' });
+  });
 });

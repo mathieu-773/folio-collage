@@ -97,10 +97,22 @@ export interface PhotoItem {
   agentId?: string;
 }
 
+/** Per-page page-setup override, grouped so e.g. a cover can override
+ * margins only while inheriting size/DPI/background. Null = inherit all. */
+export interface PageSetupOverride {
+  format?: Pick<CanvasConfig, 'id' | 'name' | 'widthMm' | 'heightMm'>;
+  dpi?: number;
+  backgroundColor?: string;
+  spacing?: Pick<CanvasConfig, 'gutterMm' | 'outerMarginMm' | 'linkMargins'>;
+}
+
 export interface CollagePage {
   id: string;
   name: string;
   document: CollageDocument;
+  /** Null/absent (legacy) = inherit project page setup. document.canvas
+   * always holds the effective resolved setup. */
+  pageSetupOverride?: PageSetupOverride | null;
   /** Locked pages reject edits (finished-page protection / done marker). */
   locked?: boolean;
   /** Stable agent short ID (pgN; never renumbered). */
@@ -119,6 +131,8 @@ export interface ProjectFile {
     recursive: boolean;
   }>;
   document: CollageDocument;
+  /** Project-wide page-setup default; pages inherit unless overridden. */
+  pageSetup?: CanvasConfig;
   /** Multi-page projects; `document` mirrors the active page for old readers. */
   pages?: CollagePage[];
   activePageId?: string;

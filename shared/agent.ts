@@ -5,7 +5,8 @@
 import { clamp, computeImageTransform } from './geometry';
 import { generateBspLayout, generateHarmoniousRatioLayout, generateSmartPhotoLayout } from './layouts';
 import { LAYOUT_TEMPLATES, applyLayoutPreservingPhotos, buildTemplateSlots, createFrameId, slotsToFrames } from './templates';
-import type { AgentIdState, CollagePage, Frame, PhotoItem } from './types';
+import { applyCanvasPatch, diffPageSetup, normalizeProjectSetup, resolvePageSetup } from './pageSetup';
+import type { AgentIdState, CanvasConfig, CollagePage, Frame, PhotoItem } from './types';
 
 export type AgentOp = Record<string, unknown> & { op: string };
 
@@ -125,6 +126,39 @@ export interface AgentProject {
   photos: PhotoItem[];
   agentIds: AgentIdState;
   activePageId: string;
+  pageSetup?: CanvasConfig;
+}
+
+const SETUP_FIELDS = ['id','name','widthMm','heightMm','dpi','backgroundColor','gutterMm','outerMarginMm','linkMargins'];
+function validateSetupPatch(raw: unknown): Partial<CanvasConfig> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('page_setup set must be an object');
+  const set = raw as Record<string, unknown>;
+  for (const k of Object.keys(set)) if (!SETUP_FIELDS.includes(k)) throw new Error(`unknown page_setup field ${k}`);
+  const num = (k: string, lo: number, hi: number) => {
+    if (set[k] !== undefined && (typeof set[k] !== 'number' || !Number.isFinite(set[k]) || (set[k] as number) < lo || (set[k] as number) > hi))
+      throw new Error(`page_setup ${k} must be a number in [${lo}, ${hi}]`);
+  };
+  num('widthMm', 10, 2000); num('heightMm', 10, 2000); num('dpi', 50, 1200);
+  num('gutterMm', 0, 100); num('outerMarginMm', 0, 100);
+  for (const k of ['id','name']) if (set[k] !== undefined && (typeof set[k] !== 'string' || !(set[k] as string))) throw new Error(`page_setup ${k} must be a non-empty string`);
+  if (set.backgroundColor !== undefined && (typeof set.backgroundColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(set.backgroundColor))) throw new Error('page_setup backgroundColor must be #rrggbb');
+  if (set.linkMargins !== undefined && typeof set.linkMargins !== 'boolean') throw new Error('page_setup linkMargins must be boolean');
+  if (!Object.keys(set).length) throw new Error('page_setup set needs at least one field');
+  return set as Partial<CanvasConfig>;
+}
+function reflowSetup(pg: CollagePage, canvas: CanvasConfig): void {
+  const prev = pg.document.canvas;
+  pg.document.canvas = canvas;
+  const spacing = prev.gutterMm !== canvas.gutterMm || prev.outerMarginMm !== canvas.outerMarginMm;
+  if (spacing && pg.document.activeTemplateId && pg.document.activeTemplateId !== 'overlap-stack') {
+    const tpl = LAYOUT_TEMPLATES.find((t) => t.id === pg.document.activeTemplateId);
+    if (tpl) {
+      const slots = buildTemplateSlots(tpl, canvas);
+      if (slots.length === pg.document.frames.length) {
+        pg.document.frames.forEach((f, i) => { f.x = slots[i].x; f.y = slots[i].y; f.w = slots[i].w; f.h = slots[i].h; });
+      }
+    }
+  }
 }
 
 /** Smart-place hook: returns internal pan/zoom + reason, or null for centre. */
@@ -161,6 +195,8 @@ export async function executeAgentOps(
 ): Promise<AgentProject> {
   if (!Array.isArray(ops) || !ops.length) throw new Error('edit needs a non-empty ops array');
   const p: AgentProject = JSON.parse(JSON.stringify(input)) as AgentProject;
+  const normalized = normalizeProjectSetup(p.pages, p.pageSetup);
+  p.pages = normalized.pages; p.pageSetup = normalized.projectSetup;
   ensureAgentIds(p.pages, p.photos, p.agentIds);
   const photosById: Record<string, PhotoItem> = {};
   for (const ph of p.photos) photosById[ph.id] = ph;
@@ -169,7 +205,7 @@ export async function executeAgentOps(
    try {
     if (op.op === 'page_add') {
       const src = resolvePage(p, op.page);
-      const canvas = JSON.parse(JSON.stringify(src.document.canvas)) as CollagePage['document']['canvas'];
+      const canvas = { ...p.pageSetup! };
       let frames: Frame[];
       if (op.template) {
         const tpl = LAYOUT_TEMPLATES.find((t) => t.id === op.template);
@@ -185,8 +221,32 @@ export async function executeAgentOps(
         id: `page-agent-${Date.now().toString(36)}-${p.pages.length}`,
         name: typeof op.name === 'string' ? op.name : `Page ${p.pages.length + 1}`,
         document: { version: 1, title: src.document.title, canvas, frames, layoutSeed: src.document.layoutSeed || 1 },
+        pageSetupOverride: null,
       });
       ensureAgentIds(p.pages, p.photos, p.agentIds);
+      continue;
+    }
+    if (op.op === 'page_setup') {
+      const scope = op.scope;
+      if (scope === 'project' || scope === 'apply_all') {
+        const nextSetup: CanvasConfig = scope === 'project'
+          ? applyCanvasPatch(p.pageSetup!, validateSetupPatch(op.set)) : p.pageSetup!;
+        for (const pg of p.pages) {
+          if (pg.locked) { pg.pageSetupOverride = diffPageSetup(nextSetup, pg.document.canvas); continue; }
+          if (scope === 'apply_all') pg.pageSetupOverride = null;
+          reflowSetup(pg, resolvePageSetup(nextSetup, pg.pageSetupOverride));
+        }
+        p.pageSetup = nextSetup;
+        continue;
+      }
+      if (scope !== 'page' && scope !== 'reset') throw new Error('page_setup scope must be project|page|apply_all|reset');
+      const pg = resolvePage(p, op.page); guardUnlocked(pg);
+      if (scope === 'reset') { pg.pageSetupOverride = null; reflowSetup(pg, { ...p.pageSetup! }); }
+      else {
+        const canvas = applyCanvasPatch(pg.document.canvas, validateSetupPatch(op.set));
+        reflowSetup(pg, canvas);
+        pg.pageSetupOverride = diffPageSetup(p.pageSetup!, canvas);
+      }
       continue;
     }
     const pg = resolvePage(p, op.page);
@@ -284,7 +344,7 @@ export async function executeAgentOps(
       a.x = x; a.y = y;
       doc.frames.splice(doc.frames.indexOf(b), 1);
     } else {
-      throw new Error(`unknown op ${op.op} (place|swap|crop|clear|layout|auto|split|merge|page_add)`);
+      throw new Error(`unknown op ${op.op} (place|swap|crop|clear|layout|auto|split|merge|page_add|page_setup)`);
     }
    } catch (e) {
      throw new Error(`op ${opIndex} (${op.op}): ${e instanceof Error ? e.message : String(e)}`);

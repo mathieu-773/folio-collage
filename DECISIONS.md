@@ -147,3 +147,19 @@ Mathieu's product/technical calls and why. Brief on purpose; the spec
   through tray order, minimal filename/date/stars/print-size meta.
   Preview only — opening and navigating never change selection.
   Deliberate marking moved to Shift+Space.
+- **Project page setup with per-page overrides (2026-12-27).** Page
+  setup (format/size/orientation, DPI, background, inner gutter +
+  outer margin) lives once as the project default in the right
+  sidebar **Project** tab (Page Setup only; no templates/advanced).
+  Canvas tab: Templates open, one collapsed Page Setup section,
+  Advanced collapsed. A page inherits by default (`pageSetupOverride:
+  null`); editing its setup creates a grouped override (format / DPI /
+  background / spacing), so a cover can override margins only.
+  Changing the project setup propagates to inheriting pages/groups;
+  overridden pages stay until **Apply to all pages**. New pages
+  inherit; duplicate keeps the source override. Locked pages keep
+  their effective setup and are reported, never silently changed.
+  `document.canvas` always stores the effective resolved setup, so
+  rendering/export/old readers are unaffected; legacy projects migrate
+  with the first page as project default and differing pages as
+  overrides. Agent op: `page_setup {scope:project|page|apply_all|reset,set?}`.

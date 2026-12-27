@@ -44,6 +44,9 @@ export const CommandPalette: React.FC = () => {
     { id: 'debug', label: `Smart debug overlay: ${ctx.settings.smartDebugOverlay ? 'on' : 'off'} (toggle)`, hint: '', run: () => ctx.updateSettings({ smartDebugOverlay: !ctx.settings.smartDebugOverlay }) },
     { id: 'debugview', label: 'Toggle debug view (agent IDs + smart crop)', hint: 'Alt+I', run: () => ctx.toggleDebugView() },
     { id: 'resetfilters', label: 'Reset tray filters', hint: '', run: () => ctx.resetFilters() },
+    { id: 'projectsetup', label: 'Project page setup', hint: '', run: () => ctx.setInspectorTab('project') },
+    { id: 'applyallsetup', label: 'Apply project setup to all pages', hint: '', run: () => ctx.applyProjectSetupToAll() },
+    { id: 'resetpagesetup', label: 'Reset page setup to project', hint: '', run: () => ctx.resetPageSetup() },
     { id: 'resetview', label: 'Reset canvas view', hint: '', run: () => ctx.resetView() },
   ], [ctx]);
 

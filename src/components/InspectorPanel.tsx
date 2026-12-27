@@ -36,7 +36,8 @@ import {
 } from '@shared/presets';
 import { LAYOUT_TEMPLATES, buildTemplateSlots, templateFit } from '@shared/templates';
 import { clampTemplateRange, templateInRange } from '../state/templateFilter';
-import type { Frame } from '@shared/types';
+import type { CanvasConfig, Frame, Unit } from '@shared/types';
+import { overrideGroups } from '@shared/pageSetup';
 import { getImageUrl } from '../api/client';
 import { useCollage } from '../state/store';
 
@@ -59,6 +60,297 @@ const Disclosure: React.FC<{
   </div>
 );
 
+
+const PageSetupSection: React.FC<{
+  canvas: CanvasConfig;
+  onUpdate: (patch: Partial<CanvasConfig>, label?: string, coalesceKey?: string) => void;
+  unit: Unit;
+  onUnitChange: (unit: Unit) => void;
+}> = ({ canvas, onUpdate, unit, onUnitChange }) => {
+  const [pageMode, setPageMode] = useState<'presets' | 'custom' | null>(null);
+  const pixels = canvasToPixels(canvas);
+  return (
+    <>
+{/* Page Size & DPI */}
+<div className="inspector-section">
+  <div className="section-title">
+    <span>Format & DPI</span>
+    <span className="mono" style={{ fontSize: 'var(--text-micro)' }}>
+      {pixels.widthPx} × {pixels.heightPx} px
+    </span>
+  </div>
+  {(() => {
+    const matchedPreset = matchCanvasPreset(canvas);
+    const showCustom = pageMode === 'custom' || (pageMode === null && !matchedPreset);
+    const landscape = canvas.widthMm >= canvas.heightMm;
+    const isSquare = Math.abs(canvas.widthMm - canvas.heightMm) < 0.5;
+    const setOrientation = (land: boolean) => {
+      if (land === landscape || isSquare) return;
+      onUpdate(
+        { widthMm: canvas.heightMm, heightMm: canvas.widthMm },
+        land ? 'Landscape orientation' : 'Portrait orientation'
+      );
+    };
+    const printPresets = CANVAS_PRESETS.filter((p) => p.category === 'Print');
+    const isoPresets = CANVAS_PRESETS.filter((p) => p.category === 'ISO Paper');
+    const ratioPresets = CANVAS_PRESETS.filter((p) => p.category === 'Aspect Ratio');
+    const applyPreset = (id: string) => {
+      const pr = CANVAS_PRESETS.find((x) => x.id === id);
+      if (!pr) return;
+      const shortSide = Math.min(pr.widthMm, pr.heightMm);
+      const longSide = Math.max(pr.widthMm, pr.heightMm);
+      const nextW = shortSide === longSide ? shortSide : landscape ? longSide : shortSide;
+      const nextH = shortSide === longSide ? shortSide : landscape ? shortSide : longSide;
+      setPageMode('presets');
+      onUpdate(
+        { id: pr.id, name: pr.name, widthMm: nextW, heightMm: nextH, dpi: pr.defaultDpi },
+        `Canvas preset ${pr.name}`
+      );
+    };
+    return (
+      <>
+        <div className="segmented full" role="tablist" aria-label="Page size mode">
+          <button
+            id="page-mode-presets"
+            type="button"
+            role="tab"
+            aria-selected={!showCustom}
+            className={`seg-btn ${!showCustom ? 'active' : ''}`}
+            onClick={() => setPageMode('presets')}
+          >
+            Presets
+          </button>
+          <button
+            id="page-mode-custom"
+            type="button"
+            role="tab"
+            aria-selected={showCustom}
+            className={`seg-btn ${showCustom ? 'active' : ''}`}
+            onClick={() => setPageMode('custom')}
+          >
+            Custom
+          </button>
+        </div>
+
+        {!showCustom ? (
+          <div style={{ display: 'flex', gap: 6 }}>
+            <select
+              id="canvas-preset-select"
+              className="select"
+              style={{ flex: 1, minWidth: 0 }}
+              value={matchedPreset?.id ?? '__custom__'}
+              onChange={(e) => applyPreset(e.target.value)}
+            >
+              {!matchedPreset && (
+                <option value="__custom__" disabled>
+                  Custom ({Math.round(canvas.widthMm)} × {Math.round(canvas.heightMm)} mm)
+                </option>
+              )}
+              <optgroup label="Photo Prints">
+                {printPresets.map((pr) => (
+                  <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
+                ))}
+              </optgroup>
+              <optgroup label="ISO Paper">
+                {isoPresets.map((pr) => (
+                  <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
+                ))}
+              </optgroup>
+              <optgroup label="Aspect Ratios">
+                {ratioPresets.map((pr) => (
+                  <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
+                ))}
+              </optgroup>
+            </select>
+            <div className="segmented" role="group" aria-label="Orientation">
+              <button
+                id="canvas-orient-portrait"
+                type="button"
+                className={`seg-btn ${!isSquare && !landscape ? 'active' : ''}`}
+                disabled={isSquare}
+                title={isSquare ? 'Square format' : 'Portrait'}
+                onClick={() => setOrientation(false)}
+              >
+                <span className="orient-icon portrait" />
+              </button>
+              <button
+                id="canvas-orient-landscape"
+                type="button"
+                className={`seg-btn ${!isSquare && landscape ? 'active' : ''}`}
+                disabled={isSquare}
+                title={isSquare ? 'Square format' : 'Landscape'}
+                onClick={() => setOrientation(true)}
+              >
+                <span className="orient-icon landscape" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="custom-size-row">
+            <label className="custom-size-field">
+              <span>W</span>
+              <input
+                id="canvas-custom-w"
+                className="input mono"
+                type="number"
+                min={1}
+                step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
+                value={Number(mmToUnit(canvas.widthMm, unit, canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (v > 0) onUpdate({ id: 'custom', name: 'Custom', widthMm: Math.max(10, unitToMm(v, unit, canvas.dpi)) }, 'Resize canvas width', 'cw');
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              disabled={isSquare}
+              title="Swap W and H"
+              onClick={() => setOrientation(!landscape)}
+            >
+              <ArrowLeftRight size={13} />
+            </button>
+            <label className="custom-size-field">
+              <span>H</span>
+              <input
+                id="canvas-custom-h"
+                className="input mono"
+                type="number"
+                min={1}
+                step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
+                value={Number(mmToUnit(canvas.heightMm, unit, canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (v > 0) onUpdate({ id: 'custom', name: 'Custom', heightMm: Math.max(10, unitToMm(v, unit, canvas.dpi)) }, 'Resize canvas height', 'ch');
+                }}
+              />
+            </label>
+            <select
+              className="select"
+              style={{ width: 62 }}
+              value={unit}
+              aria-label="Unit"
+              onChange={(e) => onUnitChange(e.target.value as Unit)}
+            >
+              <option value="mm">mm</option>
+              <option value="cm">cm</option>
+              <option value="in">in</option>
+            </select>
+          </div>
+        )}
+
+        <div className="field">
+          <span className="field-label">Print DPI</span>
+          <select
+            id="canvas-dpi-select"
+            className="select mono"
+            value={canvas.dpi}
+            onChange={(e) => onUpdate({ dpi: Number(e.target.value) }, 'Change DPI')}
+          >
+            {DPI_OPTIONS.map((d) => (
+              <option key={d} value={d}>{d} DPI</option>
+            ))}
+          </select>
+        </div>
+      </>
+    );
+  })()}
+</div>
+
+{/* Background & Uniform Gutter/Margin */}
+<div className="inspector-section">
+  <div className="section-title">
+    <span>Background & Spacing</span>
+  </div>
+
+  <div className="swatch-row">
+    {BACKGROUND_SWATCHES.map((s) => (
+      <button
+        key={s.value}
+        className={`swatch-btn ${
+          canvas.backgroundColor.toLowerCase() === s.value.toLowerCase() ? 'active' : ''
+        }`}
+        style={{ background: s.value }}
+        title={s.label}
+        onClick={() => onUpdate({ backgroundColor: s.value }, 'Change background')}
+      />
+    ))}
+    <input
+      type="color"
+      className="color-input-native"
+      aria-label="Custom background color"
+      value={canvas.backgroundColor}
+      onChange={(e) =>
+        onUpdate({ backgroundColor: e.target.value }, 'Change background', 'bg')
+      }
+    />
+  </div>
+
+  <div className="field">
+    <div className="field-label">
+      <span>{canvas.linkMargins ? 'Gutter & Outer Margin' : 'Gutter Width'}</span>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <span className="mono">{canvas.gutterMm.toFixed(1)} mm</span>
+        <button
+          className="btn btn-ghost btn-sm btn-icon"
+          style={{ width: 20, height: 20 }}
+          title={canvas.linkMargins ? 'Unlink outer margin' : 'Link gutter & outer margin'}
+          onClick={() =>
+            onUpdate(
+              { linkMargins: !canvas.linkMargins },
+              'Toggle margin link'
+            )
+          }
+        >
+          {canvas.linkMargins ? <Link2 size={11} /> : <Unlink2 size={11} />}
+        </button>
+      </div>
+    </div>
+    <input
+      id="canvas-gutter-slider"
+      className="range"
+      type="range"
+      min={0}
+      max={20}
+      step={0.5}
+      value={canvas.gutterMm}
+      onChange={(e) =>
+        onUpdate({ gutterMm: Number(e.target.value) }, 'Adjust spacing', 'gutter')
+      }
+    />
+  </div>
+
+  {!canvas.linkMargins && (
+    <div className="field">
+      <div className="field-label">
+        <span>Outer Margin</span>
+        <span className="mono">{canvas.outerMarginMm.toFixed(1)} mm</span>
+      </div>
+      <input
+        className="range"
+        type="range"
+        min={0}
+        max={30}
+        step={0.5}
+        value={canvas.outerMarginMm}
+        onChange={(e) =>
+          onUpdate(
+            { outerMarginMm: Number(e.target.value) },
+            'Adjust outer margin',
+            'margin'
+          )
+        }
+      />
+    </div>
+  )}
+
+</div>
+
+    </>
+  );
+};
+
 export const InspectorPanel: React.FC = () => {
   const {
     doc,
@@ -78,6 +370,12 @@ export const InspectorPanel: React.FC = () => {
     settings,
     updateSettings,
     updateCanvas,
+    projectPageSetup,
+    activePageSetupOverride,
+    updateProjectPageSetup,
+    applyProjectSetupToAll,
+    resetPageSetup,
+    pages,
     applyTemplate,
     generateBsp,
     shuffleHarmonious,
@@ -203,297 +501,36 @@ export const InspectorPanel: React.FC = () => {
           >
             Frame{selectedFrames.length > 1 ? `s (${selectedFrames.length})` : selectedFrame ? '' : ' (None)'}
           </button>
+          <button
+            id="tab-inspector-project"
+            role="tab"
+            aria-selected={inspectorTab === 'project'}
+            className={`seg-btn ${inspectorTab === 'project' ? 'active' : ''}`}
+            onClick={() => setInspectorTab('project')}
+          >
+            Project
+          </button>
         </div>
       </div>
 
       <div className="panel-scroll">
-        {inspectorTab === 'canvas' ? (
+        {inspectorTab === 'project' ? (
           <>
-            {/* Page Size & DPI */}
-            <div className="inspector-section">
-              <div className="section-title">
-                <span>Page Format</span>
-                <span className="mono" style={{ fontSize: 'var(--text-micro)' }}>
-                  {pixels.widthPx} × {pixels.heightPx} px
-                </span>
+            <Disclosure
+              title="Page Setup"
+              open={ui.disclosures.projectPageSetup !== false}
+              onToggle={() => toggleDisclosure('projectPageSetup')}
+              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>Project</span>}
+            >
+              <PageSetupSection canvas={projectPageSetup} onUpdate={updateProjectPageSetup} unit={unit} onUnitChange={(u) => updateSettings({ units: u })} />
+              <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
+                {pages.filter((pg) => pg.pageSetupOverride).length} custom page(s) · {pages.filter((pg) => pg.locked).length} locked. New pages inherit this setup.
               </div>
-              {(() => {
-                const matchedPreset = matchCanvasPreset(doc.canvas);
-                const showCustom = pageMode === 'custom' || (pageMode === null && !matchedPreset);
-                const landscape = doc.canvas.widthMm >= doc.canvas.heightMm;
-                const isSquare = Math.abs(doc.canvas.widthMm - doc.canvas.heightMm) < 0.5;
-                const setOrientation = (land: boolean) => {
-                  if (land === landscape || isSquare) return;
-                  updateCanvas(
-                    { widthMm: doc.canvas.heightMm, heightMm: doc.canvas.widthMm },
-                    land ? 'Landscape orientation' : 'Portrait orientation'
-                  );
-                };
-                const printPresets = CANVAS_PRESETS.filter((p) => p.category === 'Print');
-                const isoPresets = CANVAS_PRESETS.filter((p) => p.category === 'ISO Paper');
-                const ratioPresets = CANVAS_PRESETS.filter((p) => p.category === 'Aspect Ratio');
-                const applyPreset = (id: string) => {
-                  const pr = CANVAS_PRESETS.find((x) => x.id === id);
-                  if (!pr) return;
-                  const shortSide = Math.min(pr.widthMm, pr.heightMm);
-                  const longSide = Math.max(pr.widthMm, pr.heightMm);
-                  const nextW = shortSide === longSide ? shortSide : landscape ? longSide : shortSide;
-                  const nextH = shortSide === longSide ? shortSide : landscape ? shortSide : longSide;
-                  setPageMode('presets');
-                  updateCanvas(
-                    { id: pr.id, name: pr.name, widthMm: nextW, heightMm: nextH, dpi: pr.defaultDpi },
-                    `Canvas preset ${pr.name}`
-                  );
-                };
-                return (
-                  <>
-                    <div className="segmented full" role="tablist" aria-label="Page size mode">
-                      <button
-                        id="page-mode-presets"
-                        type="button"
-                        role="tab"
-                        aria-selected={!showCustom}
-                        className={`seg-btn ${!showCustom ? 'active' : ''}`}
-                        onClick={() => setPageMode('presets')}
-                      >
-                        Presets
-                      </button>
-                      <button
-                        id="page-mode-custom"
-                        type="button"
-                        role="tab"
-                        aria-selected={showCustom}
-                        className={`seg-btn ${showCustom ? 'active' : ''}`}
-                        onClick={() => setPageMode('custom')}
-                      >
-                        Custom
-                      </button>
-                    </div>
-
-                    {!showCustom ? (
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <select
-                          id="canvas-preset-select"
-                          className="select"
-                          style={{ flex: 1, minWidth: 0 }}
-                          value={matchedPreset?.id ?? '__custom__'}
-                          onChange={(e) => applyPreset(e.target.value)}
-                        >
-                          {!matchedPreset && (
-                            <option value="__custom__" disabled>
-                              Custom ({Math.round(doc.canvas.widthMm)} × {Math.round(doc.canvas.heightMm)} mm)
-                            </option>
-                          )}
-                          <optgroup label="Photo Prints">
-                            {printPresets.map((pr) => (
-                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
-                            ))}
-                          </optgroup>
-                          <optgroup label="ISO Paper">
-                            {isoPresets.map((pr) => (
-                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
-                            ))}
-                          </optgroup>
-                          <optgroup label="Aspect Ratios">
-                            {ratioPresets.map((pr) => (
-                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.label})</option>
-                            ))}
-                          </optgroup>
-                        </select>
-                        <div className="segmented" role="group" aria-label="Orientation">
-                          <button
-                            id="canvas-orient-portrait"
-                            type="button"
-                            className={`seg-btn ${!isSquare && !landscape ? 'active' : ''}`}
-                            disabled={isSquare}
-                            title={isSquare ? 'Square format' : 'Portrait'}
-                            onClick={() => setOrientation(false)}
-                          >
-                            <span className="orient-icon portrait" />
-                          </button>
-                          <button
-                            id="canvas-orient-landscape"
-                            type="button"
-                            className={`seg-btn ${!isSquare && landscape ? 'active' : ''}`}
-                            disabled={isSquare}
-                            title={isSquare ? 'Square format' : 'Landscape'}
-                            onClick={() => setOrientation(true)}
-                          >
-                            <span className="orient-icon landscape" />
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="custom-size-row">
-                        <label className="custom-size-field">
-                          <span>W</span>
-                          <input
-                            id="canvas-custom-w"
-                            className="input mono"
-                            type="number"
-                            min={1}
-                            step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
-                            value={Number(mmToUnit(doc.canvas.widthMm, unit, doc.canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              if (v > 0) updateCanvas({ id: 'custom', name: 'Custom', widthMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) }, 'Resize canvas width', 'cw');
-                            }}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon btn-sm"
-                          disabled={isSquare}
-                          title="Swap W and H"
-                          onClick={() => setOrientation(!landscape)}
-                        >
-                          <ArrowLeftRight size={13} />
-                        </button>
-                        <label className="custom-size-field">
-                          <span>H</span>
-                          <input
-                            id="canvas-custom-h"
-                            className="input mono"
-                            type="number"
-                            min={1}
-                            step={unit === 'in' ? 0.1 : unit === 'cm' ? 0.1 : 1}
-                            value={Number(mmToUnit(doc.canvas.heightMm, unit, doc.canvas.dpi).toFixed(unit === 'mm' ? 0 : 2))}
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              if (v > 0) updateCanvas({ id: 'custom', name: 'Custom', heightMm: Math.max(10, unitToMm(v, unit, doc.canvas.dpi)) }, 'Resize canvas height', 'ch');
-                            }}
-                          />
-                        </label>
-                        <select
-                          className="select"
-                          style={{ width: 62 }}
-                          value={unit}
-                          aria-label="Unit"
-                          onChange={(e) => updateSettings({ units: e.target.value as typeof unit })}
-                        >
-                          <option value="mm">mm</option>
-                          <option value="cm">cm</option>
-                          <option value="in">in</option>
-                        </select>
-                      </div>
-                    )}
-
-                    <div className="field">
-                      <span className="field-label">Print DPI</span>
-                      <select
-                        id="canvas-dpi-select"
-                        className="select mono"
-                        value={doc.canvas.dpi}
-                        onChange={(e) => updateCanvas({ dpi: Number(e.target.value) }, 'Change DPI')}
-                      >
-                        {DPI_OPTIONS.map((d) => (
-                          <option key={d} value={d}>{d} DPI</option>
-                        ))}
-                      </select>
-                    </div>
-                  </>
-                );
-              })()}
-            </div>
-
-            {/* Background & Uniform Gutter/Margin */}
-            <div className="inspector-section">
-              <div className="section-title">
-                <span>Background & Spacing</span>
-              </div>
-
-              <div className="swatch-row">
-                {BACKGROUND_SWATCHES.map((s) => (
-                  <button
-                    key={s.value}
-                    className={`swatch-btn ${
-                      doc.canvas.backgroundColor.toLowerCase() === s.value.toLowerCase() ? 'active' : ''
-                    }`}
-                    style={{ background: s.value }}
-                    title={s.label}
-                    onClick={() => updateCanvas({ backgroundColor: s.value }, 'Change background')}
-                  />
-                ))}
-                <input
-                  type="color"
-                  className="color-input-native"
-                  aria-label="Custom background color"
-                  value={doc.canvas.backgroundColor}
-                  onChange={(e) =>
-                    updateCanvas({ backgroundColor: e.target.value }, 'Change background', 'bg')
-                  }
-                />
-              </div>
-
-              <div className="field">
-                <div className="field-label">
-                  <span>{doc.canvas.linkMargins ? 'Gutter & Outer Margin' : 'Gutter Width'}</span>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <span className="mono">{doc.canvas.gutterMm.toFixed(1)} mm</span>
-                    <button
-                      className="btn btn-ghost btn-sm btn-icon"
-                      style={{ width: 20, height: 20 }}
-                      title={doc.canvas.linkMargins ? 'Unlink outer margin' : 'Link gutter & outer margin'}
-                      onClick={() =>
-                        updateCanvas(
-                          { linkMargins: !doc.canvas.linkMargins },
-                          'Toggle margin link'
-                        )
-                      }
-                    >
-                      {doc.canvas.linkMargins ? <Link2 size={11} /> : <Unlink2 size={11} />}
-                    </button>
-                  </div>
-                </div>
-                <input
-                  id="canvas-gutter-slider"
-                  className="range"
-                  type="range"
-                  min={0}
-                  max={20}
-                  step={0.5}
-                  value={doc.canvas.gutterMm}
-                  onChange={(e) =>
-                    updateCanvas({ gutterMm: Number(e.target.value) }, 'Adjust spacing', 'gutter')
-                  }
-                />
-              </div>
-
-              {!doc.canvas.linkMargins && (
-                <div className="field">
-                  <div className="field-label">
-                    <span>Outer Margin</span>
-                    <span className="mono">{doc.canvas.outerMarginMm.toFixed(1)} mm</span>
-                  </div>
-                  <input
-                    className="range"
-                    type="range"
-                    min={0}
-                    max={30}
-                    step={0.5}
-                    value={doc.canvas.outerMarginMm}
-                    onChange={(e) =>
-                      updateCanvas(
-                        { outerMarginMm: Number(e.target.value) },
-                        'Adjust outer margin',
-                        'margin'
-                      )
-                    }
-                  />
-                </div>
-              )}
-
-              {!doc.activeTemplateId && doc.frames.length > 1 && (
-                <button
-                  className="btn btn-sm btn-ghost"
-                  style={{ alignSelf: 'flex-start', paddingLeft: 0 }}
-                  onClick={() => generateBsp(doc.frames.length || 4)}
-                >
-                  Re-apply spacing to current layout
-                </button>
-              )}
-            </div>
-
+              <button className="btn btn-sm btn-primary btn-full" onClick={applyProjectSetupToAll}>Apply to all pages</button>
+            </Disclosure>
+          </>
+        ) : inspectorTab === 'canvas' ? (
+          <>
             {/* Templates (collapsible, open by default) */}
             <Disclosure
               title="Templates"
@@ -654,6 +691,21 @@ export const InspectorPanel: React.FC = () => {
                     })}
                 </div>
               </div>
+            </Disclosure>
+
+            <Disclosure
+              title="Page Setup"
+              open={Boolean(ui.disclosures.canvasPageSetup)}
+              onToggle={() => toggleDisclosure('canvasPageSetup')}
+              rightSlot={<span className="mono" style={{ fontSize: 'var(--text-micro)' }}>{activePageSetupOverride ? `Custom · ${overrideGroups(activePageSetupOverride).join(', ')}` : 'Project'}</span>}
+            >
+              <PageSetupSection canvas={doc.canvas} onUpdate={updateCanvas} unit={unit} onUnitChange={(u) => updateSettings({ units: u })} />
+              {activePageSetupOverride && (
+                <button className="btn btn-sm btn-ghost" onClick={resetPageSetup}>Reset page setup to project</button>
+              )}
+              {!doc.activeTemplateId && doc.frames.length > 1 && (
+                <button className="btn btn-sm btn-ghost" onClick={() => generateBsp(doc.frames.length || 4)}>Re-apply spacing to current layout</button>
+              )}
             </Disclosure>
 
             {/* Phased Layout Generator (hidden in disclosure to keep UI clean) */}

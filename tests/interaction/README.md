@@ -50,7 +50,7 @@ glob, then `chromium`/`google-chrome` on PATH.
 | shuffle-17-used | shuffle keeps 17/17 photos, Used badges exact |
 | template-apply-warn | fewer slots warns photos removed, undo restores |
 | month-search | january/Januar/jan/2026-02 capture-month filter |
-| template-slider-range | count range filter 5–10, reset restores 1–16 |
+| template-slider-range | count range filter 5–10, reset restores 1–20 |
 | quick-look-mark | Shift+Space marks/unmarks, Esc exits selection |
 | tray-scrollbar-resize | scrollbar vs resize handle no overlap, drag widens |
 | corner-radius-apply | apply radius to page, locked unchanged, one undo |

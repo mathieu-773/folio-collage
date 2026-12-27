@@ -86,6 +86,11 @@ export const FrameView: React.FC<FrameViewProps> = ({
   const [dropPreviewId, setDropPreviewId] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
   const prevPhotoIdRef = React.useRef<string | null>(frame.image?.photoId ?? null);
+  // Double-press detection on pointerdown (pointerdown.detail is 0 in
+  // Chromium/WebKit; only click/dblclick carry the count), plus the
+  // timestamp of a handled toggle so trailing dblclick can't re-toggle.
+  const lastPointerDownAtRef = React.useRef(0);
+  const doubleToggleAtRef = React.useRef(0);
   useEffect(() => {
     const pid = frame.image?.photoId ?? null;
     if (pid && prevPhotoIdRef.current !== pid) {
@@ -273,6 +278,30 @@ export const FrameView: React.FC<FrameViewProps> = ({
           }
           return;
         }
+        // Toggle crop on the 2nd pointerdown, not native dblclick:
+        // dblclick only fires after the 2nd pointerup+click, and each
+        // pointerdown otherwise starts a move/pan transaction + full
+        // re-render first — that stack is the perceived double-click lag.
+        const now = performance.now();
+        const isDoublePress = now - lastPointerDownAtRef.current < 500;
+        lastPointerDownAtRef.current = now;
+        if (
+          isDoublePress &&
+          !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+          frame.image && photo && !photo.missing
+        ) {
+          lastPointerDownAtRef.current = 0;
+          e.stopPropagation();
+          doubleToggleAtRef.current = performance.now();
+          if (isEditing) {
+            exitImageEdit();
+          } else {
+            enterImageEdit(frame.id);
+            // Same press can immediately drag-pan the crop.
+            onStartPan(e, frame);
+          }
+          return;
+        }
         if (isEditing && frame.image && photo && !photo.missing) {
           onStartPan(e, frame);
         } else {
@@ -282,10 +311,14 @@ export const FrameView: React.FC<FrameViewProps> = ({
       onClick={(e) => {
         e.stopPropagation();
         if (consumeDragClickSuppression()) return;
+        // 2nd click of a double-click already toggled crop on pointerdown.
+        if (e.detail === 2 && !isPlacementMode && !isSwapCandidate) return;
         onFrameClick(e, frame);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
+        // Fallback only where pointerdown detail is unavailable.
+        if (performance.now() - doubleToggleAtRef.current < 600) return;
         if (frame.image && photo && !photo.missing) {
           if (isEditing) exitImageEdit();
           else enterImageEdit(frame.id);

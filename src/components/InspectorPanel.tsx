@@ -94,7 +94,6 @@ export const InspectorPanel: React.FC = () => {
     rotateFrameImage90,
     resetFrameImage,
     enterImageEdit,
-    exitImageEdit,
     startSwapMode,
     clearFrameImage,
     deleteFrame,
@@ -1054,19 +1053,22 @@ export const InspectorPanel: React.FC = () => {
                 })()}
 
                 <div className="field-grid-2">
-                  <button
-                    className={`btn btn-sm ${editingFrameId === selectedFrame.id ? 'active' : ''}`}
-                    onClick={() =>
-                      editingFrameId === selectedFrame.id
-                        ? exitImageEdit()
-                        : enterImageEdit(selectedFrame.id)
-                    }
-                  >
-                    <Crop size={13} />
-                    {editingFrameId === selectedFrame.id ? 'Done Crop' : 'Edit Crop'}
-                  </button>
+                  {editingFrameId !== selectedFrame.id && (
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => enterImageEdit(selectedFrame.id)}
+                    >
+                      <Crop size={13} />
+                      Edit Crop
+                    </button>
+                  )}
                   <button
                     className="btn btn-sm"
+                    style={
+                      editingFrameId === selectedFrame.id
+                        ? { gridColumn: '1 / -1' }
+                        : undefined
+                    }
                     disabled={Boolean(selectedFrame.locked)}
                     onClick={() => startSwapMode(selectedFrame.id)}
                   >

@@ -915,9 +915,6 @@ export const CanvasWorkspace: React.FC = () => {
             <strong>Image Crop Mode</strong>: drag to pan • scroll to zoom •{' '}
             <span className="mono">{Math.round(editingTransform.effectiveDpi)} DPI</span>
           </span>
-          <button className="btn btn-sm btn-primary" onClick={exitImageEdit}>
-            Done
-          </button>
         </div>
       )}
 

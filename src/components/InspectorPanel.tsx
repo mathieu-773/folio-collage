@@ -526,7 +526,7 @@ export const InspectorPanel: React.FC = () => {
               <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
                 {pages.filter((pg) => pg.pageSetupOverride).length} custom page(s) · {pages.filter((pg) => pg.locked).length} locked. New pages inherit this setup.
               </div>
-              <button className="btn btn-sm btn-primary btn-full" onClick={applyProjectSetupToAll}>Apply to all pages</button>
+              <button className="btn btn-sm btn-primary btn-full" onClick={applyProjectSetupToAll}>Apply to all pages (overrides custom, locked unchanged)</button>
             </Disclosure>
           </>
         ) : inspectorTab === 'canvas' ? (

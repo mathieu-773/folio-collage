@@ -3468,6 +3468,10 @@ mod tests {
         edit_project(&mut j, &[json!({"op":"page_setup","scope":"apply_all"})]).unwrap();
         assert!(j["pages"][1]["pageSetupOverride"].is_null());
         assert_eq!(j["pages"][1]["document"]["canvas"]["outerMarginMm"], 5);
+        // custom change on top after apply_all works; locked unchanged
+        edit_project(&mut j, &[json!({"op":"page_setup","scope":"page","page":"pg2","set":{"gutterMm":0}})]).unwrap();
+        assert_eq!(j["pages"][1]["document"]["canvas"]["gutterMm"], 0);
+        assert_eq!(j["pages"][2]["document"]["canvas"]["dpi"], 300);
         assert!(validate_op(&json!({"op":"page_setup","scope":"project","set":{"widthMm":1}}), 0).is_err());
     }
 }

@@ -69,6 +69,13 @@ describe('page_setup op', () => {
     expect(out2.pages[1].pageSetupOverride).toBeNull();
     expect(out2.pages[1].document.canvas.outerMarginMm).toBe(5);
     expect(out2.pages[2].document.canvas.dpi).toBe(300);
+    // custom change on top after apply_all works again
+    const out3 = await executeAgentOps(out2, [
+      { op: 'page_setup', scope: 'page', page: 'pg2', set: { gutterMm: 0 } },
+    ]);
+    expect(out3.pages[1].document.canvas.gutterMm).toBe(0);
+    expect(out3.pages[1].pageSetupOverride?.spacing?.gutterMm).toBe(0);
+    expect(out3.pages[2].document.canvas.dpi).toBe(300); // locked still unchanged
     await expect(executeAgentOps(out2, [
       { op: 'page_setup', scope: 'page', page: 'pg3', set: { dpi: 150 } },
     ])).rejects.toThrow(/locked/);

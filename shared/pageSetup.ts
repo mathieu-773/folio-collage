@@ -1,4 +1,4 @@
-import type { CanvasConfig, CollagePage, PageSetupOverride } from './types';
+import type { CanvasConfig, CollageDocument, CollagePage, PageSetupOverride } from './types';
 
 /** Project page-setup inheritance.
  * document.canvas is always the effective (resolved) setup, so rendering,
@@ -82,4 +82,33 @@ export function normalizeProjectSetup(
     return { ...pg, pageSetupOverride: override, document: { ...pg.document, canvas } };
   });
   return { projectSetup, pages: next };
+}
+
+/** Apply a project setup to every page.
+ * mode 'update': inheriting pages follow, custom (overridden) groups stay.
+ * mode 'apply-all': overrides custom pages too — every unlocked page ends
+ * up exactly on the project setup (override cleared), and custom edits
+ * can be made on top afterwards as usual.
+ * Locked pages are never changed in either mode: their effective canvas
+ * stays, re-expressed as an override against the new project setup so a
+ * later unlock/update still preserves it. */
+export function applyProjectSetupToPages(
+  pages: CollagePage[],
+  nextSetup: CanvasConfig,
+  mode: 'update' | 'apply-all',
+  reflow: (doc: CollageDocument, canvas: CanvasConfig) => CollageDocument =
+    (doc, canvas) => ({ ...doc, canvas }),
+): { pages: CollagePage[]; lockedKept: number } {
+  let lockedKept = 0;
+  const nextPages = pages.map((pg) => {
+    if (pg.locked) {
+      const override = diffPageSetup(nextSetup, pg.document.canvas);
+      if (JSON.stringify(override) !== JSON.stringify(pg.pageSetupOverride ?? null)) lockedKept++;
+      return { ...pg, pageSetupOverride: override };
+    }
+    const override = mode === 'apply-all' ? null : (pg.pageSetupOverride ?? null);
+    const canvas = resolvePageSetup(nextSetup, override);
+    return { ...pg, pageSetupOverride: override, document: reflow(pg.document, canvas) };
+  });
+  return { pages: nextPages, lockedKept };
 }

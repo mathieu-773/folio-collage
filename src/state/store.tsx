@@ -36,7 +36,7 @@ import {
   recordSignature,
   type ProjectWriter,
 } from '@shared/projectWatch';
-import { applyCanvasPatch, diffPageSetup, normalizeProjectSetup, resolvePageSetup } from '@shared/pageSetup';
+import { applyCanvasPatch, applyProjectSetupToPages, diffPageSetup, normalizeProjectSetup } from '@shared/pageSetup';
 import type {
   AgentIdState,
   AppSettings,
@@ -2665,25 +2665,17 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [commitDoc, projectPageSetup, pushToast, reflowForCanvas]);
 
   /** Project-scope change as one undoable multi-page transaction.
-   * Inheriting pages follow; overridden groups stay; locked pages keep
-   * their effective setup (become/stay overridden) and are reported. */
+   * 'update': inheriting pages follow, overridden groups stay.
+   * 'apply-all': overrides custom pages too. Locked pages always keep
+   * their effective setup unchanged and are reported. */
   const applyProjectSetup = useCallback((
     nextSetup: CanvasConfig,
     mode: 'update' | 'apply-all',
     label: string,
     coalesceKey?: string,
   ) => {
-    let lockedKept = 0;
-    const nextPages = pagesWithActive.map((pg) => {
-      if (pg.locked) {
-        const override = diffPageSetup(nextSetup, pg.document.canvas);
-        if (JSON.stringify(override) !== JSON.stringify(pg.pageSetupOverride ?? null)) lockedKept++;
-        return { ...pg, pageSetupOverride: override };
-      }
-      const override = mode === 'apply-all' ? null : (pg.pageSetupOverride ?? null);
-      const canvas = resolvePageSetup(nextSetup, override);
-      return { ...pg, pageSetupOverride: override, document: reflowForCanvas(pg.document, canvas) };
-    });
+    const { pages: nextPages, lockedKept } = applyProjectSetupToPages(
+      pagesWithActive, nextSetup, mode, reflowForCanvas);
     const activeDoc = nextPages.find((pg) => pg.id === activePageId)?.document ?? doc;
     const before = agentSnapshot();
     const nextHistory = pushHistory(history, activeDoc, label, coalesceKey);

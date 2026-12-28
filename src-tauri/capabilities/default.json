@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "core:window:default",
+    "core:window:allow-destroy",
     "core:app:default",
     "core:path:default",
     "core:event:default",

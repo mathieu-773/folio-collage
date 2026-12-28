@@ -177,4 +177,59 @@ describe('project disk watcher', () => {
       localSignature: postIds, ownSignatures: [preIds, postIds], lastWriter: 'gui',
     })).toEqual({ kind: 'own' });
   });
+
+  it('own-signature ring suppresses false external conflict up to 24 prior saves', () => {
+    const sigs = Array.from({ length: 24 }, (_, i) =>
+      editorSignature({ ...snap(), photos: [{ id: `ph-${i}` }] })
+    );
+    const latest = sigs[sigs.length - 1];
+    expect(
+      classifyDiskChange({
+        diskSignature: sigs[0],
+        lastPersistedSignature: latest,
+        localSignature: latest,
+        ownSignatures: sigs,
+        lastWriter: 'gui',
+      })
+    ).toEqual({ kind: 'own' });
+  });
+
+  it('dirty external write reports external+dirty and recordSignature ignores redundant override', () => {
+    const canvas = {
+      id: 'custom', name: 'Custom', widthMm: 200, heightMm: 150, dpi: 300,
+      backgroundColor: '#fff', gutterMm: 4, outerMarginMm: 8, linkMargins: false,
+    };
+    const mk = (override: unknown, photos: unknown[]) => ({
+      title: 'T',
+      activePageId: 'p1',
+      photos,
+      sourceFolders: [],
+      agentIds: {},
+      pageSetup: canvas,
+      pages: [{
+        id: 'p1',
+        name: 'Page 1',
+        pageSetupOverride: override,
+        document: { title: 'T', canvas, frames: [] },
+      }],
+    });
+    const baseSig = editorSignature(mk(null, []) as never);
+    const redundantOverrideRec = {
+      title: 'T',
+      lastWriter: 'gui',
+      state: mk({ spacing: { gutterMm: 4, outerMarginMm: 8, linkMargins: false } }, []),
+    };
+    expect(recordSignature(redundantOverrideRec as never)).toBe(baseSig);
+    const localDirty = editorSignature(mk(null, [{ id: 'local' }]) as never);
+    const diskExternal = editorSignature(mk(null, [{ id: 'disk' }]) as never);
+    expect(
+      classifyDiskChange({
+        diskSignature: diskExternal,
+        lastPersistedSignature: baseSig,
+        localSignature: localDirty,
+        ownSignatures: [baseSig],
+        lastWriter: 'gui',
+      })
+    ).toEqual({ kind: 'external', dirty: true, writer: 'gui' });
+  });
 });

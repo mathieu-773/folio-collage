@@ -1,4 +1,5 @@
 import { DEFAULT_CANVAS, RATIO_COMBO_PRESETS } from '@shared/presets';
+import type { ProjectWriter } from '@shared/projectWatch';
 import { LAYOUT_TEMPLATES, slotsToFrames } from '@shared/templates';
 import type {
   AgentIdState,
@@ -300,6 +301,8 @@ export interface CollageContextValue {
   projects: ProjectListEntry[];
   projectsLoading: boolean;
   corruptProjects: CorruptProjectFile[];
+  diskConflict: { projectId: string; writer: ProjectWriter | 'unknown'; modifiedAt: string } | null;
+  saveError: string | null;
   currentProjectId: string | null;
   pickerOpen: boolean;
   openPicker: () => void;
@@ -307,12 +310,13 @@ export interface CollageContextValue {
   togglePicker: () => void;
   createProject: () => Promise<string | null>;
   createExampleProject: () => Promise<string | null>;
-  openProject: (id: string) => Promise<boolean>;
+  openProject: (id: string, opts?: { force?: boolean }) => Promise<boolean>;
   duplicateProject: (id: string) => Promise<string | null>;
   deleteProject: (id: string) => Promise<boolean>;
   renameProject: (id: string, title: string) => Promise<boolean>;
   exportProjectBundle: (id?: string, options?: ProjectExportOptions) => Promise<boolean>;
-  reloadProjectFromDisk: () => Promise<boolean>;
+  forceSaveOverDisk: () => Promise<boolean>;
+  reloadProjectFromDisk: (opts?: { force?: boolean }) => Promise<boolean>;
   importProject: () => Promise<string | null>;
 
   // Media library

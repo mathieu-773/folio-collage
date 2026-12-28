@@ -38,7 +38,10 @@ export const CommandPalette: React.FC = () => {
   const actions = useMemo(() => [
     { id: 'reindex', label: 'Rescan Library (EXIF / Stars)', hint: `${ctx.photos.length} photos`, run: () => void ctx.reindexLibrary() },
     { id: 'picker', label: 'Open project picker', hint: 'Ctrl+P', run: () => ctx.togglePicker() },
-    { id: 'reload-disk', label: 'Reload Project From Disk', hint: '', run: () => void ctx.reloadProjectFromDisk() },
+    ...(ctx.diskConflict
+      ? [{ id: 'force-save-disk', label: 'Keep My Edits (Overwrite Disk Version)', hint: '', run: () => void ctx.forceSaveOverDisk() }]
+      : []),
+    { id: 'reload-disk', label: 'Reload Project From Disk', hint: '', run: () => void ctx.reloadProjectFromDisk({ force: true }) },
     { id: 'export', label: 'Export collage', hint: 'Ctrl+E', run: () => ctx.setActiveModal('export') },
     { id: 'settings', label: 'Settings', hint: '', run: () => ctx.setActiveModal('settings') },
     { id: 'shortcuts', label: 'Keyboard shortcuts', hint: '?', run: () => ctx.setActiveModal('shortcuts') },

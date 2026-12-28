@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight, Minimize2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Minimize2, X } from 'lucide-react';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
 import { ContextMenu } from './components/ContextMenu';
 import { CommandPalette } from './components/CommandPalette';
@@ -28,6 +28,12 @@ const StudioShell: React.FC = () => {
     ui,
     updateUi,
     missingPhotos,
+    currentProjectId,
+    diskConflict,
+    saveError,
+    forceSaveOverDisk,
+    reloadProjectFromDisk,
+    saveNow,
     setActiveModal,
     setLibrary,
     pushToast,
@@ -35,6 +41,15 @@ const StudioShell: React.FC = () => {
     addFrameWithPhoto,
     pickerOpen,
   } = useCollage();
+
+  const missingKey = useMemo(
+    () =>
+      missingPhotos.length
+        ? `${currentProjectId ?? ''}:${missingPhotos.map((p) => p.id).sort().join(',')}`
+        : '',
+    [currentProjectId, missingPhotos]
+  );
+  const [dismissedMissingKey, setDismissedMissingKey] = useState('');
 
   // Keep latest callbacks & picker state in refs so Tauri drag/drop listener never uses stale closures.
   const dragCtxRef = useRef({
@@ -175,7 +190,44 @@ const StudioShell: React.FC = () => {
         </div>
       )}
 
-      {!fullscreen && missingPhotos.length > 0 && (
+      {!fullscreen && (diskConflict || saveError) && (
+        <div className="conflict-banner" role="alert">
+          <div className="missing-banner-left">
+            <AlertTriangle size={15} color="var(--danger)" />
+            <span>
+              {diskConflict
+                ? "Project changed on disk. Autosave is paused so your edits aren't lost."
+                : `Autosave failed: ${saveError}`}
+            </span>
+          </div>
+          <div className="conflict-banner-actions">
+            {diskConflict ? (
+              <>
+                <button
+                  id="btn-conflict-keep-mine"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void forceSaveOverDisk()}
+                >
+                  Keep My Edits &amp; Save
+                </button>
+                <button
+                  id="btn-conflict-reload-disk"
+                  className="btn btn-sm"
+                  onClick={() => void reloadProjectFromDisk({ force: true })}
+                >
+                  Reload Disk Version
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-sm" onClick={() => void saveNow()}>
+                Retry Save
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!fullscreen && missingPhotos.length > 0 && dismissedMissingKey !== missingKey && (
         <div className="missing-banner">
           <div className="missing-banner-left">
             <AlertTriangle size={15} color="var(--warn)" />
@@ -183,9 +235,21 @@ const StudioShell: React.FC = () => {
               <strong>{missingPhotos.length}</strong> photo{missingPhotos.length === 1 ? ' is' : 's are'} missing from disk.
             </span>
           </div>
-          <button className="btn btn-sm" onClick={() => setActiveModal('relink')}>
-            Relink Missing Photos…
-          </button>
+          <div className="missing-banner-actions">
+            <button className="btn btn-sm" onClick={() => setActiveModal('relink')}>
+              Relink Missing Photos…
+            </button>
+            <button
+              id="btn-dismiss-missing-banner"
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              aria-label="Dismiss missing photos warning"
+              title="Dismiss"
+              onClick={() => setDismissedMissingKey(missingKey)}
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 

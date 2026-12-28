@@ -294,10 +294,21 @@ export async function uploadPhotosApi(files: FileList | File[]): Promise<{
   return data;
 }
 
+export interface ExportProgressEvent {
+  exportId: string;
+  stage: 'rendering' | 'encoding' | 'packaging';
+  completedFrames: number;
+  totalFrames: number;
+  currentPage: number;
+  totalPages: number;
+  pageName: string;
+}
+
 export async function exportCollageApi(
   document: CollageDocument,
   photos: PhotoItem[],
-  options: ExportOptions
+  options: ExportOptions,
+  onProgress?: (ev: ExportProgressEvent) => void
 ): Promise<{ blob?: Blob; filename?: string; savedPath?: string; widthPx?: number; heightPx?: number }> {
   if (isTauri) {
     const dpi = options.dpi && options.dpi > 0 ? options.dpi : document.canvas.dpi;
@@ -308,12 +319,24 @@ export async function exportCollageApi(
       .trim() || 'collage';
     const outPath = options.saveToPath?.trim() || (await pickSavePath(`${baseName}.${extMap[options.format]}`));
     if (!outPath) throw new Error('Export cancelled');
-    const res = await invoke<{ savedPath: string; widthPx: number; heightPx: number }>('export_plan', {
-      plan, outPath, format: options.format, quality: options.quality, dpi,
-      pageWidthMm: document.canvas.widthMm, pageHeightMm: document.canvas.heightMm,
-      chromaSubsampling: options.chromaSubsampling,
-    });
-    return { savedPath: res.savedPath, filename: res.savedPath.split('/').pop(), widthPx: res.widthPx, heightPx: res.heightPx };
+    const exportId = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = onProgress
+      ? await listen<ExportProgressEvent>('export-progress', (e) => {
+          if (e.payload.exportId === exportId) onProgress(e.payload);
+        })
+      : null;
+    try {
+      const res = await invoke<{ savedPath: string; widthPx: number; heightPx: number }>('export_plan', {
+        plan, outPath, format: options.format, quality: options.quality, dpi,
+        pageWidthMm: document.canvas.widthMm, pageHeightMm: document.canvas.heightMm,
+        chromaSubsampling: options.chromaSubsampling,
+        exportId,
+      });
+      return { savedPath: res.savedPath, filename: res.savedPath.split('/').pop(), widthPx: res.widthPx, heightPx: res.heightPx };
+    } finally {
+      unlisten?.();
+    }
   }
   const res = await fetch('/api/export', {
     method: 'POST',
@@ -463,7 +486,8 @@ export async function clearCacheApi(): Promise<{ clearedBytes: number }> {
 export async function exportBatchApi(
   pages: CollagePage[],
   photos: PhotoItem[],
-  options: ExportOptions
+  options: ExportOptions,
+  onProgress?: (ev: ExportProgressEvent) => void
 ): Promise<{ blob?: Blob; filename?: string; savedPath?: string; pageCount?: number }> {
   if (isTauri) {
     const dpi = options.dpi && options.dpi > 0 ? options.dpi : pages[0]?.document.canvas.dpi ?? 300;
@@ -480,12 +504,24 @@ export async function exportBatchApi(
     const outPath = options.saveToPath?.trim() || (await pickSavePath(defaultZip));
     if (!outPath) throw new Error('Export cancelled');
     const first = pages[0]?.document.canvas;
-    const res = await invoke<{ savedPath: string; pageCount: number }>('export_batch', {
-      plans, outPath, format: options.format, quality: options.quality, dpi,
-      pageWidthMm: first?.widthMm ?? 297, pageHeightMm: first?.heightMm ?? 210,
-      chromaSubsampling: options.chromaSubsampling,
-    });
-    return { savedPath: res.savedPath, filename: res.savedPath.split('/').pop(), pageCount: res.pageCount };
+    const exportId = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = onProgress
+      ? await listen<ExportProgressEvent>('export-progress', (e) => {
+          if (e.payload.exportId === exportId) onProgress(e.payload);
+        })
+      : null;
+    try {
+      const res = await invoke<{ savedPath: string; pageCount: number }>('export_batch', {
+        plans, outPath, format: options.format, quality: options.quality, dpi,
+        pageWidthMm: first?.widthMm ?? 297, pageHeightMm: first?.heightMm ?? 210,
+        chromaSubsampling: options.chromaSubsampling,
+        exportId,
+      });
+      return { savedPath: res.savedPath, filename: res.savedPath.split('/').pop(), pageCount: res.pageCount };
+    } finally {
+      unlisten?.();
+    }
   }
   const res = await fetch('/api/export/batch', {
     method: 'POST',

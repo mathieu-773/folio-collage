@@ -3,7 +3,7 @@ import { AlertTriangle, Download, FileCheck2, X } from 'lucide-react';
 import { computeImageTransform, getDpiStatus } from '@shared/geometry';
 import { DPI_OPTIONS, canvasToPixels } from '@shared/presets';
 import type { ChromaSubsampling, ExportFormat } from '@shared/types';
-import { exportBatchApi, exportCollageApi } from '../../api/client';
+import { exportBatchApi, exportCollageApi, isTauri, type ExportProgressEvent } from '../../api/client';
 import { useCollage } from '../../state/store';
 
 const FORMAT_META: Array<{ id: ExportFormat; label: string; desc: string }> = [
@@ -14,6 +14,14 @@ const FORMAT_META: Array<{ id: ExportFormat; label: string; desc: string }> = [
   { id: 'webp', label: 'WebP', desc: 'Compact web & screen format (sRGB pixels, no print DPI)' },
 ];
 
+const EXT_MAP: Record<ExportFormat, string> = {
+  jpeg: 'jpg',
+  png: 'png',
+  tiff: 'tif',
+  webp: 'webp',
+  pdf: 'pdf',
+};
+
 export const ExportModal: React.FC = () => {
   const { activeModal, setActiveModal, doc, photos, photosById, settings, pushToast, pages } = useCollage();
   const [scope, setScope] = useState<'page' | 'all'>('page');
@@ -23,6 +31,8 @@ export const ExportModal: React.FC = () => {
   const [dpi, setDpi] = useState<number>(doc.canvas.dpi);
   const [filename, setFilename] = useState<string>(doc.title || 'collage');
   const [saveToPath, setSaveToPath] = useState('');
+  const [defaultDir, setDefaultDir] = useState<string>('~/Pictures');
+  const [progress, setProgress] = useState<ExportProgressEvent | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,6 +41,27 @@ export const ExportModal: React.FC = () => {
       setDpi(doc.canvas.dpi);
       setFilename(doc.title || 'collage');
       setError(null);
+      setProgress(null);
+      if (isTauri) {
+        let alive = true;
+        void (async () => {
+          try {
+            const pathApi = await import('@tauri-apps/api/path');
+            const dir =
+              (await pathApi.pictureDir().catch(() => null)) ||
+              (await pathApi.documentDir().catch(() => null)) ||
+              (await pathApi.homeDir().catch(() => null));
+            if (alive && dir) {
+              setDefaultDir(dir.replace(/\/+$/, ''));
+            }
+          } catch {
+            // keep ~/Pictures fallback
+          }
+        })();
+        return () => {
+          alive = false;
+        };
+      }
     }
   }, [activeModal, doc.canvas.dpi, doc.title]);
 
@@ -40,6 +71,11 @@ export const ExportModal: React.FC = () => {
   );
 
   const isBatchAll = scope === 'all' && pages.length > 1;
+  const safeBase = useMemo(
+    () => (filename || doc.title || 'collage').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim() || 'collage',
+    [doc.title, filename]
+  );
+  const placeholderPath = `${defaultDir}/${isBatchAll ? `${safeBase}-pages.zip` : `${safeBase}.${EXT_MAP[format]}`}`;
 
   const warnings = useMemo(() => {
     const missing: string[] = [];
@@ -69,19 +105,45 @@ export const ExportModal: React.FC = () => {
 
   if (activeModal !== 'export') return null;
 
+  const progressPct = progress
+    ? progress.stage === 'packaging'
+      ? 99
+      : progress.totalFrames > 0
+        ? Math.min(98, Math.round((progress.completedFrames / progress.totalFrames) * 100))
+        : Math.min(98, Math.round(((progress.currentPage - 1) / Math.max(1, progress.totalPages)) * 100))
+    : 0;
+
+  const progressLabel = progress
+    ? progress.stage === 'packaging'
+      ? 'Writing ZIP…'
+      : progress.stage === 'encoding'
+        ? isBatchAll
+          ? `Encoding page ${progress.currentPage}/${progress.totalPages}${progress.pageName ? ` · ${progress.pageName}` : ''}…`
+          : `Encoding ${format.toUpperCase()}…`
+        : isBatchAll
+          ? `Page ${progress.currentPage}/${progress.totalPages}${progress.pageName ? ` · ${progress.pageName}` : ''} · ${progress.completedFrames}/${progress.totalFrames} photos`
+          : `Rendering ${progress.completedFrames}/${progress.totalFrames} photos…`
+    : '';
+
   const handleExport = async () => {
     setBusy(true);
     setError(null);
+    setProgress(null);
     try {
       if (isBatchAll) {
-        const batch = await exportBatchApi(pages, photos, {
-          format,
-          quality,
-          chromaSubsampling: chroma,
-          dpi,
-          filename,
-          saveToPath: saveToPath.trim() || undefined,
-        });
+        const batch = await exportBatchApi(
+          pages,
+          photos,
+          {
+            format,
+            quality,
+            chromaSubsampling: chroma,
+            dpi,
+            filename,
+            saveToPath: saveToPath.trim() || undefined,
+          },
+          setProgress
+        );
         if (batch.savedPath) {
           pushToast(`Saved ${pages.length} pages ZIP to ${batch.savedPath}`, 'success');
         } else if (batch.blob) {
@@ -98,14 +160,19 @@ export const ExportModal: React.FC = () => {
         setActiveModal(null);
         return;
       }
-      const res = await exportCollageApi(doc, photos, {
-        format,
-        quality,
-        chromaSubsampling: chroma,
-        dpi,
-        filename,
-        saveToPath: saveToPath.trim() || undefined,
-      });
+      const res = await exportCollageApi(
+        doc,
+        photos,
+        {
+          format,
+          quality,
+          chromaSubsampling: chroma,
+          dpi,
+          filename,
+          saveToPath: saveToPath.trim() || undefined,
+        },
+        setProgress
+      );
 
       if (res.savedPath) {
         pushToast(`Saved ${res.widthPx}×${res.heightPx}px to ${res.savedPath}`, 'success');
@@ -113,7 +180,7 @@ export const ExportModal: React.FC = () => {
         const url = URL.createObjectURL(res.blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = res.filename || `${filename}.${format === 'jpeg' ? 'jpg' : format}`;
+        a.download = res.filename || `${filename}.${EXT_MAP[format]}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -125,6 +192,7 @@ export const ExportModal: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Export failed');
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -174,11 +242,28 @@ export const ExportModal: React.FC = () => {
             </div>
           )}
 
-          {busy && (
+          {busy && progress ? (
+            <div className="export-progress-wrap">
+              <div className="export-progress-meta">
+                <span>{progressLabel}</span>
+                <span className="mono">{progressPct}%</span>
+              </div>
+              <div
+                className="export-progress determinate"
+                role="progressbar"
+                aria-label="Exporting"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPct}
+              >
+                <div className="export-progress-fill" style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          ) : busy ? (
             <div className="export-progress" role="progressbar" aria-label="Exporting">
               <i />
             </div>
-          )}
+          ) : null}
           {error && <div className="callout danger">{error}</div>}
 
           {pages.length > 1 && (
@@ -266,6 +351,11 @@ export const ExportModal: React.FC = () => {
                 value={quality}
                 onChange={(e) => setQuality(Number(e.target.value))}
               />
+              {format === 'jpeg' && (
+                <div style={{ fontSize: 'var(--text-label)', color: 'var(--text-muted)' }}>
+                  92–95% is print-identical; 100% creates much larger files
+                </div>
+              )}
             </div>
           )}
 
@@ -292,17 +382,16 @@ export const ExportModal: React.FC = () => {
           <div className="field">
             <span className="field-label">
               <span>Optional: Save directly to disk path</span>
-              <span style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>leave blank to download</span>
+              <span style={{ fontSize: 'var(--text-micro)', color: 'var(--text-muted)' }}>
+                {isTauri ? 'leave blank for Save dialog' : 'leave blank to download'}
+              </span>
             </span>
             <input
+              id="export-save-path-input"
               className="input mono"
               value={saveToPath}
               onChange={(e) => setSaveToPath(e.target.value)}
-              placeholder={
-                isBatchAll
-                  ? '/home/antigravity/collage-editor/collage-pages.zip'
-                  : '/home/antigravity/collage-editor/output.jpg'
-              }
+              placeholder={placeholderPath}
             />
           </div>
         </div>

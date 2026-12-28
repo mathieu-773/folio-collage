@@ -2392,8 +2392,21 @@ button { line-height: 1; }
 .photo-select-badge.checked { animation: starPop 160ms var(--ease-pop); }
 /* no mount fade on tray thumbs: virtualized cards remount constantly while scrolling */
 
+.export-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.export-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--text-label);
+  color: var(--text-secondary);
+}
 .export-progress {
-  height: 4px;
+  height: 5px;
   border-radius: 99px;
   background: var(--bg-input);
   overflow: hidden;
@@ -2405,6 +2418,12 @@ button { line-height: 1; }
   border-radius: 99px;
   background: var(--accent);
   animation: exportSlide 900ms var(--ease) infinite;
+}
+.export-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 160ms var(--ease-out);
 }
 
 /* Tray/swap drag ghost: real thumbnail; stack + count badge only when

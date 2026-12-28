@@ -1,9 +1,14 @@
 use crate::media::decode_to_srgb;
+use fast_image_resize::images::{Image, ImageRef};
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageEncoder, Rgba, RgbaImage};
 use moxcms::ColorProfile;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use tauri::Emitter;
 
 // ---------- Render plan (frontend geometry, Rust pixels) ----------
 
@@ -34,6 +39,19 @@ pub struct PlanFrame {
     pub mirror: bool,
 }
 
+fn expand_tilde(path: &str) -> PathBuf {
+    if path == "~" {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home);
+        }
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
 
 // ---------- Render plan execution ----------
 
@@ -56,8 +74,8 @@ fn rotate_expand(img: &RgbaImage, angle_deg: f64) -> RgbaImage {
     let (w, h) = img.dimensions();
     let theta = angle_deg.to_radians();
     let (sin, cos) = theta.sin_cos();
-    let nw = ((w as f64 * cos.abs()) + (h as f64 * sin.abs())).ceil() as u32;
-    let nh = ((w as f64 * sin.abs()) + (h as f64 * cos.abs())).ceil() as u32;
+    let nw = ((w as f64 * cos.abs()) + (h as f64 * sin.abs()) - 1e-9).max(1.0).ceil() as u32;
+    let nh = ((w as f64 * sin.abs()) + (h as f64 * cos.abs()) - 1e-9).max(1.0).ceil() as u32;
     let mut out = RgbaImage::new(nw, nh);
     let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
     let (ncx, ncy) = (nw as f64 / 2.0, nh as f64 / 2.0);
@@ -116,28 +134,67 @@ fn rotate_expand(img: &RgbaImage, angle_deg: f64) -> RgbaImage {
     out
 }
 
-fn render_frame(frame: &PlanFrame) -> Result<RgbaImage, String> {
+fn resize_exact_simd(resizer: &mut Resizer, src: &RgbaImage, nw: u32, nh: u32) -> Result<RgbaImage, String> {
+    let nw = nw.max(1);
+    let nh = nh.max(1);
+    let (w, h) = src.dimensions();
+    if w == nw && h == nh {
+        return Ok(src.clone());
+    }
+    let src_view = ImageRef::new(w, h, src.as_raw(), PixelType::U8x4).map_err(|e| e.to_string())?;
+    let mut dst = Image::new(nw, nh, PixelType::U8x4);
+    let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    resizer.resize(&src_view, &mut dst, &opts).map_err(|e| e.to_string())?;
+    RgbaImage::from_raw(nw, nh, dst.into_vec()).ok_or_else(|| "resize buffer mismatch".into())
+}
+
+/// Fast lossless orthogonal rotation matching `rotate_expand` sign conventions;
+/// falls back to Lanczos3 `rotate_expand` for arbitrary fine angles.
+fn rotate_frame_image(img: RgbaImage, angle_deg: f64) -> RgbaImage {
+    let norm = angle_deg.rem_euclid(360.0);
+    if norm < 0.001 || (360.0 - norm) < 0.001 {
+        img
+    } else if (norm - 90.0).abs() < 0.001 {
+        image::imageops::rotate90(&img)
+    } else if (norm - 180.0).abs() < 0.001 {
+        image::imageops::rotate180(&img)
+    } else if (norm - 270.0).abs() < 0.001 {
+        image::imageops::rotate270(&img)
+    } else {
+        rotate_expand(&img, angle_deg)
+    }
+}
+
+fn render_frame_with_resizer(frame: &PlanFrame, resizer: &mut Resizer) -> Result<RgbaImage, String> {
     let src = decode_to_srgb(Path::new(&frame.source_path))?;
-    let src = if frame.mirror { image::imageops::flip_horizontal(&src) } else { src };
-    let scaled = image::imageops::resize(
-        &src,
-        frame.scaled_width.max(1),
-        frame.scaled_height.max(1),
-        image::imageops::FilterType::Lanczos3,
-    );
-    let rotated = rotate_expand(&scaled, frame.angle_deg);
-    let (rot_w, rot_h) = rotated.dimensions();
+    let mut scaled = resize_exact_simd(resizer, &src, frame.scaled_width, frame.scaled_height)?;
+    drop(src);
+    if frame.mirror {
+        image::imageops::flip_horizontal_in_place(&mut scaled);
+    }
+    let rotated = rotate_frame_image(scaled, frame.angle_deg);
+    let (rot_w, rot_h) = (rotated.width() as i32, rotated.height() as i32);
     let (fw, fh) = (frame.width as i32, frame.height as i32);
     let desired_left = (rot_w as f64 / 2.0 - frame.pan_x * fw as f64 - fw as f64 / 2.0).round() as i32;
     let desired_top = (rot_h as f64 / 2.0 - frame.pan_y * fh as f64 - fh as f64 / 2.0).round() as i32;
     let mut out = RgbaImage::new(frame.width, frame.height);
-    for y in 0..fh {
-        for x in 0..fw {
-            let sx = desired_left + x;
-            let sy = desired_top + y;
-            if sx >= 0 && sy >= 0 && (sx as u32) < rot_w && (sy as u32) < rot_h {
-                out.put_pixel(x as u32, y as u32, *rotated.get_pixel(sx as u32, sy as u32));
-            }
+    let copy_x0 = (-desired_left).max(0).min(fw);
+    let copy_x1 = (rot_w - desired_left).max(0).min(fw);
+    let copy_y0 = (-desired_top).max(0).min(fh);
+    let copy_y1 = (rot_h - desired_top).max(0).min(fh);
+    if copy_x1 > copy_x0 && copy_y1 > copy_y0 {
+        let src_raw = rotated.as_raw();
+        let dst_raw = out.as_mut();
+        let src_stride = rot_w as usize * 4;
+        let dst_stride = fw as usize * 4;
+        let row_bytes = (copy_x1 - copy_x0) as usize * 4;
+        for y in copy_y0..copy_y1 {
+            let sy = (desired_top + y) as usize;
+            let sx = (desired_left + copy_x0) as usize;
+            let src_start = sy * src_stride + sx * 4;
+            let dst_start = y as usize * dst_stride + copy_x0 as usize * 4;
+            dst_raw[dst_start..dst_start + row_bytes]
+                .copy_from_slice(&src_raw[src_start..src_start + row_bytes]);
         }
     }
     apply_squircle_mask(&mut out, frame.corner_radius_px);
@@ -192,23 +249,141 @@ fn apply_squircle_mask(out: &mut RgbaImage, corner_radius_px: f64) {
     }
 }
 
-pub fn render_plan_buffer(plan: &RenderPlan) -> Result<RgbaImage, String> {
-    let mut canvas = RgbaImage::from_pixel(plan.width_px, plan.height_px, Rgba(plan.background));
-    for frame in &plan.frames {
-        let buf = render_frame(frame)?;
-        image::imageops::overlay(&mut canvas, &buf, frame.left as i64, frame.top as i64);
+/// Bounds-clipped RGBA composite with fast opaque pixel copy.
+fn composite_rgba(canvas: &mut RgbaImage, overlay: &RgbaImage, left: i32, top: i32) {
+    let cw = canvas.width() as i32;
+    let ch = canvas.height() as i32;
+    let ow = overlay.width() as i32;
+    let oh = overlay.height() as i32;
+    let x0 = (-left).max(0).min(ow);
+    let y0 = (-top).max(0).min(oh);
+    let x1 = (cw - left).max(0).min(ow);
+    let y1 = (ch - top).max(0).min(oh);
+    if x1 <= x0 || y1 <= y0 {
+        return;
     }
-    let bg = Rgba(plan.background);
-    for px in canvas.pixels_mut() {
-        let a = px.0[3] as u32;
-        if a < 255 {
-            for c in 0..3 {
-                px.0[c] = ((px.0[c] as u32 * a + bg.0[c] as u32 * (255 - a)) / 255) as u8;
+    let dst_stride = cw as usize * 4;
+    let src_stride = ow as usize * 4;
+    let dst_raw = canvas.as_mut();
+    let src_raw = overlay.as_raw();
+    for sy in y0..y1 {
+        let dy = (top + sy) as usize;
+        let mut si = sy as usize * src_stride + x0 as usize * 4;
+        let mut di = dy * dst_stride + (left + x0) as usize * 4;
+        for _ in x0..x1 {
+            let sa = src_raw[si + 3] as u32;
+            if sa == 255 {
+                dst_raw[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
+            } else if sa > 0 {
+                let da = dst_raw[di + 3] as u32;
+                let inv = 255 - sa;
+                let out_a = sa + (da * inv) / 255;
+                if out_a > 0 {
+                    for c in 0..3 {
+                        let num = src_raw[si + c] as u32 * sa
+                            + (dst_raw[di + c] as u32 * da * inv) / 255;
+                        dst_raw[di + c] = (num / out_a).min(255) as u8;
+                    }
+                    dst_raw[di + 3] = out_a.min(255) as u8;
+                }
             }
-            px.0[3] = 255;
+            si += 4;
+            di += 4;
+        }
+    }
+}
+
+pub fn render_plan_buffer_with_progress(
+    plan: &RenderPlan,
+    on_frame_done: &(dyn Fn() + Sync),
+) -> Result<RgbaImage, String> {
+    let mut canvas = RgbaImage::from_pixel(plan.width_px, plan.height_px, Rgba(plan.background));
+    let count = plan.frames.len();
+    if count == 0 {
+        return Ok(canvas);
+    }
+    if count == 1 {
+        let mut resizer = Resizer::new();
+        let buf = render_frame_with_resizer(&plan.frames[0], &mut resizer)?;
+        on_frame_done();
+        composite_rgba(&mut canvas, &buf, plan.frames[0].left, plan.frames[0].top);
+    } else {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .clamp(1, 4)
+            .min(count);
+        let next_idx = AtomicUsize::new(0);
+        let aborted = AtomicBool::new(false);
+        let first_err: Mutex<Option<String>> = Mutex::new(None);
+        let slots: Mutex<Vec<Option<RgbaImage>>> = Mutex::new((0..count).map(|_| None).collect());
+
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                let frames = &plan.frames;
+                let next_idx = &next_idx;
+                let aborted = &aborted;
+                let first_err = &first_err;
+                let slots = &slots;
+                s.spawn(move || {
+                    let mut resizer = Resizer::new();
+                    loop {
+                        if aborted.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= count {
+                            break;
+                        }
+                        match render_frame_with_resizer(&frames[idx], &mut resizer) {
+                            Ok(buf) => {
+                                if let Ok(mut guard) = slots.lock() {
+                                    guard[idx] = Some(buf);
+                                }
+                                on_frame_done();
+                            }
+                            Err(e) => {
+                                aborted.store(true, Ordering::Relaxed);
+                                if let Ok(mut err_guard) = first_err.lock() {
+                                    if err_guard.is_none() {
+                                        *err_guard = Some(e);
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        if let Some(err) = first_err.into_inner().ok().flatten() {
+            return Err(err);
+        }
+        let rendered = slots.into_inner().map_err(|_| "render slot lock poisoned".to_string())?;
+        for (frame, maybe_buf) in plan.frames.iter().zip(rendered.into_iter()) {
+            if let Some(buf) = maybe_buf {
+                composite_rgba(&mut canvas, &buf, frame.left, frame.top);
+            }
+        }
+    }
+    if plan.background[3] < 255 {
+        let bg = Rgba(plan.background);
+        for px in canvas.pixels_mut() {
+            let a = px.0[3] as u32;
+            if a < 255 {
+                for c in 0..3 {
+                    px.0[c] = ((px.0[c] as u32 * a + bg.0[c] as u32 * (255 - a)) / 255) as u8;
+                }
+                px.0[3] = 255;
+            }
         }
     }
     Ok(canvas)
+}
+
+pub fn render_plan_buffer(plan: &RenderPlan) -> Result<RgbaImage, String> {
+    render_plan_buffer_with_progress(plan, &|| {})
 }
 
 pub fn render_plan(plan: &RenderPlan, out_path: &Path) -> Result<(), String> {
@@ -221,8 +396,9 @@ pub fn render_plan(plan: &RenderPlan, out_path: &Path) -> Result<(), String> {
     crate::media::write_atomic(out_path, &bytes)
 }
 
-fn srgb_icc() -> Option<Vec<u8>> {
-    ColorProfile::new_srgb().encode().ok()
+fn srgb_icc() -> Option<&'static [u8]> {
+    static ICC: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    ICC.get_or_init(|| ColorProfile::new_srgb().encode().ok()).as_deref()
 }
 
 fn encode_jpeg(
@@ -243,7 +419,7 @@ fn encode_jpeg(
     };
     enc.set_sampling_factor(sampling);
     if let Some(icc) = srgb_icc() {
-        let _ = enc.add_icc_profile(&icc);
+        let _ = enc.add_icc_profile(icc);
     }
     // render_plan_buffer has already composited alpha onto background; ColorType::Rgba ignores alpha and writes 3-component YCbCr without cloning/converting the full-res canvas.
     enc.encode(img.as_raw(), w, h, jpeg_encoder::ColorType::Rgba)
@@ -490,7 +666,7 @@ fn encode_export(
         "png" => {
             let mut enc = image::codecs::png::PngEncoder::new(&mut buf);
             if let Some(icc) = srgb_icc() {
-                let _ = enc.set_icc_profile(icc);
+                let _ = enc.set_icc_profile(icc.to_vec());
             }
             enc.write_image(
                 img.as_raw(),
@@ -532,7 +708,7 @@ fn encode_export(
             let mut cursor = std::io::Cursor::new(&mut buf);
             let mut enc = image::codecs::tiff::TiffEncoder::new(&mut cursor);
             if let Some(icc) = srgb_icc() {
-                let _ = enc.set_icc_profile(icc);
+                let _ = enc.set_icc_profile(icc.to_vec());
             }
             enc.write_image(
                 rgb.as_raw(),
@@ -611,8 +787,48 @@ pub fn export_plan_sync(
     })
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportProgress {
+    pub export_id: String,
+    pub stage: &'static str,
+    pub completed_frames: usize,
+    pub total_frames: usize,
+    pub current_page: usize,
+    pub total_pages: usize,
+    pub page_name: String,
+}
+
+fn emit_export_progress(
+    app: &tauri::AppHandle,
+    export_id: Option<&str>,
+    stage: &'static str,
+    completed_frames: usize,
+    total_frames: usize,
+    current_page: usize,
+    total_pages: usize,
+    page_name: &str,
+) {
+    let Some(id) = export_id else {
+        return;
+    };
+    let _ = app.emit(
+        "export-progress",
+        ExportProgress {
+            export_id: id.to_string(),
+            stage,
+            completed_frames,
+            total_frames,
+            current_page,
+            total_pages,
+            page_name: page_name.to_string(),
+        },
+    );
+}
+
 #[tauri::command]
 pub async fn export_plan(
+    app: tauri::AppHandle,
     plan: RenderPlan,
     out_path: String,
     format: String,
@@ -621,18 +837,34 @@ pub async fn export_plan(
     page_width_mm: f64,
     page_height_mm: f64,
     chroma_subsampling: Option<String>,
+    export_id: Option<String>,
 ) -> Result<ExportResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        export_plan_sync(
-            plan,
-            out_path,
-            format,
+        let dest = expand_tilde(&out_path);
+        let dest_str = dest.to_string_lossy().to_string();
+        let total_frames = plan.frames.len();
+        let completed = AtomicUsize::new(0);
+        emit_export_progress(&app, export_id.as_deref(), "rendering", 0, total_frames, 1, 1, "");
+        let img = render_plan_buffer_with_progress(&plan, &|| {
+            let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+            emit_export_progress(&app, export_id.as_deref(), "rendering", done, total_frames, 1, 1, "");
+        })?;
+        emit_export_progress(&app, export_id.as_deref(), "encoding", total_frames, total_frames, 1, 1, "");
+        let bytes = encode_export(
+            &img,
+            &format,
             quality,
             dpi,
             page_width_mm,
             page_height_mm,
-            chroma_subsampling,
-        )
+            chroma_subsampling.as_deref(),
+        )?;
+        crate::media::write_atomic(&dest, &bytes)?;
+        Ok(ExportResult {
+            saved_path: dest_str,
+            width_px: img.width(),
+            height_px: img.height(),
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -658,6 +890,7 @@ pub struct BatchResult {
 
 #[tauri::command]
 pub async fn export_batch(
+    app: tauri::AppHandle,
     plans: Vec<BatchPage>,
     out_path: String,
     format: String,
@@ -666,23 +899,65 @@ pub async fn export_batch(
     page_width_mm: f64,
     page_height_mm: f64,
     chroma_subsampling: Option<String>,
+    export_id: Option<String>,
 ) -> Result<BatchResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let dest = PathBuf::from(&out_path);
+        let dest = expand_tilde(&out_path);
+        let dest_str = dest.to_string_lossy().to_string();
         if let Some(parent) = dest.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
         }
         let tmp = crate::media::unique_tmp_path(&dest);
+        let total_pages = plans.len();
+        let total_frames: usize = plans.iter().map(|p| p.plan.frames.len()).sum();
+        let completed = AtomicUsize::new(0);
+        // JPEG/PNG/WebP/PDF are already compressed; only TIFF benefits from ZIP deflate.
+        let method = match format.as_str() {
+            "tiff" | "tif" => zip::CompressionMethod::Deflated,
+            _ => zip::CompressionMethod::Stored,
+        };
         let build = (|| -> Result<(), String> {
             let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
             let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
+            let options = zip::write::SimpleFileOptions::default().compression_method(method);
             let ext = format_ext(&format);
             for (i, page) in plans.iter().enumerate() {
-                let img = render_plan_buffer(&page.plan)?;
+                let page_num = i + 1;
+                emit_export_progress(
+                    &app,
+                    export_id.as_deref(),
+                    "rendering",
+                    completed.load(Ordering::Relaxed),
+                    total_frames,
+                    page_num,
+                    total_pages,
+                    &page.name,
+                );
+                let img = render_plan_buffer_with_progress(&page.plan, &|| {
+                    let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                    emit_export_progress(
+                        &app,
+                        export_id.as_deref(),
+                        "rendering",
+                        done,
+                        total_frames,
+                        page_num,
+                        total_pages,
+                        &page.name,
+                    );
+                })?;
+                emit_export_progress(
+                    &app,
+                    export_id.as_deref(),
+                    "encoding",
+                    completed.load(Ordering::Relaxed),
+                    total_frames,
+                    page_num,
+                    total_pages,
+                    &page.name,
+                );
                 let pw = page.page_width_mm.unwrap_or(page_width_mm);
                 let ph = page.page_height_mm.unwrap_or(page_height_mm);
                 let bytes = encode_export(
@@ -694,10 +969,20 @@ pub async fn export_batch(
                     ph,
                     chroma_subsampling.as_deref(),
                 )?;
-                let entry = format!("{:02}-{}.{}", i + 1, sanitize_name(&page.name), ext);
+                let entry = format!("{:02}-{}.{}", page_num, sanitize_name(&page.name), ext);
                 zip.start_file(entry, options).map_err(|e| e.to_string())?;
                 zip.write_all(&bytes).map_err(|e| e.to_string())?;
             }
+            emit_export_progress(
+                &app,
+                export_id.as_deref(),
+                "packaging",
+                total_frames,
+                total_frames,
+                total_pages,
+                total_pages,
+                "",
+            );
             let mut inner = zip.finish().map_err(|e| e.to_string())?;
             inner.flush().map_err(|e| e.to_string())?;
             inner.get_ref().sync_all().map_err(|e| e.to_string())?;
@@ -711,7 +996,7 @@ pub async fn export_batch(
             let _ = std::fs::remove_file(&tmp);
             e.to_string()
         })?;
-        Ok(BatchResult { saved_path: out_path, page_count: plans.len() })
+        Ok(BatchResult { saved_path: dest_str, page_count: total_pages })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -958,4 +1243,94 @@ mod squircle_tests {
     }
 }
 
+#[cfg(test)]
+mod perf_and_parity_tests {
+    use super::*;
 
+    #[test]
+    fn fast_orthogonal_rotation_matches_rotate_expand() {
+        let mut src = RgbaImage::new(5, 3);
+        for y in 0..3 {
+            for x in 0..5 {
+                src.put_pixel(x, y, Rgba([(x * 50) as u8, (y * 80) as u8, ((x + y) * 30) as u8, 255]));
+            }
+        }
+        for angle in [0.0, 90.0, -90.0, 180.0, 270.0, 360.0] {
+            let fast = rotate_frame_image(src.clone(), angle);
+            let ref_img = rotate_expand(&src, angle);
+            assert_eq!(fast.dimensions(), ref_img.dimensions(), "dim mismatch for angle {angle}");
+            for y in 0..fast.height() {
+                for x in 0..fast.width() {
+                    let a = fast.get_pixel(x, y).0;
+                    let b = ref_img.get_pixel(x, y).0;
+                    for c in 0..4 {
+                        assert!(
+                            (a[c] as i32 - b[c] as i32).abs() <= 2,
+                            "angle {angle} pixel ({x},{y}) ch {c}: fast={} ref={}",
+                            a[c],
+                            b[c]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn expand_tilde_and_parallel_z_order() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        if !home.is_empty() {
+            assert_eq!(expand_tilde("~/Pictures/out.jpg"), PathBuf::from(&home).join("Pictures/out.jpg"));
+            assert_eq!(expand_tilde("~"), PathBuf::from(&home));
+        }
+        assert_eq!(expand_tilde("/tmp/a.jpg"), PathBuf::from("/tmp/a.jpg"));
+
+        let dir = std::env::temp_dir().join(format!("folio-zorder-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let red = dir.join("red.png");
+        let green = dir.join("green.png");
+        let blue = dir.join("blue.png");
+        RgbaImage::from_pixel(30, 30, Rgba([220, 20, 20, 255])).save(&red).unwrap();
+        RgbaImage::from_pixel(30, 30, Rgba([20, 200, 40, 255])).save(&green).unwrap();
+        RgbaImage::from_pixel(30, 30, Rgba([30, 80, 240, 255])).save(&blue).unwrap();
+
+        let mk = |p: &Path, left: i32, top: i32, r: f64| PlanFrame {
+            source_path: p.to_string_lossy().to_string(),
+            left,
+            top,
+            width: 30,
+            height: 30,
+            scaled_width: 30,
+            scaled_height: 30,
+            angle_deg: 0.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            corner_radius_px: r,
+            mirror: false,
+        };
+        let plan = RenderPlan {
+            width_px: 60,
+            height_px: 60,
+            background: [255, 255, 255, 255],
+            frames: vec![
+                mk(&red, 0, 0, 0.0),
+                mk(&green, 10, 10, 0.0),
+                mk(&blue, 20, 20, 6.0),
+            ],
+        };
+        let done_count = AtomicUsize::new(0);
+        let out = render_plan_buffer_with_progress(&plan, &|| {
+            done_count.fetch_add(1, Ordering::Relaxed);
+        })
+        .unwrap();
+        assert_eq!(done_count.load(Ordering::Relaxed), 3);
+        // Frame 1 red visible at (2,2), frame 2 green at (12,12), frame 3 blue center at (35,35),
+        // and blue's rounded corner at (20,20) reveals green underneath.
+        assert_eq!(out.get_pixel(2, 2).0, [220, 20, 20, 255]);
+        assert_eq!(out.get_pixel(12, 12).0, [20, 200, 40, 255]);
+        assert_eq!(out.get_pixel(35, 35).0, [30, 80, 240, 255]);
+        assert_eq!(out.get_pixel(20, 20).0, [20, 200, 40, 255]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

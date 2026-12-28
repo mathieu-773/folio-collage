@@ -232,7 +232,6 @@ export const PageStrip: React.FC = () => {
           ) : (
             <span
               className="page-strip-active-name"
-              title="Double-click to rename, right-click for page actions"
               onDoubleClick={() => activePage && startRename(activePage.id, activePage.name)}
             >
               {activePage?.name ?? 'Page 1'}
@@ -267,7 +266,6 @@ export const PageStrip: React.FC = () => {
             className="btn btn-ghost btn-sm"
             style={{ padding: '0 8px', height: 'var(--control-h-sm)', fontSize: 'var(--text-label)' }}
             onClick={addPage}
-            title="Add page (same canvas & layout, empty)"
           >
             <Plus size={12} />
             Add page
@@ -332,7 +330,7 @@ export const PageStrip: React.FC = () => {
               className={`page-thumb ${active ? 'active' : ''} ${activeZone === 'pages' && focusedPageId === page.id ? 'focused' : ''} ${isDragging ? 'dragging' : ''}`}
               style={dragTransform ? { transform: dragTransform } : undefined}
               aria-current={active ? 'page' : undefined}
-              title={`${page.name}: ${frames.filter((f) => f.image).length}/${frames.length} photos placed. Drag or Alt+←/→ to reorder, double-click to rename, right-click for actions.`}
+              title={`${page.name} · ${frames.filter((f) => f.image).length}/${frames.length} photos`}
               onPointerDown={(e) => startPageDrag(e, page.id)}
               onClick={() => {
                 if (!isEditing && !suppressClickRef.current) {
@@ -400,7 +398,7 @@ export const PageStrip: React.FC = () => {
               <button
                 type="button"
                 className={`page-lock-toggle ${page.locked ? 'lock-badge page-lock-badge locked' : ''}`}
-                title={page.locked ? 'Unlock page' : 'Lock page (finished, block edits)'}
+                title={page.locked ? 'Unlock page' : 'Lock page'}
                 aria-label={page.locked ? 'Unlock page' : 'Lock page'}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -412,7 +410,7 @@ export const PageStrip: React.FC = () => {
             </div>
           );
         })}
-        <button id="btn-add-page" className="page-add" onClick={addPage} title="Add page (same canvas & layout, empty)">
+        <button id="btn-add-page" className="page-add" onClick={addPage}>
           <Plus size={15} />
           <span>Add page</span>
         </button>

@@ -16,6 +16,7 @@ import type { CanvasConfig, Frame } from './types';
 
 interface Box { x: number; y: number; w: number; h: number }
 const EPS = 1e-6;
+const TOUCH_EPS = 5e-4;
 
 function contentBox(c: CanvasConfig): Box {
   const mx = c.outerMarginMm / Math.max(0.001, c.widthMm);
@@ -43,27 +44,37 @@ interface Split {
 }
 
 /** Best full-span split along one axis: a corridor no frame crosses.
- * Prefers the widest corridor (the real gutter, not a manual offset). */
+ * Prefers the widest positive corridor, and also detects edge-to-edge
+ * zero-gutter seams (within TOUCH_EPS) so increasing gutter from 0 mm works. */
 function findSplit(frames: Frame[], axis: 'x' | 'y'): Split | null {
   const start = (f: Frame) => (axis === 'x' ? f.x : f.y);
   const end = (f: Frame) => (axis === 'x' ? f.x + f.w : f.y + f.h);
   const sorted = [...frames].sort((a, b) => start(a) - start(b));
-  let best: Split | null = null;
+  let bestGap: Split | null = null;
+  let bestTouch: Split | null = null;
   let maxEnd = -Infinity;
   for (let i = 0; i < sorted.length - 1; i++) {
     maxEnd = Math.max(maxEnd, end(sorted[i]));
     const nextStart = start(sorted[i + 1]);
     if (nextStart > maxEnd + EPS) {
       const gap = nextStart - maxEnd;
-      if (!best || gap > best.gapEnd - best.gapStart) {
-        best = {
+      if (!bestGap || gap > bestGap.gapEnd - bestGap.gapStart) {
+        bestGap = {
           axis, gapStart: maxEnd, gapEnd: nextStart,
+          first: sorted.slice(0, i + 1), second: sorted.slice(i + 1),
+        };
+      }
+    } else if (nextStart >= maxEnd - TOUCH_EPS) {
+      const mid = (maxEnd + nextStart) / 2;
+      if (!bestTouch) {
+        bestTouch = {
+          axis, gapStart: mid, gapEnd: mid,
           first: sorted.slice(0, i + 1), second: sorted.slice(i + 1),
         };
       }
     }
   }
-  return best;
+  return bestGap ?? bestTouch;
 }
 
 function solve(

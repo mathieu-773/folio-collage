@@ -847,7 +847,7 @@ export const ProjectPicker: React.FC = () => {
                   <span className="export-option-text">
                     <strong>
                       Project file only (.folio.json){' '}
-                      <span className="export-info" title="Stores pages, frames, crops, page setup and photo file paths, without image data. Restoring only works while the original photo files still exist at the same paths; if the photos are gone, frames point at missing files and need relinking.">
+                      <span className="export-info" title="Saves layout and photo paths only (no image files). Requires original photos at the same paths.">
                         <Info size={14} />
                       </span>
                     </strong>

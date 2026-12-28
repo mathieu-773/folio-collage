@@ -748,7 +748,7 @@ export const MediaTray: React.FC = () => {
               ref={searchInputRef}
               className="input"
               placeholder="Search photos…"
-              title="Search photos, folders, months, cameras, or tags (/)"
+              title="Search photos (/)"
               value={filters.search}
               onChange={(e) => updateFilters({ search: e.target.value })}
               onKeyDown={(e) => {
@@ -862,7 +862,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-hide-used"
             className={`btn btn-sm tray-util-btn ${filters.hideUsed ? 'active' : ''}`}
-            title="Hide photos already placed on the canvas (U)"
+            title="Hide used (U)"
             onClick={() => updateFilters({ hideUsed: !filters.hideUsed })}
           >
             <EyeOff size={12} />
@@ -903,7 +903,7 @@ export const MediaTray: React.FC = () => {
             <button
               id="btn-tray-select-mode"
               className="btn btn-sm btn-ghost"
-              title="Select multiple photos for batch actions"
+              title="Select photos"
               onClick={enterPhotoSelectionMode}
             >
               Select
@@ -1135,7 +1135,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-auto-arrange"
             className="btn btn-sm btn-primary"
-            title="Auto-arrange selected photos into a draft layout"
+            title="Auto-arrange selected"
             disabled={selectedPhotoIds.length === 0}
             onClick={() => {
               const valid = selectedPhotoIds.filter((id) =>
@@ -1150,7 +1150,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-remove-selected"
             className="btn btn-sm btn-danger"
-            title="Remove selected photos from library (Del)"
+            title="Remove selected (Del)"
             disabled={selectedPhotoIds.length === 0}
             onClick={() => requestDeletePhotos(selectedPhotoIds)}
           >
@@ -1160,7 +1160,7 @@ export const MediaTray: React.FC = () => {
           <button
             id="btn-tray-clear-selection"
             className="btn btn-sm btn-ghost"
-            title="Leave selection mode (Esc)"
+            title="Exit selection (Esc)"
             onClick={exitPhotoSelectionMode}
           >
             Done

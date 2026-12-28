@@ -565,7 +565,7 @@ export const InspectorPanel: React.FC = () => {
               <button
                 className="btn btn-sm btn-primary btn-full"
                 onClick={applyProjectSetupToAll}
-                title="Overrides custom page setups. Locked pages unchanged."
+                title="Overrides custom page setups; locked pages unchanged"
               >
                 Apply to all pages
                 <Info size={13} aria-hidden />
@@ -732,7 +732,7 @@ export const InspectorPanel: React.FC = () => {
                           data-template-id={tpl.id}
                           style={fit.fitPercent < 50 ? { opacity: 0.55 } : undefined}
                           aria-label={`${tpl.name}, ${fit.fitPercent}% fit`}
-                          title={`${tpl.name}: ${tpl.description}\nTuned for ${fit.tunedFor} pages${fit.adapted ? ' (arrangement transposed for this page)' : ''} · ${fit.fitPercent}% of slots match a standard photo shape${fit.slivers ? ` · ${fit.slivers} sliver slot(s)` : ''}`}
+                          title={`${tpl.name} · ${previewSlots.length} photos${fit.slivers ? ` (${fit.slivers} narrow)` : ''}`}
                           onClick={() => applyTemplate(tpl.id)}
                         >
                           <svg viewBox={`0 0 ${pvW} ${pvH}`} width={pvW} height={pvH} aria-hidden="true">
@@ -1113,7 +1113,7 @@ export const InspectorPanel: React.FC = () => {
                     style={{ padding: '0 6px' }}
                     disabled={!selectedFrame.image}
                     onClick={() => toggleMirrorPhoto(selectedFrame.id)}
-                    title="Mirror photo horizontally (B). Flip frame orientation is in the right-click menu (W)."
+                    title="Mirror photo (B)"
                   >
                     <FlipHorizontal2 size={12} />
                     Mirror

@@ -116,6 +116,51 @@ fn read_lock_pid(_lock_path: &Path) -> Option<u32> {
     None
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct WindowState {
+    maximized: bool,
+    width: u32,
+    height: u32,
+}
+
+impl WindowState {
+    fn clamped(self) -> Self {
+        Self {
+            maximized: self.maximized,
+            width: self.width.clamp(640, 7680),
+            height: self.height.clamp(480, 4320),
+        }
+    }
+}
+
+impl Default for WindowState {
+    fn default() -> Self {
+        Self {
+            maximized: false,
+            width: 1500,
+            height: 1000,
+        }
+    }
+}
+
+fn load_window_state(path: &Path) -> Option<WindowState> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let parsed: WindowState = serde_json::from_str(&text).ok()?;
+    Some(parsed.clamped())
+}
+
+fn save_window_state(path: &Path, state: &WindowState) {
+    let clamped = state.clone().clamped();
+    if let Ok(text) = serde_json::to_string_pretty(&clamped) {
+        let _ = media::write_atomic(path, text.as_bytes());
+    }
+}
+
+struct WindowStateStore {
+    path: PathBuf,
+    state: std::sync::Mutex<WindowState>,
+}
+
 fn main() {
     // Cap glibc arenas: scan/smart worker threads otherwise each retain
     // their decode peak as RSS for the process lifetime.
@@ -268,8 +313,66 @@ fn main() {
                         .allow_directory(PathBuf::from(override_dir.trim()), true);
                 }
             }
+            let ws_path = media::data_dir(app.handle()).join("window-state.json");
+            let loaded = load_window_state(&ws_path);
+            let initial = loaded.clone().unwrap_or_default();
+            if let Some(state) = loaded {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_size(tauri::LogicalSize::new(state.width as f64, state.height as f64));
+                    if state.maximized {
+                        let _ = win.maximize();
+                    }
+                }
+            }
+            app.manage(WindowStateStore {
+                path: ws_path,
+                state: std::sync::Mutex::new(initial),
+            });
             agent::start_ipc_server(app.handle().clone());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            let store = window.state::<WindowStateStore>();
+            match event {
+                tauri::WindowEvent::Resized(phys) => {
+                    if phys.width == 0 || phys.height == 0 || window.is_minimized().unwrap_or(false) {
+                        return;
+                    }
+                    let maximized = window.is_maximized().unwrap_or(false);
+                    let mut should_save = false;
+                    let snapshot = {
+                        let Ok(mut cur) = store.state.lock() else { return };
+                        if cur.maximized != maximized {
+                            cur.maximized = maximized;
+                            should_save = true;
+                        }
+                        if !maximized {
+                            let scale = window.scale_factor().unwrap_or(1.0);
+                            let logical = phys.to_logical::<u32>(scale);
+                            cur.width = logical.width.clamp(640, 7680);
+                            cur.height = logical.height.clamp(480, 4320);
+                        }
+                        cur.clone()
+                    };
+                    if should_save {
+                        save_window_state(&store.path, &snapshot);
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+                    let snapshot = {
+                        let Ok(mut cur) = store.state.lock() else { return };
+                        if let Ok(max) = window.is_maximized() {
+                            cur.maximized = max;
+                        }
+                        cur.clone()
+                    };
+                    save_window_state(&store.path, &snapshot);
+                }
+                _ => {}
+            }
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -328,6 +431,18 @@ mod tests {
         let third = acquire_single_instance_lock(&lock).unwrap();
         assert!(third.is_some(), "expected acquire to succeed after release");
         drop(third);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn window_state_roundtrip_and_clamping() {
+        let dir = std::env::temp_dir().join(format!("folio-winstate-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("window-state.json");
+        save_window_state(&path, &WindowState { maximized: true, width: 100, height: 99999 });
+        let loaded = load_window_state(&path).expect("window state loaded");
+        assert_eq!(loaded, WindowState { maximized: true, width: 640, height: 4320 });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

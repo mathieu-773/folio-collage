@@ -63,7 +63,6 @@ export const TopBar: React.FC = () => {
           value={doc.title}
           aria-label="Project title"
           placeholder="Project title"
-          title="Project title"
           onChange={(e) =>
             commitDoc((prev) => ({ ...prev, title: e.target.value }), 'Rename collage', 'title')
           }
@@ -95,7 +94,7 @@ export const TopBar: React.FC = () => {
         <button
           id="btn-add-frame"
           className="btn btn-sm"
-          title="Add empty frame"
+          title="Add frame (Shift+N)"
           onClick={() => addEmptyFrame()}
         >
           <Plus size={14} />
@@ -104,7 +103,7 @@ export const TopBar: React.FC = () => {
         <button
           id="btn-shuffle-layout"
           className="btn btn-sm"
-          title="Shuffle harmonious layout while preserving photos (S)"
+          title="Shuffle layout (S)"
           onClick={() => shuffleHarmonious()}
         >
           <Shuffle size={13} />
@@ -113,7 +112,7 @@ export const TopBar: React.FC = () => {
         <button
           id="btn-smart-compose"
           className="btn btn-sm"
-          title="Smart Compose optimizing aspect ratios & star ratings (A)"
+          title="Smart Compose (A)"
           onClick={smartCompose}
         >
           <Sparkles size={13} />
@@ -168,7 +167,7 @@ export const TopBar: React.FC = () => {
         <button
           id="btn-export"
           className="btn btn-primary btn-sm"
-          title="Export high-resolution collage (Ctrl+E)"
+          title="Export (Ctrl+E)"
           onClick={() => setActiveModal('export')}
         >
           <Download size={14} />

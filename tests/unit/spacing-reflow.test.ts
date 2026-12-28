@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { applyProjectSetupToPages } from '@shared/pageSetup';
 import { DEFAULT_CANVAS } from '@shared/presets';
 import { reflowFramesForSpacing } from '@shared/spacingReflow';
 import { executeAgentOps } from '@shared/agent';
@@ -56,6 +57,53 @@ describe('gutter/margin reflow on placed pages', () => {
     expect(out[0].x).toBeCloseTo(16 / 320, 6);
     expect(out[2].y + out[2].h).toBeCloseTo(1 - 16 / 180, 6);
     expect(out.map((f) => f.image?.photoId)).toEqual(['ph1', 'ph2', 'ph3']);
+  });
+
+  it('zero-gutter 2x2 flush grid reflows cleanly when adding 4mm gutter on both axes', () => {
+    const zeroCanvas: CanvasConfig = { ...canvas, gutterMm: 0, outerMarginMm: 0, linkMargins: false };
+    const flush: Frame[] = [
+      { id: 'q1', x: 0, y: 0, w: 0.5, h: 0.5, zIndex: 1, cornerRadiusMm: 0, aspectLock: 'free', image: img('ph1') },
+      { id: 'q2', x: 0.5, y: 0, w: 0.5, h: 0.5, zIndex: 2, cornerRadiusMm: 0, aspectLock: 'free', image: img('ph2') },
+      { id: 'q3', x: 0, y: 0.5, w: 0.5, h: 0.5, zIndex: 3, cornerRadiusMm: 0, aspectLock: 'free', image: img('ph3') },
+      { id: 'q4', x: 0.5, y: 0.5, w: 0.5, h: 0.5, zIndex: 4, cornerRadiusMm: 0, aspectLock: 'free', image: img('ph4') },
+    ];
+    const next: CanvasConfig = { ...zeroCanvas, gutterMm: 4, outerMarginMm: 8 };
+    const out = reflowFramesForSpacing(flush, zeroCanvas, next);
+    expect(out[0].x).toBeCloseTo(8 / 320, 6);
+    expect(out[0].y).toBeCloseTo(8 / 180, 6);
+    expect(out[1].x - (out[0].x + out[0].w)).toBeCloseTo(4 / 320, 6);
+    expect(out[2].y - (out[0].y + out[0].h)).toBeCloseTo(4 / 180, 6);
+    expect(out[3].x + out[3].w).toBeCloseTo(1 - 8 / 320, 6);
+    expect(out[3].y + out[3].h).toBeCloseTo(1 - 8 / 180, 6);
+    expect(out.map((f) => f.image?.photoId)).toEqual(['ph1', 'ph2', 'ph3', 'ph4']);
+  });
+
+  it('applyProjectSetupToPages apply-all updates unlocked zero-gutter custom page and skips locked page', () => {
+    const zeroCanvas: CanvasConfig = { ...canvas, gutterMm: 0, outerMarginMm: 0, linkMargins: false };
+    const flush = (): Frame[] => [
+      { id: 'a', x: 0, y: 0, w: 0.5, h: 1, zIndex: 1, cornerRadiusMm: 0, aspectLock: 'free', image: img('ph1') },
+      { id: 'b', x: 0.5, y: 0, w: 0.5, h: 1, zIndex: 2, cornerRadiusMm: 0, aspectLock: 'free', image: img('ph2') },
+    ];
+    const unlockedPage: CollagePage = {
+      id: 'u1', name: 'Unlocked', pageSetupOverride: { spacing: { gutterMm: 0, outerMarginMm: 0, linkMargins: false } },
+      document: { version: 1, title: 'T', canvas: zeroCanvas, frames: flush(), layoutSeed: 1, activeTemplateId: null },
+    };
+    const lockedPage: CollagePage = {
+      id: 'l1', name: 'Locked', locked: true, pageSetupOverride: { spacing: { gutterMm: 0, outerMarginMm: 0, linkMargins: false } },
+      document: { version: 1, title: 'T', canvas: zeroCanvas, frames: flush(), layoutSeed: 1, activeTemplateId: null },
+    };
+    const nextSetup: CanvasConfig = { ...zeroCanvas, gutterMm: 6, outerMarginMm: 10 };
+    const { pages: res } = applyProjectSetupToPages(
+      [unlockedPage, lockedPage],
+      nextSetup,
+      'apply-all',
+      (doc, c) => ({ ...doc, canvas: c, frames: reflowFramesForSpacing(doc.frames, doc.canvas, c) })
+    );
+    expect(res[0].pageSetupOverride).toBeNull();
+    expect(res[0].document.canvas.gutterMm).toBe(6);
+    expect(res[0].document.frames[1].x - (res[0].document.frames[0].x + res[0].document.frames[0].w)).toBeCloseTo(6 / 320, 6);
+    expect(res[1].document.canvas.gutterMm).toBe(0);
+    expect(res[1].document.frames[1].x).toBe(0.5);
   });
 
   it('no spacing change = same frames', () => {

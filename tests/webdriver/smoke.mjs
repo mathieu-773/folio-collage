@@ -225,13 +225,23 @@ try {
     if (expand[0]) { await click(expand[0]); await sleep(500); }
     const stripCheck = await exec(`
       const legacy = document.querySelectorAll('.page-thumb-actions').length;
-      const thumb = document.querySelector('.page-thumb')?.getBoundingClientRect();
-      const lock = document.querySelector('.page-lock-toggle')?.getBoundingClientRect();
+      const thumbEl = document.querySelector('.page-thumb');
+      const canvasEl = document.querySelector('.page-thumb-canvas');
+      const lockEl = document.querySelector('.page-lock-toggle');
+      const activeThumb = document.querySelector('.page-thumb.active');
+      const thumb = thumbEl?.getBoundingClientRect();
+      const lock = lockEl?.getBoundingClientRect();
       const topLeft = !!(thumb && lock && lock.left - thumb.left < thumb.width / 2 && lock.top - thumb.top < thumb.height / 2);
-      return { legacy, topLeft };
+      const isolation = canvasEl ? getComputedStyle(canvasEl).isolation : '';
+      const lockZ = lockEl ? Number(getComputedStyle(lockEl).zIndex) : 0;
+      const activeBg = activeThumb ? getComputedStyle(activeThumb).backgroundColor : '';
+      return { legacy, topLeft, isolation, lockZ, activeBg };
     `);
     assert(stripCheck.legacy === 0, `Expected 0 .page-thumb-actions, got ${stripCheck.legacy}`);
     assert(stripCheck.topLeft, `Expected .page-lock-toggle in top-left corner of .page-thumb, got ${JSON.stringify(stripCheck)}`);
+    assert(stripCheck.isolation === 'isolate', `Expected .page-thumb-canvas isolation:isolate, got ${JSON.stringify(stripCheck)}`);
+    assert(stripCheck.lockZ >= 20, `Expected .page-lock-toggle z-index >= 20, got ${JSON.stringify(stripCheck)}`);
+    assert(stripCheck.activeBg.startsWith('rgb('), `Expected opaque rgb() active thumb background, got ${JSON.stringify(stripCheck)}`);
 
     const already = await els('.page-lock-badge');
     if (!already.length) {
@@ -293,13 +303,21 @@ try {
 
   await test('export dialog opens (Ctrl+E) and closes (Esc)', async () => {
     await ctrlKey('e');
-    await waitFor(async () =>
-      (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Export Collage"]')`)),
-      'export dialog');
-    const dpiLabel = await exec(`return document.body.innerText.includes('Export DPI')`);
-    assert(dpiLabel, 'Export DPI field missing');
-    await keys('\uE00C'); // Escape
-    await sleep(500);
+    try {
+      await waitFor(async () =>
+        (await exec(`return !!document.querySelector('[role="dialog"][aria-label="Export Collage"]')`)),
+        'export dialog');
+      const dpiLabel = await exec(`return document.body.innerText.includes('Export DPI')`);
+      assert(dpiLabel, 'Export DPI field missing');
+      const placeholder = await exec(`return document.querySelector('#export-save-path-input')?.getAttribute('placeholder') || ''`);
+      await sleep(250);
+      await saveShot('verify_export_modal.png');
+      assert(placeholder.length > 0 && !placeholder.includes('collage-editor') && placeholder.endsWith('.jpg'),
+        `Unexpected export path placeholder: ${JSON.stringify(placeholder)}`);
+    } finally {
+      await keys('\uE00C'); // Escape
+      await sleep(500);
+    }
   });
 
   await test('Page Format picker separates presets from custom and has no orientation duplicates', async () => {

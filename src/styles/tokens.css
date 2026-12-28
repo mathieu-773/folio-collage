@@ -50,6 +50,7 @@
   --accent: #3b82f6;
   --accent-hover: #2563eb;
   --accent-soft: rgba(59, 130, 246, 0.16);
+  --bg-accent-surface: #1f2a3d;
   --accent-border: rgba(59, 130, 246, 0.55);
 
   /* Semantics */
@@ -128,6 +129,7 @@
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --accent-soft: rgba(37, 99, 235, 0.1);
+  --bg-accent-surface: #e8f0fe;
   --accent-border: rgba(37, 99, 235, 0.48);
 
   --guide-line: #0284c7;

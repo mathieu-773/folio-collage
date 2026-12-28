@@ -512,7 +512,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
               <div
                 className={`frame-dpi-badge ${dpiStatus}`}
                 data-dpi-badge={dpiStatus}
-                title={`Effective print resolution is ${Math.round(transform.effectiveDpi)} DPI at ${Math.round(
+                title={`${Math.round(transform.effectiveDpi)} DPI at ${Math.round(
                   transform.frameWidthMm
                 )}×${Math.round(transform.frameHeightMm)} mm`}
               >
@@ -590,7 +590,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
             <button
               className="fq-btn edit-pill"
               onClick={() => exitImageEdit()}
-              title="Exit Image Crop Mode (Esc / Enter)"
+              title="Exit crop (Esc)"
             >
               Done Cropping
             </button>
@@ -598,7 +598,7 @@ export const FrameView: React.FC<FrameViewProps> = ({
             <button
               className="fq-btn"
               onClick={() => enterImageEdit(frame.id)}
-              title="Pan, zoom & crop inner image (double-click or I)"
+              title="Crop image (I)"
             >
               <Crop size={12} />
               Crop
@@ -646,13 +646,13 @@ export const FrameView: React.FC<FrameViewProps> = ({
                       }
                     }}
                     onClick={() => startSwapMode(frame.id)}
-                    title="Swap photo with another frame (click or drag onto target, X)"
+                    title="Swap photo (X)"
                   >
                     <ArrowLeftRight size={12} />
                   </button>
                   <button
                     className="fq-btn"
-                    title="Flip frame orientation W ↔ H (W)"
+                    title="Flip orientation (W)"
                     onClick={() => flipFrame(frame.id)}
                   >
                     <FlipHorizontal2 size={12} />

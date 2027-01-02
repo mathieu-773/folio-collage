@@ -589,6 +589,9 @@ export interface StoredProjectRecord {
   title: string;
   createdAt: string;
   modifiedAt: string;
+  /** Monotonic/unique write token stamped by this app process so own-write
+   * detection doesn't rely solely on float string formatting. */
+  writeId?: string;
   /** Attribution for the disk watcher: 'gui'/'agent-live' = this app
    * process, 'agent' = headless CLI/MCP. Absent on older records. */
   lastWriter?: 'gui' | 'agent-live' | 'agent';
@@ -662,7 +665,7 @@ export interface CorruptProjectFile {
 }
 
 export async function listProjectRecordsWithWarningsApi(): Promise<{
-  entries: Array<{ record: StoredProjectRecord; bytes: number }>;
+  entries: Array<{ record: StoredProjectRecord; bytes: number; totalPhotoCount?: number }>;
   warnings: CorruptProjectFile[];
 }> {
   if (isTauri) {
@@ -672,8 +675,11 @@ export async function listProjectRecordsWithWarningsApi(): Promise<{
       // older backend fallback
     }
     const raw = await invoke<
-      | { entries: Array<{ record: unknown; bytes: number }>; warnings?: CorruptProjectFile[] }
-      | Array<{ record: unknown; bytes: number }>
+      | {
+          entries: Array<{ record: unknown; bytes: number; totalPhotoCount?: number }>;
+          warnings?: CorruptProjectFile[];
+        }
+      | Array<{ record: unknown; bytes: number; totalPhotoCount?: number }>
     >('projects_list');
     const rawEntries = Array.isArray(raw) ? raw : raw.entries;
     const warnings = Array.isArray(raw) ? [] : (raw.warnings ?? []);
@@ -681,14 +687,22 @@ export async function listProjectRecordsWithWarningsApi(): Promise<{
       entries: sortByModifiedDesc(
         rawEntries
           .filter((e) => isStoredProjectRecord(e.record))
-          .map((e) => ({ record: e.record as StoredProjectRecord, bytes: e.bytes }))
+          .map((e) => ({
+            record: e.record as StoredProjectRecord,
+            bytes: e.bytes,
+            totalPhotoCount: e.totalPhotoCount,
+          }))
       ),
       warnings,
     };
   }
   return {
     entries: sortByModifiedDesc(
-      readBrowserProjectRecords().map((record) => ({ record, bytes: recordBytes(record) }))
+      readBrowserProjectRecords().map((record) => ({
+        record,
+        bytes: recordBytes(record),
+        totalPhotoCount: record.state.photos?.length ?? 0,
+      }))
     ),
     warnings: [],
   };
@@ -700,11 +714,15 @@ export async function listProjectRecordsApi(): Promise<
   return (await listProjectRecordsWithWarningsApi()).entries;
 }
 
-export async function statProjectRecordApi(
-  id: string
-): Promise<{ mtimeSecs: number; mtimeNanos: number; bytes: number } | null> {
+export interface ProjectFileStat {
+  mtimeSecs: number;
+  mtimeNanos: number;
+  bytes: number;
+}
+
+export async function statProjectRecordApi(id: string): Promise<ProjectFileStat | null> {
   if (!isTauri) return null;
-  return invoke<{ mtimeSecs: number; mtimeNanos: number; bytes: number } | null>('project_stat', { id });
+  return invoke<ProjectFileStat | null>('project_stat', { id });
 }
 
 export async function readProjectRecordApi(
@@ -716,16 +734,18 @@ export async function readProjectRecordApi(
   return { record: entry.record as StoredProjectRecord, bytes: entry.bytes };
 }
 
-export async function writeProjectRecordApi(record: StoredProjectRecord): Promise<void> {
+export async function writeProjectRecordApi(
+  record: StoredProjectRecord
+): Promise<ProjectFileStat | null> {
   if (isTauri) {
-    await invoke('project_write', { record });
-    return;
+    return invoke<ProjectFileStat | null>('project_write', { record });
   }
   const records = readBrowserProjectRecords();
   const idx = records.findIndex((r) => r.id === record.id);
   if (idx >= 0) records[idx] = record;
   else records.push(record);
   writeBrowserProjectRecords(records);
+  return null;
 }
 
 export async function deleteProjectRecordApi(id: string): Promise<void> {

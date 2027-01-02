@@ -536,9 +536,17 @@ fn read_heif_metadata_from_handle(handle: &libheif_rs::ImageHandle, path: &Path)
                         info = parsed;
                         break;
                     }
-                    Err(e) => eprintln!("warn: Exif parse failed for {}: {e}", path.display()),
+                    Err(e) => {
+                        let line = format!("Exif parse failed for {}: {e}", path.display());
+                        eprintln!("warn: {line}");
+                        crate::logger::log("warn", "media", &line, None);
+                    }
                 },
-                Err(e) => eprintln!("warn: Exif read failed for {}: {e}", path.display()),
+                Err(e) => {
+                    let line = format!("Exif read failed for {}: {e}", path.display());
+                    eprintln!("warn: {line}");
+                    crate::logger::log("warn", "media", &line, None);
+                }
             }
         }
     }
@@ -575,7 +583,11 @@ fn read_exif_container(path: &Path) -> ExifInfo {
     match exif::Reader::new().read_from_container(&mut reader) {
         Ok(exif) => info = extract_exif_fields(&exif),
         Err(exif::Error::NotFound(_)) => {}
-        Err(e) => eprintln!("warn: EXIF container read failed for {}: {e}", path.display()),
+        Err(e) => {
+            let line = format!("EXIF container read failed for {}: {e}", path.display());
+            eprintln!("warn: {line}");
+            crate::logger::log("warn", "media", &line, None);
+        }
     }
     info
 }
@@ -701,7 +713,11 @@ fn heic_color_profile(handle: &libheif_rs::ImageHandle) -> Option<ColorProfile> 
         if !raw.data.is_empty() {
             match ColorProfile::new_from_slice(&raw.data) {
                 Ok(prof) => return Some(prof),
-                Err(e) => eprintln!("warn: HEIC ICC profile parse failed: {e:?}"),
+                Err(e) => {
+                    let line = format!("HEIC ICC profile parse failed: {e:?}");
+                    eprintln!("warn: {line}");
+                    crate::logger::log("warn", "media", &line, None);
+                }
             }
         }
     }
@@ -757,7 +773,9 @@ fn decode_handle_to_srgb(
         Some(prof) => match profile_to_srgb(&mut out, &prof) {
             Ok(()) => Ok((out, true)),
             Err(e) => {
-                eprintln!("warn: HEIC ICC transform failed ({e}); keeping decoded pixels");
+                let line = format!("HEIC ICC transform failed ({e}); keeping decoded pixels");
+                eprintln!("warn: {line}");
+                crate::logger::log("warn", "media", &line, None);
                 Ok((out, false))
             }
         },
@@ -1000,7 +1018,9 @@ fn touch_cache_file(path: &Path, when: Option<SystemTime>) {
 fn write_meta_cache(cache: &Path, id: &str, m: &CachedMeta) {
     if let Ok(text) = serde_json::to_string(m) {
         if let Err(e) = write_atomic(&meta_cache_path(cache, id), text.as_bytes()) {
-            eprintln!("warn: failed to write meta cache for {id}: {e}");
+            let line = format!("failed to write meta cache for {id}: {e}");
+            eprintln!("warn: {line}");
+            crate::logger::log("warn", "media", &line, None);
         }
     }
 }
@@ -1285,7 +1305,9 @@ fn inspect_photo_mode(
             let (img, has_icc) = decode_to_srgb_info(&abs)?;
             let (w, h) = img.dimensions();
             if let Err(e) = write_cache_images(&id, &abs, &img, cache) {
-                eprintln!("warn: cache write failed for {}: {e}", abs.display());
+                let line = format!("cache write failed for {}: {e}", abs.display());
+                eprintln!("warn: {line}");
+                crate::logger::log("warn", "media", &line, None);
             }
             (w, h, has_icc, read_exif(&abs), scan_xmp_rating(&abs), true)
         }
@@ -1295,7 +1317,9 @@ fn inspect_photo_mode(
             Ok((img, has_icc, ex, rt)) => {
                 let (w, h) = img.dimensions();
                 if let Err(e) = write_cache_images(&id, &abs, &img, cache) {
-                    eprintln!("warn: cache write failed for {}: {e}", abs.display());
+                    let line = format!("cache write failed for {}: {e}", abs.display());
+                    eprintln!("warn: {line}");
+                    crate::logger::log("warn", "media", &line, None);
                 }
                 let final_rating = if rt > 0 { rt } else { scan_xmp_rating(&abs) };
                 (w, h, has_icc, ex, final_rating, true)
@@ -1305,7 +1329,9 @@ fn inspect_photo_mode(
                 let (img, conv_icc) = decode_heic_convert(&abs)?;
                 let (w, h) = img.dimensions();
                 if let Err(we) = write_cache_images(&id, &abs, &img, cache) {
-                    eprintln!("warn: cache write failed for {}: {we}", abs.display());
+                    let line = format!("cache write failed for {}: {we}", abs.display());
+                    eprintln!("warn: {line}");
+                    crate::logger::log("warn", "media", &line, None);
                 }
                 (w, h, conv_icc, read_exif_container(&abs), scan_xmp_rating(&abs), true)
             }
@@ -1315,7 +1341,9 @@ fn inspect_photo_mode(
             let (img, conv_icc) = decode_heic_convert(&abs)?;
             let (w, h) = img.dimensions();
             if let Err(we) = write_cache_images(&id, &abs, &img, cache) {
-                eprintln!("warn: cache write failed for {}: {we}", abs.display());
+                let line = format!("cache write failed for {}: {we}", abs.display());
+                eprintln!("warn: {line}");
+                crate::logger::log("warn", "media", &line, None);
             }
             (w, h, conv_icc, read_exif_container(&abs), scan_xmp_rating(&abs), true)
         }
@@ -1323,7 +1351,9 @@ fn inspect_photo_mode(
         let (img, has_icc) = decode_to_srgb_info(&abs)?;
         let (w, h) = img.dimensions();
         if let Err(e) = write_cache_images(&id, &abs, &img, cache) {
-            eprintln!("warn: cache write failed for {}: {e}", abs.display());
+            let line = format!("cache write failed for {}: {e}", abs.display());
+            eprintln!("warn: {line}");
+            crate::logger::log("warn", "media", &line, None);
         }
         (w, h, has_icc, read_exif_container(&abs), scan_xmp_rating(&abs), true)
     };

@@ -26,12 +26,15 @@ import {
   listProjectRecordsWithWarningsApi,
   loadSamplePhotosApi,
   readProjectRecordApi,
+  statProjectRecordApi,
   writeProjectRecordApi,
   type CorruptProjectFile,
   type ProjectExportOptions,
+  type ProjectFileStat,
   type StoredProjectRecord,
 } from '../../api/client';
 import { pushHistory, type HistoryState } from '../history';
+import { firstJsonDiff, hashSignature, logEvent } from '../../utils/logger';
 import {
   AUTOSAVE_KEY,
   createInitialDocument,
@@ -43,6 +46,7 @@ import {
   withProjectTitle,
   type AgentTx,
   type AgentTxSnapshot,
+  type BlockedActionState,
   type EditorSnapshot,
   type ProjectListEntry,
   type ToastItem,
@@ -123,6 +127,7 @@ export function usePersistence({
     modifiedAt: string;
   } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [blockedAction, setBlockedAction] = useState<BlockedActionState | null>(null);
   const [pickerOpen, setPickerOpenRaw] = useState(false);
 
   const projectsRef = useRef<ProjectListEntry[]>([]);
@@ -133,14 +138,22 @@ export function usePersistence({
   const flushLockRef = useRef<Promise<void> | null>(null);
   const closingRef = useRef(false);
   const ownSignaturesRef = useRef<Map<string, string[]>>(new Map());
+  const lastFileStatRef = useRef<Map<string, ProjectFileStat>>(new Map());
+  const lastWriteIdRef = useRef<Map<string, string>>(new Map());
   const externalWarnedRef = useRef<string>('');
 
   const rememberOwnSignature = useCallback((projectId: string, signature: string) => {
+    const hash = hashSignature(signature);
     const ring = ownSignaturesRef.current.get(projectId) ?? [];
-    if (!ring.includes(signature)) {
-      ownSignaturesRef.current.set(projectId, [...ring.slice(-23), signature]);
+    if (!ring.includes(hash)) {
+      ownSignaturesRef.current.set(projectId, [...ring.slice(-23), hash]);
     }
   }, []);
+
+  const newWriteId = useCallback(
+    () => `gui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    []
+  );
 
   const setPickerOpen = useCallback((open: boolean) => {
     pickerOpenRef.current = open;
@@ -204,30 +217,85 @@ export function usePersistence({
         return;
       }
       if (!force && currentId && isTauri) {
-        const diskEntry = await readProjectRecordApi(currentId).catch(() => null);
-        const disk = diskEntry?.record;
-        if (disk) {
-          const change = classifyDiskChange({
-            diskSignature: recordSignature(disk),
-            lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
-            localSignature: signature,
-            ownSignatures: ownSignaturesRef.current.get(currentId) ?? [],
-            lastWriter: disk.lastWriter,
-          });
-          if (change.kind === 'external') {
-            setDiskConflict({
-              projectId: currentId,
-              writer: change.writer,
-              modifiedAt: disk.modifiedAt,
-            });
-            if (externalWarnedRef.current !== disk.modifiedAt) {
-              externalWarnedRef.current = disk.modifiedAt;
-              pushToast(
-                `${diskChangeLabel(change.writer)}; autosave paused so your edits aren't lost.`,
-                'error'
-              );
+        const knownStat = lastFileStatRef.current.get(currentId);
+        const curStat = await statProjectRecordApi(currentId).catch(() => null);
+        const statChanged =
+          !knownStat ||
+          !curStat ||
+          knownStat.mtimeSecs !== curStat.mtimeSecs ||
+          knownStat.mtimeNanos !== curStat.mtimeNanos ||
+          knownStat.bytes !== curStat.bytes;
+        if (statChanged) {
+          const diskEntry = await readProjectRecordApi(currentId).catch(() => null);
+          const disk = diskEntry?.record;
+          if (disk) {
+            const knownWriteId = lastWriteIdRef.current.get(currentId);
+            const isOwnWriteId = Boolean(knownWriteId && disk.writeId === knownWriteId);
+            if (isOwnWriteId) {
+              if (curStat) lastFileStatRef.current.set(currentId, curStat);
+            } else {
+              const diskSig = recordSignature(disk);
+              const change = classifyDiskChange({
+                diskSignature: hashSignature(diskSig),
+                lastPersistedSignature: lastPersistedRef.current?.signature
+                  ? hashSignature(lastPersistedRef.current.signature)
+                  : null,
+                localSignature: hashSignature(signature),
+                ownSignatures: ownSignaturesRef.current.get(currentId) ?? [],
+                lastWriter: disk.lastWriter,
+              });
+              if (change.kind === 'external') {
+                const diff = firstJsonDiff(
+                  {
+                    title,
+                    pages: snap.pages,
+                    activePageId: snap.activePageId,
+                    pageSetup: snap.pageSetup,
+                    photos: snap.photos,
+                    sourceFolders: snap.sourceFolders,
+                    agentIds: snap.agentIds,
+                  },
+                  {
+                    title: disk.title,
+                    pages: disk.state?.pages ?? [],
+                    activePageId: disk.state?.activePageId ?? '',
+                    pageSetup: disk.state?.pageSetup ?? null,
+                    photos: disk.state?.photos ?? [],
+                    sourceFolders: disk.state?.sourceFolders ?? [],
+                    agentIds: disk.state?.agentIds ?? {},
+                  }
+                );
+                logEvent('warn', 'persistence.disk_conflict', 'flushAutosave blocked by disk change', {
+                  projectId: currentId,
+                  writer: change.writer,
+                  diskModifiedAt: disk.modifiedAt,
+                  diskLastWriter: disk.lastWriter ?? null,
+                  diskWriteId: disk.writeId ?? null,
+                  knownWriteId: knownWriteId ?? null,
+                  lastPersistedProjectId: lastPersistedRef.current?.projectId ?? null,
+                  lastPersistedLen: lastPersistedRef.current?.signature.length ?? 0,
+                  localSigLen: signature.length,
+                  diskSigLen: diskSig.length,
+                  ownRingSize: (ownSignaturesRef.current.get(currentId) ?? []).length,
+                  diff,
+                });
+                setDiskConflict({
+                  projectId: currentId,
+                  writer: change.writer,
+                  modifiedAt: disk.modifiedAt,
+                });
+                if (externalWarnedRef.current !== disk.modifiedAt) {
+                  externalWarnedRef.current = disk.modifiedAt;
+                  pushToast(
+                    `${diskChangeLabel(change.writer)}; autosave paused so your edits aren't lost.`,
+                    'error'
+                  );
+                }
+                throw new Error('Project changed on disk; autosave blocked to avoid overwriting it');
+              } else if (curStat) {
+                lastFileStatRef.current.set(currentId, curStat);
+              }
             }
-            throw new Error('Project changed on disk; autosave blocked to avoid overwriting it');
           }
         }
       }
@@ -235,11 +303,13 @@ export function usePersistence({
         ? projectsRef.current.find((e) => e.record.id === currentId)?.record
         : undefined;
       const now = new Date().toISOString();
+      const writeId = newWriteId();
       const record: StoredProjectRecord = {
         id: existing?.id ?? currentId ?? createProjectId(),
         title,
         createdAt: existing?.createdAt ?? now,
         modifiedAt: now,
+        writeId,
         lastWriter: pendingWriterRef.current ?? 'gui',
         state: {
           pages: snap.pages,
@@ -252,18 +322,43 @@ export function usePersistence({
       };
       const session = projectSessionRef.current;
       const prevPersisted = lastPersistedRef.current;
+      const prevWriteId = lastWriteIdRef.current.get(record.id);
       lastPersistedRef.current = { projectId: record.id, signature };
+      lastWriteIdRef.current.set(record.id, writeId);
       rememberOwnSignature(record.id, signature);
+      const writeT0 = performance.now();
+      let writtenStat: ProjectFileStat | null = null;
       try {
-        await writeProjectRecordApi(record);
+        writtenStat = await writeProjectRecordApi(record);
       } catch (err) {
         if (lastPersistedRef.current?.signature === signature) {
           lastPersistedRef.current = prevPersisted;
         }
+        if (prevWriteId !== undefined) lastWriteIdRef.current.set(record.id, prevWriteId);
+        else lastWriteIdRef.current.delete(record.id);
         const msg = err instanceof Error ? err.message : 'Failed to save project';
+        logEvent('error', 'persistence.autosave_error', msg, {
+          projectId: record.id,
+          force,
+          pages: record.state.pages?.length ?? 0,
+          photos: record.state.photos?.length ?? 0,
+        });
         setSaveError(msg);
         console.warn('autosave failed:', err);
         throw err;
+      }
+      if (writtenStat) {
+        lastFileStatRef.current.set(record.id, writtenStat);
+      }
+      const writeMs = Math.round(performance.now() - writeT0);
+      if (writeMs > 250 || force) {
+        logEvent('info', 'persistence.autosave', 'writeProjectRecord completed', {
+          projectId: record.id,
+          force,
+          writeMs,
+          pages: record.state.pages?.length ?? 0,
+          photos: record.state.photos?.length ?? 0,
+        });
       }
       pendingWriterRef.current = null;
       externalWarnedRef.current = '';
@@ -283,6 +378,7 @@ export function usePersistence({
     currentProjectIdRef,
     lastPersistedRef,
     latestEditorRef,
+    newWriteId,
     pendingWriterRef,
     projectSessionRef,
     pushToast,
@@ -313,6 +409,10 @@ export function usePersistence({
   }, [setProjectEntries]);
 
   const openPicker = useCallback(() => {
+    const t0 = performance.now();
+    logEvent('info', 'picker.open', 'opening project picker', {
+      currentProjectId: currentProjectIdRef.current,
+    });
     setPickerOpen(true);
     void (async () => {
       try {
@@ -321,8 +421,12 @@ export function usePersistence({
         // list still shows last persisted state
       }
       await refreshProjects();
+      logEvent('info', 'picker.open', 'project picker refreshed', {
+        ms: Math.round(performance.now() - t0),
+        count: projectsRef.current.length,
+      });
     })();
-  }, [flushAutosave, refreshProjects, setPickerOpen]);
+  }, [currentProjectIdRef, flushAutosave, refreshProjects, setPickerOpen]);
 
   const closePicker = useCallback(() => {
     if (currentProjectIdRef.current || projectsRef.current.length === 0) {
@@ -345,9 +449,16 @@ export function usePersistence({
   }, [flushAutosave, pushToast]);
 
   const openProject = useCallback(
-    async (id: string, opts?: { force?: boolean }): Promise<boolean> => {
+    async (id: string, opts?: { force?: boolean; skipFlush?: boolean }): Promise<boolean> => {
+      const openT0 = performance.now();
       const force = Boolean(opts?.force);
-      let skipFlush = false;
+      logEvent('info', 'project.open', 'start', {
+        targetId: id,
+        currentId: currentProjectIdRef.current,
+        force,
+        flushLocked: flushLockRef.current !== null,
+      });
+      let skipFlush = Boolean(opts?.skipFlush);
       let freshEntry: { record: StoredProjectRecord; bytes: number } | null = null;
       if (id === currentProjectIdRef.current) {
         if (flushLockRef.current) {
@@ -369,9 +480,11 @@ export function usePersistence({
         if (!force) {
           const change = disk
             ? classifyDiskChange({
-                diskSignature: recordSignature(disk),
-                lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
-                localSignature: snap ? editorSignature(snap) : null,
+                diskSignature: hashSignature(recordSignature(disk)),
+                lastPersistedSignature: lastPersistedRef.current?.signature
+                  ? hashSignature(lastPersistedRef.current.signature)
+                  : null,
+                localSignature: snap ? hashSignature(editorSignature(snap)) : null,
                 ownSignatures: ownSignaturesRef.current.get(id) ?? [],
                 lastWriter: disk.lastWriter,
               })
@@ -396,8 +509,15 @@ export function usePersistence({
       if (!skipFlush) {
         try {
           await flushAutosave();
-        } catch {
-          pushToast('Could not save the current project. Not switching', 'error');
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Failed to save current project';
+          const isConflict = /changed on disk/i.test(msg);
+          setBlockedAction({
+            kind: 'switch',
+            reason: isConflict ? 'conflict' : 'error',
+            message: msg,
+            targetProjectId: id,
+          });
           return false;
         }
       }
@@ -452,6 +572,15 @@ export function usePersistence({
         historyPast: 0,
       };
       rememberOwnSignature(id, recordSignature(record));
+      if (record.writeId) lastWriteIdRef.current.set(id, record.writeId);
+      else lastWriteIdRef.current.delete(id);
+      if (isTauri) {
+        void statProjectRecordApi(id)
+          .then((st) => {
+            if (st) lastFileStatRef.current.set(id, st);
+          })
+          .catch(() => {});
+      }
       lastPersistedRef.current = {
         projectId: id,
         signature: editorSignature({
@@ -465,16 +594,35 @@ export function usePersistence({
         }),
       };
       setPickerOpen(false);
+      logEvent('info', 'project.open', 'state swapped, resolving photo cache', {
+        id,
+        ms: Math.round(performance.now() - openT0),
+        pages: nextPages.length,
+        photos: storedPhotos.length,
+      });
       const session = projectSessionRef.current;
+      const cacheT0 = performance.now();
       void ensurePhotoCacheApi(storedPhotos, nextFolders)
         .then((ensured) => {
+          const cacheMs = Math.round(performance.now() - cacheT0);
+          logEvent('info', 'project.resolve_photos', 'completed', {
+            id,
+            stale: projectSessionRef.current !== session || currentProjectIdRef.current !== id,
+            count: ensured.length,
+            ms: cacheMs,
+          });
           if (projectSessionRef.current !== session || currentProjectIdRef.current !== id) return;
           setPhotos((prev) => {
             const byId = new Map(ensured.map((ph) => [ph.id, ph]));
             return prev.map((ph) => byId.get(ph.id) ?? ph);
           });
         })
-        .catch(() => {
+        .catch((err) => {
+          logEvent('warn', 'project.resolve_photos', 'failed', {
+            id,
+            ms: Math.round(performance.now() - cacheT0),
+            error: err instanceof Error ? err.message : String(err),
+          });
           // keep stored photo metadata; missing thumbs degrade gracefully
         });
       return true;
@@ -527,9 +675,11 @@ export function usePersistence({
       const snap = latestEditorRef.current;
       const change = disk
         ? classifyDiskChange({
-            diskSignature: recordSignature(disk),
-            lastPersistedSignature: lastPersistedRef.current?.signature ?? null,
-            localSignature: snap ? editorSignature(snap) : null,
+            diskSignature: hashSignature(recordSignature(disk)),
+            lastPersistedSignature: lastPersistedRef.current?.signature
+              ? hashSignature(lastPersistedRef.current.signature)
+              : null,
+            localSignature: snap ? hashSignature(editorSignature(snap)) : null,
             ownSignatures: ownSignaturesRef.current.get(id) ?? [],
             lastWriter: disk.lastWriter,
           })
@@ -559,6 +709,11 @@ export function usePersistence({
             (projectId && id === projectId) ||
             (projectPath && currentProjectPathRef.current === projectPath);
           if (!matches || !id) return;
+          logEvent('info', 'persistence.ipc_event', 'project-changed-on-disk received', {
+            projectId: projectId ?? null,
+            projectPath: projectPath ?? null,
+            currentId: id,
+          });
           const prevSig = lastPersistedRef.current?.signature;
           void openProject(id).then((ok) => {
             if (ok && lastPersistedRef.current?.signature !== prevSig) {
@@ -615,8 +770,15 @@ export function usePersistence({
         try {
           await flushAutosave();
           await win.destroy();
-        } catch {
+        } catch (err) {
           closingRef.current = false;
+          const msg = err instanceof Error ? err.message : 'Failed to save current project';
+          const isConflict = /changed on disk/i.test(msg);
+          setBlockedAction({
+            kind: 'close',
+            reason: isConflict ? 'conflict' : 'error',
+            message: msg,
+          });
         }
       });
       if (cancelled) un();
@@ -1199,12 +1361,53 @@ export function usePersistence({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const resolveBlockedAction = useCallback(
+    async (choice: 'stay' | 'overwrite' | 'reload' | 'discard'): Promise<void> => {
+      const pending = blockedAction;
+      setBlockedAction(null);
+      if (!pending || choice === 'stay') return;
+
+      if (choice === 'reload') {
+        await reloadProjectFromDisk({ force: true });
+        return;
+      }
+
+      if (choice === 'overwrite') {
+        const ok = await forceSaveOverDisk();
+        if (!ok) return;
+        if (pending.kind === 'switch' && pending.targetProjectId) {
+          await openProject(pending.targetProjectId, { skipFlush: true });
+        } else if (pending.kind === 'close' && isTauri) {
+          const { getCurrentWindow } = await import('@tauri-apps/api/window');
+          closingRef.current = true;
+          await getCurrentWindow().destroy();
+        }
+        return;
+      }
+
+      if (choice === 'discard') {
+        setDiskConflict(null);
+        setSaveError(null);
+        if (pending.kind === 'switch' && pending.targetProjectId) {
+          await openProject(pending.targetProjectId, { skipFlush: true });
+        } else if (pending.kind === 'close' && isTauri) {
+          const { getCurrentWindow } = await import('@tauri-apps/api/window');
+          closingRef.current = true;
+          await getCurrentWindow().destroy();
+        }
+      }
+    },
+    [blockedAction, forceSaveOverDisk, openProject, reloadProjectFromDisk]
+  );
+
   return {
     projects,
     projectsLoading,
     corruptProjects,
     diskConflict,
     saveError,
+    blockedAction,
+    resolveBlockedAction,
     pickerOpen,
     openPicker,
     closePicker,

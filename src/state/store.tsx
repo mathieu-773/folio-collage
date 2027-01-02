@@ -369,6 +369,8 @@ export const CollageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     corruptProjects: persistence.corruptProjects,
     diskConflict: persistence.diskConflict,
     saveError: persistence.saveError,
+    blockedAction: persistence.blockedAction,
+    resolveBlockedAction: persistence.resolveBlockedAction,
     currentProjectId,
     pickerOpen: persistence.pickerOpen,
     openPicker: persistence.openPicker,

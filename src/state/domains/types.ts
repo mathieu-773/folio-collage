@@ -60,6 +60,14 @@ export function readAutosave(): AutosaveState | null {
 export interface ProjectListEntry {
   record: StoredProjectRecord;
   bytes: number;
+  totalPhotoCount?: number;
+}
+
+export interface BlockedActionState {
+  kind: 'switch' | 'close';
+  reason: 'conflict' | 'error';
+  message: string;
+  targetProjectId?: string;
 }
 
 export interface EditorSnapshot {
@@ -303,6 +311,8 @@ export interface CollageContextValue {
   corruptProjects: CorruptProjectFile[];
   diskConflict: { projectId: string; writer: ProjectWriter | 'unknown'; modifiedAt: string } | null;
   saveError: string | null;
+  blockedAction: BlockedActionState | null;
+  resolveBlockedAction: (choice: 'stay' | 'overwrite' | 'reload' | 'discard') => Promise<void>;
   currentProjectId: string | null;
   pickerOpen: boolean;
   openPicker: () => void;

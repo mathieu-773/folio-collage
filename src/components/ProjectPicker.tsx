@@ -832,7 +832,7 @@ export const ProjectPicker: React.FC = () => {
                   <span className="export-option-text">
                     <strong>Bundle (.folio.zip)</strong>
                     <span className="export-subtitle">
-                      Self-contained archive · {usedPhotoIds(selected.record.state.pages).size} of {selected.record.state.photos?.length ?? 0} library photos used
+                      Self-contained archive · {usedPhotoIds(selected.record.state.pages).size} of {selected.totalPhotoCount ?? selected.record.state.photos?.length ?? 0} library photos used
                     </span>
                   </span>
                 </label>

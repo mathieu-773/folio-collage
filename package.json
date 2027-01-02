@@ -18,7 +18,7 @@
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
-    "desktop:dev": "npm run build && cargo run --release --manifest-path src-tauri/Cargo.toml",
+    "desktop:dev": "npm run build && cargo run --manifest-path src-tauri/Cargo.toml",
     "desktop:build": "npm run build && npx @tauri-apps/cli@^2 build",
     "test:agent": "node --test tools/agent-cli/agent-cli.test.mjs",
     "test:interaction": "node tests/interaction/run.mjs"
@@ -35,7 +35,7 @@
     "pdf-lib": "^1.17.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "sharp": "^0.34.2"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/cors": "^2.8.18",
@@ -51,6 +51,6 @@
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.1.4"
+    "vitest": "^5.1.2"
   }
 }

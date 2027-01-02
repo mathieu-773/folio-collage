@@ -161,6 +161,46 @@ fn sanitize_project_id(id: &str) -> Result<String, String> {
 pub struct ProjectListEntry {
     pub record: serde_json::Value,
     pub bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_photo_count: Option<usize>,
+}
+
+/// For the Project Picker list only: drop *unused* library photos from `state.photos`
+/// while preserving every page, frame, and used photo so card/hover previews stay
+/// 100% identical. Returns the true original library photo count.
+fn trim_unused_photos_for_picker(record: &mut serde_json::Value) -> Option<usize> {
+    let state = record.get_mut("state")?.as_object_mut()?;
+    let mut used = HashSet::new();
+    if let Some(pages) = state.get("pages").and_then(|v| v.as_array()) {
+        for pg in pages {
+            if let Some(frames) = pg
+                .get("document")
+                .and_then(|d| d.get("frames"))
+                .and_then(|f| f.as_array())
+            {
+                for fr in frames {
+                    if let Some(pid) = fr
+                        .get("image")
+                        .and_then(|i| i.get("photoId"))
+                        .and_then(|p| p.as_str())
+                    {
+                        used.insert(pid.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let photos = state.get_mut("photos")?.as_array_mut()?;
+    let total = photos.len();
+    if total > used.len() {
+        photos.retain(|ph| {
+            ph.get("id")
+                .and_then(|v| v.as_str())
+                .map(|id| used.contains(id))
+                .unwrap_or(false)
+        });
+    }
+    Some(total)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -207,7 +247,9 @@ fn projects_list_in(dir: &Path) -> ProjectsListResult {
             Ok(m) => m.len(),
             Err(e) => {
                 let msg = e.to_string();
-                eprintln!("warn: cannot stat project file {}: {msg}", path.display());
+                let line = format!("cannot stat project file {}: {msg}", path.display());
+                eprintln!("warn: {line}");
+                crate::logger::log("warn", "projects", &line, None);
                 warnings.push(CorruptProjectFile { filename, path: path_str, error: msg });
                 continue;
             }
@@ -216,21 +258,26 @@ fn projects_list_in(dir: &Path) -> ProjectsListResult {
             Ok(t) => t,
             Err(e) => {
                 let msg = e.to_string();
-                eprintln!("warn: unreadable project file {} (preserved on disk): {msg}", path.display());
+                let line = format!("unreadable project file {} (preserved on disk): {msg}", path.display());
+                eprintln!("warn: {line}");
+                crate::logger::log("warn", "projects", &line, None);
                 warnings.push(CorruptProjectFile { filename, path: path_str, error: msg });
                 continue;
             }
         };
-        let record = match serde_json::from_str::<serde_json::Value>(&text) {
+        let mut record = match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(v) => v,
             Err(e) => {
                 let msg = e.to_string();
-                eprintln!("warn: corrupt project JSON {} (preserved on disk): {msg}", path.display());
+                let line = format!("corrupt project JSON {} (preserved on disk): {msg}", path.display());
+                eprintln!("warn: {line}");
+                crate::logger::log("warn", "projects", &line, None);
                 warnings.push(CorruptProjectFile { filename, path: path_str, error: msg });
                 continue;
             }
         };
-        entries.push(ProjectListEntry { record, bytes });
+        let total_photo_count = trim_unused_photos_for_picker(&mut record);
+        entries.push(ProjectListEntry { record, bytes, total_photo_count });
     }
     warnings.sort_by(|a, b| a.filename.cmp(&b.filename));
     ProjectsListResult { entries, warnings }
@@ -279,9 +326,15 @@ fn project_read_in(dir: &std::path::Path, id: &str) -> Result<Option<ProjectList
     };
     let record = serde_json::from_str::<serde_json::Value>(&text)
         .map_err(|e| format!("corrupt project JSON {}: {e}", dest.display()))?;
+    let total_photo_count = record
+        .get("state")
+        .and_then(|s| s.get("photos"))
+        .and_then(|p| p.as_array())
+        .map(|a| a.len());
     Ok(Some(ProjectListEntry {
         record,
         bytes: meta.len(),
+        total_photo_count,
     }))
 }
 
@@ -308,7 +361,10 @@ pub async fn project_read(
 }
 
 #[tauri::command]
-pub async fn project_write(app: tauri::AppHandle, record: serde_json::Value) -> Result<(), String> {
+pub async fn project_write(
+    app: tauri::AppHandle,
+    record: serde_json::Value,
+) -> Result<Option<ProjectFileStat>, String> {
     let dir = projects_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let id = record
@@ -317,8 +373,10 @@ pub async fn project_write(app: tauri::AppHandle, record: serde_json::Value) -> 
             .ok_or("Project record has no string id")?;
         let safe_id = sanitize_project_id(id)?;
         let dest = dir.join(format!("{safe_id}.json"));
-        let text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
-        write_atomic(&dest, text.as_bytes())
+        // Compact JSON for internal app-data autosaves (smaller & faster than pretty).
+        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
+        write_atomic(&dest, &bytes)?;
+        project_stat_in(&dir, &safe_id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -760,5 +818,16 @@ mod project_bundle_tests {
         assert!(!res.warnings[0].error.is_empty());
         assert!(corrupt.exists(), "corrupt file must be preserved on disk");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serde_json_preserves_exact_f64_roundtrip() {
+        let input = r#"{"zoom":1.0000000115355903}"#;
+        let parsed: serde_json::Value = serde_json::from_str(input).unwrap();
+        let pretty = serde_json::to_string_pretty(&parsed).unwrap();
+        let reparsed: serde_json::Value = serde_json::from_str(&pretty).unwrap();
+        assert_eq!(parsed["zoom"].as_f64(), Some(1.0000000115355903));
+        assert_eq!(reparsed["zoom"].as_f64(), Some(1.0000000115355903));
+        assert!(pretty.contains("1.0000000115355903"), "got: {pretty}");
     }
 }

@@ -2,6 +2,7 @@
 
 mod agent;
 mod export;
+mod logger;
 mod media;
 mod projects;
 mod smart;
@@ -297,7 +298,9 @@ fn main() {
             return;
         }
         Err(e) => {
-            eprintln!("warn: single-instance lock unavailable ({e}); continuing");
+            let line = format!("single-instance lock unavailable ({e}); continuing");
+            eprintln!("warn: {line}");
+            logger::log("warn", "app", &line, None);
             std::fs::OpenOptions::new().read(true).open("/dev/null").expect("open /dev/null")
         }
     };
@@ -313,7 +316,9 @@ fn main() {
                         .allow_directory(PathBuf::from(override_dir.trim()), true);
                 }
             }
-            let ws_path = media::data_dir(app.handle()).join("window-state.json");
+            let data_root = media::data_dir(app.handle());
+            logger::init(data_root.clone());
+            let ws_path = data_root.join("window-state.json");
             let loaded = load_window_state(&ws_path);
             let initial = loaded.clone().unwrap_or_default();
             if let Some(state) = loaded {
@@ -406,7 +411,8 @@ fn main() {
             smart::smart_index,
             smart::smart_solve,
             agent::agent_sync,
-            agent::agent_ack
+            agent::agent_ack,
+            logger::log_event
         ])
         .run(tauri::generate_context!())
         .expect("error while running Folio");

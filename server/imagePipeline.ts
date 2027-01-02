@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 import type { PhotoItem } from '../shared/types';
 import { classifyOrientation, extractPhotoMetadata } from './metadata';
 
@@ -162,7 +162,7 @@ async function decodeHeicToBuffer(filePath: string): Promise<Buffer> {
  * guaranteeing consistent EXIF orientation and Display P3 -> sRGB color management.
  */
 export async function loadCanonicalSharp(filePath: string): Promise<{
-  pipeline: sharp.Sharp;
+  pipeline: Sharp;
   width: number;
   height: number;
   format: string;
